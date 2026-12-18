@@ -1,0 +1,22 @@
+<details class="cpt-quota">
+  <summary title="账号额度">
+    <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3v14h13M8 13v-3m4 3V5m4 8V8"/></svg>
+    <span data-value>—</span>
+  </summary>
+  <section aria-label="账号额度">
+    <header>账号额度 <button type="button" data-refresh>刷新</button></header>
+    <small data-status></small>
+    <div data-windows></div>
+    <template>
+      <article>
+        <strong data-period></strong>
+        <div class="cpt-quota-bar"><span></span><i hidden></i></div>
+        <small data-pace hidden></small>
+        <dl>
+          <div><dt>重置时间</dt><dd data-reset></dd></div>
+          <div><dt>距重置</dt><dd data-left></dd></div>
+        </dl>
+      </article>
+    </template>
+  </section>
+</details>
