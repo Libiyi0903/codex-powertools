@@ -1,7 +1,18 @@
 # 仅留本机的开发规则、交接、计划和验收记录
 /AGENTS.md
 /START-HERE.md
-/docs/
+/docs/*
+!/docs/p[2-5]-preview.html
+!/docs/p2-context.png
+!/docs/p2-session.png
+!/docs/p3-both.png
+!/docs/p3-week.png
+!/docs/p4-branches.png
+!/docs/p4-confirm.png
+!/docs/p4-narrow.png
+!/docs/p5-draft.png
+!/docs/p5-layout.png
+!/docs/p5-small.png
 /tests/desktop/acceptance.md
 
 # 本地数据库、事务日志、数据库备份和导出（任意层级）
@@ -37,6 +48,7 @@
 /.local-data/
 /data/
 /runtime/
+.runtime/
 /storage/
 /sessions/
 /rollouts/
@@ -106,6 +118,8 @@ node_modules/
 
 # 测试输出、截图、录屏和诊断转储
 coverage/
+p0/result-*.json
+reports/
 .nyc_output/
 test-results/
 playwright-report/
