@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>输入框内统计 · Codex Powertools</title>
+<style>
+:root{color-scheme:light;--paper:white;--wash:#f5f6f8;--line:#e1e4e9;--text:#202128;--muted:#646977;--accent:#515fcd;--green:#15866c;--hover:#eeeef6}
+:root.dark{color-scheme:dark;--paper:#262729;--wash:#1b1c1e;--line:#393a3d;--text:#f4f4f5;--muted:#a7acb7;--accent:#a2abff;--green:#61d4b7;--hover:#36383d}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100svh;color:var(--text);background:var(--wash);font:14px/1.6 "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif}
+body,button{font-variant-numeric:tabular-nums}
+header,.brand,.switches,footer,.toolbar,.left,.send,.example-tag,.choice{display:flex;align-items:center}
+header,footer,.toolbar{justify-content:space-between}
+header,footer{gap:14px;flex-wrap:wrap}
+header{padding:20px clamp(16px,4vw,58px)}
+.brand{font-size:15px;letter-spacing:-.2px;font-weight:650;gap:10px}
+.brand svg{color:var(--accent)}
+.switches{gap:6px;flex-wrap:wrap}
+button{background:none;border:1px solid var(--line);outline-offset:3px;color:var(--text);font:inherit;cursor:pointer}
+.switches button{font-size:12px;padding:6px 13px;border-radius:20px;background:var(--paper)}
+.switches select{font:inherit;font-size:12px;padding:7px 12px;border-radius:9px;background:var(--paper);color:var(--text);border:1px solid var(--line);cursor:pointer}
+button:hover,.switches button[aria-pressed=true]{background:var(--hover);border-color:var(--accent)}
+main{max-width:1090px;margin:0 auto;padding:0 38px;display:grid;grid-template-columns:290px minmax(0,1fr);gap:48px;align-items:center;min-height:calc(100svh - 144px)}
+aside{padding:24px 0 38px}
+.example-tag{color:var(--green);font-weight:600;font-size:12px;gap:8px}
+.example-tag i {width:7px;height:7px;border-radius:50%;background:var(--green)}
+h1{font-size:32px;margin:12px 0 8px;line-height:1.35;letter-spacing:-1px}
+p{color:var(--muted);margin:0 0 24px;text-wrap:pretty;line-height:1.8}
+.choice{gap:14px;width:100%;text-align:left;border:0;padding:15px 12px;border-radius:13px;margin-top:5px}
+.choice[aria-pressed=true]{background:var(--paper);box-shadow:0 1px 3px #18263e0d}
+.choice svg{width:25px;flex:none;stroke:var(--accent)}
+.choice b,.choice small{display:block}
+.choice b{font-weight:600;font-size:14px}
+.choice small{font-size:12px;color:var(--muted);margin-top:3px}
+.stage{display:flex;align-items:flex-end;justify-content:center;min-height:clamp(200px,calc(100svh - 144px),740px);padding:10px 0 12px;min-width:0}
+.composer{width:100%;min-width:0}
+.native{border:1px solid var(--line);box-shadow:0 6px 20px #18263e0b;background:var(--paper);border-radius:24px;padding:12px 14px}
+.composer.narrow{width:min(100%,294px)}
+#editor{font-size:14px;min-height:50px;outline:none;padding:6px;overflow-wrap:anywhere;max-height:120px;overflow:auto}
+#editor:empty:before{content:attr(data-hint);color:var(--muted);pointer-events:none}
+.toolbar{height:36px}
+.left,.right{display:flex;align-items:center;gap:14px;white-space:nowrap;font-weight:500;font-size:13px;color:var(--muted)}
+.left{margin-left:4px}
+.left span,.right span{display:flex;align-items:center;gap:5px}
+.narrow .left,.narrow .right{gap:8px}
+.narrow .left span em,.narrow .right em,.narrow .right .mic{display:none}
+.left em{font-style:normal}
+.right em{font-style:normal;color:#9c58ea}
+.right .model{color:var(--text)}
+.send{width:32px;height:32px;justify-content:center;background:var(--text);color:var(--paper);border-radius:50%}
+footer{color:var(--muted);font-size:12px;padding:16px clamp(16px,4vw,58px)}
+@media (max-width:880px){
+ body {display:flex;flex-direction:column}
+ header{padding:12px 18px}
+ main{display:flex;flex-direction:column;flex:1;min-height:0;width:100%;gap:0;padding:0 18px;max-width:670px}
+ aside{padding:0;display:grid;width:100%;grid-auto-flow:column;grid-auto-columns:1fr;column-gap:6px}
+ .example-tag,h1,p,.choice small{display:none}
+ .choice{justify-content:center;gap:8px;padding:8px 10px;margin:0}.choice svg{width:19px}
+ .stage{min-height:160px;flex:1;width:100%}
+ footer{padding:8px 18px;gap:4px}
+}
+@media(max-width:620px){.switches button{padding:5px 10px}.left,.right{gap:8px}.choice b{font-size:12px;white-space:nowrap}.choice{padding:8px 1px}.choice svg{display:none}}
+@media(max-width:470px){.left span em,.right em,.right .mic{display:none}}
+@media(max-width:380px){header{gap:7px}.switches select{max-width:132px}.choice b{font-size:11px}.switches{gap:4px}}
+</style>
+<header>
+  <div class="brand"><svg viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><path d="M24 14a10 10 0 1 1-10-10M14 14l9-9"/><circle cx="14" cy="14" r="2"/></svg>Codex Powertools</div>
+  <div class="switches">
+    <select id="mode" aria-label="模拟会话与仓库状态">
+      <option value="branches">本地分支与工作树</option>
+      <option value="draft">新会话</option>
+      <option value="review">确认切换</option>
+      <option value="multi">多个仓库</option>
+      <option value="busy">任务执行中</option>
+      <option value="dirty">有未提交的文件</option>
+      <option value="detached">分离 HEAD</option>
+      <option value="plain">普通目录</option>
+    </select>
+    <select id="limits" aria-label="模拟额度周期">
+      <option value="both">5 小时 / 每周</option>
+      <option value="week">仅每周</option>
+      <option value="short">仅 5 小时</option>
+      <option value="low">额度不足</option>
+      <option value="network">网络异常</option>
+    </select>
+    <button id="theme" aria-pressed="false">深色</button>
+    <button id="width" aria-pressed="false">窄输入框</button>
+  </div>
+</header>
+<main>
+  <aside>
+    <div class="example-tag"><i></i> P5 · 本地交互预览</div>
+    <h1>输入框内统计</h1>
+    <p id="help">点输入框上方的分支名，搜索本地分支或工作树路径。选中可用分支后，核对仓库路径和切换方向。</p>
+    <button class="choice" data-card="git">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 3v12m12-6c0 8-9 3-10 7"/></svg>
+      <span><b>Git 栏</b><small>本地分支、工作树占用与切换</small></span>
+    </button>
+    <button class="choice" data-card="quota">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9" opacity=".25"/><path d="M12 3a9 9 0 1 1-9 9" stroke="var(--green)"/><path d="M12 7a5 5 0 1 1-3 9"/></svg>
+      <span><b>剩余额度</b><small>周期、重置倒计时与匀速参考</small></span>
+    </button>
+    <button class="choice" data-card="context">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round"><circle cx="12" cy="12" r="9" opacity=".25"/><path d="M12 3a9 9 0 1 1-9 9"/></svg>
+      <span><b>上下文用量</b><small>剩余空间、分类占比与压缩</small></span>
+    </button>
+    <button class="choice" data-card="session">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><path d="M3.5 18a10 10 0 1 1 17 0M12 14l5-6"/><circle cx="12" cy="14" r="1"/></svg>
+      <span><b>会话统计</b><small>速度、缓存趋势与首字耗时</small></span>
+    </button>
+  </aside>
+  <div class="stage">
+    <section class="composer">
+     <div class="native">
+      <div id="editor" role="textbox" contenteditable="true" aria-label="模拟输入区" data-hint="试着在这里输入草稿…" spellcheck="false"></div>
+      <div class="toolbar" data-composer-footer-responsive>
+        <div class="left" role="button" aria-disabled="true"><svg width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" stroke-width="1.6"><path d="M9 1v16M1 9h16"/></svg>
+          <span><svg width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"><path d="M10 2 3 5v4q0 6 7 9 7-3 7-9V5zM7 10l2 2 4-4"/></svg><em>批准</em><svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.5" fill="none"><path d="M2 4l4 4 4-4"/></svg></span>
+        </div>
+        <div class="right"><span class="model" role="button" aria-disabled="true">GPT-6.3<em>Astra Ultra</em></span>
+          <span class="mic" role="button" aria-disabled="true"><svg width="17" height="17" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"><rect x="7" y="1.6" width="6" height="10" rx="3"/><path d="M4 9a6 6 0 0 0 12 0M10 15v3"/></svg></span>
+          <div class="send" role="button" aria-disabled="true"><svg width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round"><path d="M9 15V3M3.5 8.5L9 3l5.5 5.5"/></svg></div>
+        </div>
+      </div>
+     </div>
+    </section>
+  </div>
+</main>
+<footer><span id="hint" role="status">仅用模拟数据，不访问本机仓库、不执行 Git 命令。</span><span>按 Esc 或点击空白处关闭详情</span></footer>
+<script>
+/* widget */
+const owner = document.querySelector('.composer');
+const editor = document.getElementById('editor');
+const host = document.createElement('span');
+owner.append(host);
+const widget = mountMetrics(host,css,createQuotaUI,describeQuota,simulateRefresh);
+const buttons = [...document.querySelectorAll('.choice')];
+const state = new URLSearchParams(location.search);
+const has = key => document.getElementById(key).getAttribute('aria-pressed') === 'true';
+const mode = document.getElementById('mode');
+const limits = document.getElementById('limits');
+if ([...limits.options].some(o => o.value === state.get('limits'))) limits.value = state.get('limits');
+limits.onchange = () => { layout(); };
+const help = document.getElementById('help');
+const notes = {
+  branches:help.textContent,
+  draft:'新会话只显示账号额度。点击圆环查看重置时间或手动刷新。切回「本地分支与工作树」，可预览有上下文用量和生成速度时的布局。',
+  plain:'当前工作目录没有仓库，输入框上方只显示目录入口。点击可查看模拟路径。',
+  multi:'这个目录中有两个仓库。先选择要操作的仓库，再搜索本地分支。点菜单顶部的路径可以重新选择。',
+  review:'核对完整仓库路径、当前分支和目标分支。点击“确认切换”只会修改预览数据。',
+  busy:'任务执行期间仍可查看、搜索分支和工作树路径。等任务结束后，助手会重新核对状态。',
+  dirty:'工作区有未提交或未跟踪的文件。可以搜索分支，切换操作已禁用。',
+  detached:'当前工作树处于分离 HEAD 状态，可以查看本地分支及其他工作树的占用情况。'
+};
+if ([...mode.options].some(o => o.value === state.get('mode'))) mode.value = state.get('mode');
+const initialCard = () => mode.value === 'draft' ? 'quota' : 'git';
+let card = ['context','session','quota'].includes(state.get('card')) ? state.get('card') : initialCard();
+let seq = 0, model;
+const demo = mountGit(owner,host,css+gitCSS,handleGit,overlapsNative);
+const gitHost = owner.querySelector('[data-codex-powertools-git]');
+const button = key => key === 'git' ? gitHost.shadowRoot.querySelector('[data-git=branches]') :
+  host.shadowRoot.querySelector('[data-metric="' + key + '"]');
+function gitSample() {
+  const modeName = mode.value;
+  const multiple = modeName === 'multi', plain = modeName === 'plain';
+  const project = {id:'project',label:'atlas',path:'D:\\Code\\atlas'};
+  const alternate = {id:'docs',label:'atlas-docs',path:'D:\\Code\\atlas-docs'};
+  const blocked = {busy:'任务执行中，仅可查看分支',dirty:'有未提交或未跟踪的文件，暂不能切换',detached:'HEAD 已分离，仅可查看分支'};
+  const names = ['main','feature/search','fix/session-menu','refactor/toolbar','release/1.4','docs/quickstart'];
+  const branches = names.map((name,index) => ({name,id:String(index),
+    occupied:index===5?'D:\\Worktrees\\atlas-docs':undefined}));
+  return {seq,waiting:false,directory:plain?'D:\\Notes':multiple?'D:\\Code':project.path,
+    folder:plain?'Notes':multiple?'Code':project.label,
+    choices:plain?[]:multiple?[project,alternate]:[project],selected:multiple||plain?undefined:project.id,
+    head:multiple||plain?undefined:modeName==='detached'?'分离 HEAD':'main',branches,
+    blocked:blocked[modeName]};
+}
+function selectBranch(item) {
+  const repo = model.choices.find(c=>c.id===model.selected);
+  if (!repo || !item || item.occupied || item.name === model.head || model.blocked) return;
+  model.review = {id:'sample',root:repo.path,from:model.head,to:item.name};
+}
+let reviewOnOpen = mode.value === 'review';
+function handleGit(action) {
+  const ack = ++seq;
+  queueMicrotask(()=>{
+    if(ack!==seq) return;
+    model.seq = ack;
+    const review = model.review;
+    model.review = model.notice = undefined;
+    if(action.kind==='list' && reviewOnOpen) {
+      selectBranch(model.branches[1]);
+      reviewOnOpen=false;
+    } else if(action.kind==='open') {
+      document.getElementById('hint').textContent = '模拟打开目录  ' + model.directory + '。预览页不会访问磁盘。';
+    } else if(action.kind==='choose') {
+      model.selected = action.id;
+      model.head = 'main';
+    } else if(action.kind==='prepare') {
+      selectBranch(model.branches.find(b=>b.id===action.id));
+    } else if(action.kind==='confirm' && action.id===review?.id) {
+      model.head = review.to;
+      model.notice = '已切换到 ' + model.head + '（模拟）';
+    }
+    layout();
+  });
+  return ack;
+}
+model = gitSample();
+let refreshed = 0, loading = false, checkedAt = Date.now();
+const epoch = Math.floor(Date.now()/1000);
+function quotaSample() {
+  if (limits.value==='network') return {state:loading?'loading':'network'};
+  const short = {minutes:300,remaining:88-refreshed,resetsAt:epoch+8193};
+  const week = {minutes:10080,remaining:74-refreshed,resetsAt:epoch+205500};
+  const windows = {both:[short,week],week:[week],short:[short],low:[{...short,remaining:0},{...week,remaining:9}]};
+  return {state:'ready',windows:windows[limits.value],checkedAt,refreshing:loading};
+}
+function simulateRefresh() {
+  loading = true;
+  layout();
+  setTimeout(() => {
+    loading = false;
+    refreshed = (refreshed+1)%5;
+    checkedAt = Date.now();
+    layout();
+  }, 700);
+}
+function reflect() {
+  for(const b of buttons) {
+    if(button(b.dataset.card).getAttribute('aria-expanded') === 'true') card = b.dataset.card;
+    b.setAttribute('aria-pressed', button(b.dataset.card).getAttribute('aria-expanded'));
+  }
+}
+function layout() {
+  const draft = mode.value === 'draft';
+  if (help.textContent !== notes[mode.value]) help.textContent = notes[mode.value];
+  document.documentElement.classList.toggle('dark',has('theme'));
+  owner.classList.toggle('narrow',has('width'));
+  gitHost.hidden = draft;
+  widget.update(draft ? undefined : state.has('data') ? empty : example,quotaSample());
+  for (const b of buttons) {
+    b.hidden = b.dataset.card === 'git' ? draft : button(b.dataset.card).hidden;
+  }
+  const ceiling = window.innerWidth <= 880 ? document.querySelector('aside') : document.querySelector('header');
+  host.style.setProperty('--powertools-top-margin', Math.max(10, ceiling.getBoundingClientRect().bottom + 6) + 'px');
+  positionMetrics(host,owner,editor,overlapsNative);
+  widget.locate();
+  if (!draft) {
+    demo.update(model);
+    demo.locate();
+    buttons[0].disabled = mode.value==='plain';
+  }
+}
+function open(key) {
+  if(button(key).hidden || (key==='git' && gitHost.hidden)) return;
+  for(const b of buttons) {
+    const other = button(b.dataset.card);
+    if (b.dataset.card!==key && other.getAttribute('aria-expanded')==='true') other.click();
+  }
+  if (button(key).getAttribute('aria-expanded') !== 'true') button(key).click();
+}
+for (const b of buttons) b.onclick = () => open(b.dataset.card);
+mode.onchange = () => {
+  if(button('git').getAttribute('aria-expanded')==='true') button('git').click();
+  seq++;
+  model = gitSample();
+  reviewOnOpen = mode.value === 'review';
+  card = initialCard();
+  document.getElementById('hint').textContent = '仅用模拟数据，不访问本机仓库、不执行 Git 命令。';
+  layout();
+  if (card === 'git') open(card);
+};
+for (const b of document.querySelectorAll('.switches button')) {
+  if(state.has(b.id)) b.setAttribute('aria-pressed','true');
+  b.onclick = () => {
+    b.setAttribute('aria-pressed', String(!has(b.id)));
+    layout();
+    open(card);
+  };
+}
+const observer = new MutationObserver(reflect);
+observer.observe(host.shadowRoot, {subtree:true,attributes:true,attributeFilter:['aria-expanded']});
+observer.observe(gitHost.shadowRoot, {subtree:true,attributes:true,attributeFilter:['aria-expanded']});
+addEventListener('resize',layout);
+addEventListener('scroll',layout);
+new ResizeObserver(layout).observe(owner);
+layout();
+if(state.has('card') && !state.has('closed')) open(card);
+</script>
+</html>

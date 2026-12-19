@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>输入框指标 · Codex Powertools</title>
+<style>
+:root{color-scheme:light;--paper:white;--wash:#f5f6f8;--line:#e1e4e9;--text:#202128;--muted:#646977;--accent:#515fcd;--green:#15866c;--hover:#eeeef6}
+:root.dark{color-scheme:dark;--paper:#262729;--wash:#1b1c1e;--line:#393a3d;--text:#f4f4f5;--muted:#a7acb7;--accent:#a2abff;--green:#61d4b7;--hover:#36383d}
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;color:var(--text);background:var(--wash);font:14px/1.6 "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif}
+body,button{font-variant-numeric:tabular-nums}
+header,.brand,.switches,footer,.toolbar,.left,.send,.example-tag,.choice{display:flex;align-items:center}
+header,footer,.toolbar{justify-content:space-between}
+header,footer{gap:14px;flex-wrap:wrap}
+header{padding:20px clamp(16px,4vw,58px)}
+.brand{font-size:15px;letter-spacing:-.2px;font-weight:650;gap:10px}
+.brand svg{color:var(--accent)}
+.switches{gap:6px;flex-wrap:wrap}
+button{background:none;border:1px solid var(--line);outline-offset:3px;color:var(--text);font:inherit;cursor:pointer}
+.switches button{font-size:12px;padding:6px 13px;border-radius:20px;background:var(--paper)}
+button:hover,.switches button[aria-pressed=true]{background:var(--hover);border-color:var(--accent)}
+main{max-width:1090px;margin:0 auto;padding:0 38px;display:grid;grid-template-columns:290px minmax(0,1fr);gap:48px;align-items:center;min-height:calc(100svh - 144px)}
+aside{padding:24px 0 38px}
+.example-tag{color:var(--green);font-weight:600;font-size:12px;gap:8px}
+.example-tag i {width:7px;height:7px;border-radius:50%;background:var(--green)}
+h1{font-size:32px;margin:12px 0 8px;line-height:1.35;letter-spacing:-1px}
+p{color:var(--muted);margin:0 0 24px;text-wrap:pretty;line-height:1.8}
+.choice{gap:14px;width:100%;text-align:left;border:0;padding:15px 12px;border-radius:13px;margin-top:5px}
+.choice[aria-pressed=true]{background:var(--paper);box-shadow:0 1px 3px #18263e0d}
+.choice svg{width:25px;flex:none;stroke:var(--accent)}
+.choice b,.choice small{display:block}
+.choice b{font-weight:600;font-size:14px}
+.choice small{font-size:12px;color:var(--muted);margin-top:3px}
+.stage{display:flex;align-items:flex-end;justify-content:center;min-height:clamp(200px,calc(100svh - 144px),740px);padding:10px 0 12px;min-width:0}
+.composer{width:100%;border:1px solid var(--line);box-shadow:0 6px 20px #18263e0b;background:var(--paper);border-radius:24px;padding:12px 14px}
+.composer.narrow{width:min(100%,248px)}
+#editor{font-size:14px;min-height:50px;outline:none;padding:6px;overflow-wrap:anywhere;max-height:120px;overflow:auto}
+#editor:empty:before{content:attr(data-hint);color:var(--muted);pointer-events:none}
+.toolbar{height:36px}
+.left{gap:14px;margin-left:4px;white-space:nowrap;font-weight:500;font-size:13px;color:var(--muted)}
+.left span{display:flex;align-items:center;gap:6px}
+.send{width:32px;height:32px;justify-content:center;background:var(--text);color:var(--paper);border-radius:50%}
+footer{color:var(--muted);font-size:12px;padding:16px clamp(16px,4vw,58px)}
+@media (max-width:880px){
+ body {display:flex;flex-direction:column}
+ header{padding:12px 18px}
+ main{display:flex;flex-direction:column;flex:1;min-height:0;width:100%;gap:0;padding:0 18px;max-width:670px}
+ aside{padding:0;display:grid;width:100%;grid-template-columns:1fr 1fr;column-gap:6px}
+ .example-tag,h1,p,.choice small{display:none}
+ .choice{justify-content:center;gap:8px;padding:8px 10px;margin:0}.choice svg{width:19px}
+ .stage{min-height:160px;flex:1;width:100%}
+ footer{padding:8px 18px;gap:4px}
+}
+@media(max-width:430px){.switches button{padding:5px 10px}.left{gap:8px}.choice{font-size:12px}}
+</style>
+<header>
+  <div class="brand"><svg viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><path d="M24 14a10 10 0 1 1-10-10M14 14l9-9"/><circle cx="14" cy="14" r="2"/></svg>Codex Powertools</div>
+  <div class="switches">
+    <button id="theme" aria-pressed="false">深色</button>
+    <button id="width" aria-pressed="false">窄输入框</button>
+    <button id="data" aria-pressed="false">无数据</button>
+  </div>
+</header>
+<main>
+  <aside>
+    <div class="example-tag"><i></i> P2 · 本地交互预览</div>
+    <h1>输入框指标</h1>
+    <p>点击输入框里的圆环或速度表查看详情。将鼠标移到曲线上，逐段比较回复速度与缓存命中率。</p>
+    <button class="choice" data-card="context">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round"><circle cx="12" cy="12" r="9" opacity=".25"/><path d="M12 3a9 9 0 1 1-9 9"/></svg>
+      <span><b>上下文用量</b><small>剩余空间、分类占比与压缩</small></span>
+    </button>
+    <button class="choice" data-card="session">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><path d="M3.5 18a10 10 0 1 1 17 0M12 14l5-6"/><circle cx="12" cy="14" r="1"/></svg>
+      <span><b>会话统计</b><small>速度、缓存趋势与首字耗时</small></span>
+    </button>
+  </aside>
+  <div class="stage">
+    <section class="composer">
+      <div id="editor" role="textbox" contenteditable="true" aria-label="模拟输入区" data-hint="试着在这里输入草稿…" spellcheck="false"></div>
+      <div class="toolbar" data-composer-footer-responsive>
+        <div class="left" role="button" aria-disabled="true"><svg width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" stroke-width="1.6"><path d="M9 1v16M1 9h16"/></svg><span>GPT-6<svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.5" fill="none"><path d="M2 4l4 4 4-4"/></svg></span></div>
+        <div class="send" role="button" aria-disabled="true"><svg width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round"><path d="M9 15V3M3.5 8.5L9 3l5.5 5.5"/></svg></div>
+      </div>
+    </section>
+  </div>
+</main>
+<footer><span>仅含模拟数据，不读取会话，不联网，不发送草稿。</span><span>按 Esc 或点击空白处关闭详情</span></footer>
+<script>
+const example = {"model":"gpt-6","turns":16,"compactions":1,"window":258400,"used":138244,"breakdown":{"dialogue":32400,"instructions":18240,"skills":6403,"calls":9650,"results":48320,"unknown":23231},"last":{"input":137650,"cached":121132,"output":594,"total":138244},"total":{"input":1152400,"cached":960386,"output":6300,"total":1158700},"firstTokenMs":831,"firstTextMs":1650,"speed":48,"mean":42.625,"peak":54,"trend":[{"speed":31,"cache":64},{"speed":37,"cache":72.99669966996699},{"speed":34,"cache":86},{"speed":43,"cache":82},{"speed":47,"cache":80},{"speed":32,"cache":90},{"speed":39,"cache":87},{"speed":46,"cache":80},{"speed":49,"cache":68},{"speed":44,"cache":72.99941280093952},{"speed":39,"cache":82},{"speed":43,"cache":90.9995129079396},{"speed":54,"cache":79},{"speed":51,"cache":86},{"speed":45,"cache":91},{"speed":48,"cache":88}],"partial":false}, empty = {"model":null,"turns":0,"compactions":0,"window":null,"used":null,"breakdown":null,"last":null,"total":null,"firstTokenMs":null,"firstTextMs":null,"speed":null,"mean":null,"peak":null,"trend":[],"partial":false};
+const css = "\n:host {\n  --paper:#fff; --ink:#1e2126; --muted:#626971; --hint:#757c86;\n  --line:#e5e7ea; --tint:#f5f6f8; --hover:#eceef1; --hoverInk:#181b20;\n  --blue:#5664d7; --mint:#11856c; --sky:#519bc5; --ochre:#d19334;\n  --low:#cf5461; --dim:#b0b7bf; --purple:#a483ca;\n  --shadow:0 12px 38px #1722381a,0 2px 7px #18263e0b;\n  color-scheme:light; font:400 12px/1.45 \"Segoe UI Variable\",\"Segoe UI\",\"Microsoft YaHei UI\",system-ui,sans-serif;\n  color:var(--ink); text-align:left; font-variant-numeric:tabular-nums; letter-spacing:0;\n  -webkit-app-region:no-drag; user-select:none; cursor:default;\n}\n:host([data-theme=dark]) {\n  color-scheme:dark; --paper:#262729; --ink:#f1f2f4; --muted:#b3b7c1; --hint:#a1a6b0;\n  --line:#414246; --tint:#313236; --hover:#3a3c41; --hoverInk:#fff;\n  --blue:#a2abff; --mint:#61d4b7; --sky:#73b5db; --ochre:#efb65f; --low:#ff8c95; --dim:#69727c; --purple:#cb9be8;\n  --shadow:0 12px 38px #0004,0 2px 8px #0002;\n}\n* {box-sizing:border-box}\n[hidden]{display:none!important}\nbutton,summary {font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}\nbutton {border:none;background:none;margin:0;padding:0}\nbutton:focus-visible,summary:focus-visible,.chart:focus-visible {outline:2px solid var(--blue);outline-offset:1px}\nbutton:hover,button[aria-expanded=true]{background:var(--hover);color:var(--hoverInk)}\nbutton:active{opacity:.78}\nsvg{display:block;flex:none}\n.bar {display:flex;align-items:center;gap:1px;width:max-content;color:var(--muted);height:26px}\n:host([data-place=edge]) .bar{\n  background:var(--paper);border:1px solid var(--line);padding:1px;\n  box-shadow:0 1px 4px #1722380b;border-radius:14px;height:28px\n}\n.chip {display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;\n  font-weight:500;font-size:12px;line-height:16px;border-radius:8px;height:26px;padding:0 7px;min-width:28px}\n:host([data-place=edge]) .chip {height:24px;border-radius:12px}\n.chip .unit {font-size:10.5px;margin-left:-2px}\n:host([data-compact]) .chip span {display:none}\n:host([data-compact]) .chip {padding:0 6px}\n.sep{width:1px;height:11px;background:var(--line)}\n.panel {\n  position:fixed;inset:auto;margin:0;padding:0;border-radius:18px;border:1px solid var(--line);\n  width:min(354px, calc(100vw - 20px));overflow:auto;overscroll-behavior:contain;\n  color:var(--ink);background:var(--paper);box-shadow:var(--shadow);\n  font:inherit;font-variant-numeric:tabular-nums;scrollbar-width:thin;scrollbar-color:var(--dim) transparent;\n  z-index:50;pointer-events:auto;container-type:inline-size\n}\n.panel::backdrop {background:none;pointer-events:none}\n.header,.row,.split,.pair,.legend,.barhead,.axis,.footnote {display:flex;align-items:center}\n.header,.row,.split,.barhead,.axis,.footnote {justify-content:space-between}\n.header {padding:14px 15px 10px 18px;gap:10px}\nh2 {font-size:14px;font-weight:650;line-height:22px;margin:0;white-space:nowrap;letter-spacing:.1px}\n.close {height:24px;width:24px;border-radius:7px;display:grid;place-items:center;color:var(--muted);flex:none}\n.tag {margin-left:auto;background:var(--tint);color:var(--muted);font-size:11px;\n  padding:2px 8px;border-radius:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.main {padding:0 18px 15px}\n.hero {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:3px 0 12px}\n.major {font-size:29px;line-height:35px;font-weight:600;letter-spacing:-.9px}\n.muted,.field,.axis,.legend,.note,.footnote,.notice,.empty {color:var(--muted)}\nstrong,b {font-weight:600}\n.align {text-align:right}\n.track {display:flex;align-items:stretch;gap:2px;border-radius:5px;overflow:hidden;height:8px;background:var(--tint)}\n.track > i {border-radius:2px;min-width:1px}\n.meter{gap:0;height:6px}\n.section {border-top:1px solid var(--line);margin-top:14px;padding-top:12px}\n.barhead {gap:8px;margin-bottom:10px;font-size:12px}\n.barhead b {font-size:12.5px}\n.row {gap:8px;line-height:22px;margin-top:3px;white-space:nowrap}\n.row .field,.pair,.legend {gap:6px}\n.field {display:flex;align-items:center}\n.dot {display:inline-block;background:currentColor;width:8px;height:8px;border-radius:3px;flex:none}\n.rows {margin-top:9px}\n.number {margin-left:auto;font-weight:550}\n.share {width:49px;text-align:right;color:var(--muted)}\n.legend {font-size:11px;gap:10px;white-space:nowrap}\n.legend .dot {width:11px;height:3px}\n.split {gap:10px}\n.tile {flex:1;min-width:0;display:grid;gap:2px}\n.tile + .tile {padding-left:12px;border-left:1px solid var(--line)}\n.tile b {font-size:17px;letter-spacing:-.35px;white-space:nowrap;font-weight:600;line-height:24px}\n.tinted {background:var(--tint);padding:11px 13px;border-radius:12px}\n.tinted .field,.axis,.note,.footnote {font-size:11px}\n.chart {margin-top:6px;outline:none;position:relative;cursor:crosshair}\n.chart svg {width:100%;height:80px;overflow:visible}\n.axis {font-size:10.5px;color:var(--hint);height:16px}\n.chart-value {font-size:11px;color:var(--muted);min-height:16px;text-align:center;margin-top:3px}\n.footnote {margin-top:12px;padding-top:10px;border-top:1px solid var(--line);gap:8px}\ndetails {margin-top:12px}\nsummary {width:fit-content;font-size:11px;color:var(--muted)}\n.note {margin-top:6px;line-height:1.65}\n.empty {padding:15px 0;text-align:center;font-size:12px}\n.notice {font-size:11.5px;background:var(--tint);padding:9px 10px;border-radius:8px;margin-top:10px}\n@container (max-width:300px) {\n  .main {padding-left:12px;padding-right:12px}\n  .header {padding-left:12px}\n  .major {font-size:23px}\n  .hero,.barhead,.footnote {flex-wrap:wrap;gap:4px}\n  .tile b {font-size:14px}\n  .split {gap:6px}\n  .tile + .tile {padding-left:6px}\n  .tinted{padding:9px 8px}\n  .row {white-space:normal;flex-wrap:wrap}\n}\n@media (forced-colors:active) {\n  .bar,.panel {border:1px solid CanvasText}\n  .chip {color:ButtonText}\n}\n";
+function mountMetrics(host             , css        ) {
+  const shadow = host.attachShadow({ mode: 'open' });
+  const controller = new AbortController();
+  const { signal } = controller;
+  function html                                       (tag   , cls = '', text = '') {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text) node.textContent = text;
+    return node;
+  }
+  const box = (cls        , ...children                   ) => {
+    const node = html('div', cls);
+    node.append(...children);
+    return node;
+  };
+  function svg                                      (tag   , attrs                                 ) {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+    return node;
+  }
+  const icon = () => svg('svg', { viewBox: '0 0 18 18', width: 16, height: 16, fill: 'none',
+    stroke: 'currentColor', 'stroke-width': 1.65, 'stroke-linecap': 'round', 'aria-hidden': 'true' });
+  const dot = (color        ) => {
+    const d = html('i', 'dot');
+    d.style.color = 'var(--' + color + ')';
+    return d;
+  };
+  const field = (name        ) => html('span', 'field', name);
+  const row = (name        , value        ) => box('row', field(name), html('b', 'number', value));
+  const tile = (name        , value        ) => box('tile', field(name), html('b', '', value));
+  const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 });
+  const fmt = (n                ) => n == null ? '—' : number.format(n);
+  const pct = (n                ) => n == null ? '—' : n > 0 && n < 0.1 ? '<0.1%' :
+    n < 100 && n > 99.9 ? '>99.9%' : Number(n.toFixed(1)) + '%';
+  const rate = (n                ) => n == null ? '—' : '≈' + (n < 0.1 ? '<0.1' : n.toFixed(1));
+  const ms = (n               ) => n === null ? '—' : n < 1000 ? n + ' ms' : (n / 1000).toFixed(2) + ' 秒';
+  const ratio = (usage                 ) => usage?.input && usage.cached !== null ? usage.cached * 100 / usage.input : null;
+  const percent = (m                ) => m?.window && m.used !== null ? m.used * 100 / m.window : null;
+  const ringColor = (p               ) => p === null ? 'dim' : p >= 90 ? 'low' : p >= 75 ? 'ochre' : 'blue';
+
+  const ring = icon();
+  const arc = svg('circle', { cx: 9, cy: 9, r: 6.8, pathLength: 100, transform: 'rotate(-90 9 9)', 'stroke-width': 2.3 });
+  ring.append(svg('circle', { cx: 9, cy: 9, r: 6.8, opacity: 0.26, 'stroke-width': 2.3 }), arc);
+  const gauge = icon();
+  gauge.append(svg('path', { d: 'M2.6 14a7.35 7.35 0 1 1 12.8 0M9 10.5l3.6-4.1' }),
+    svg('circle', { cx: 9, cy: 10.5, r: 1, fill: 'currentColor' }));
+  const context = html('button', 'chip'), speed = html('button', 'chip');
+  const contextText = html('span'), speedText = html('span');
+  context.append(ring, contextText);
+  speed.append(gauge, speedText, html('span', 'unit', 'tok/s'));
+  const bar = box('bar', context, html('i', 'sep'), speed);
+  bar.setAttribute('role', 'group');
+  bar.setAttribute('aria-label', '输入框指标');
+  const panel = box('panel');
+  panel.id = 'powertools-metrics';
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-labelledby', 'metrics-title');
+  panel.hidden = true;
+  const popover = typeof panel.showPopover === 'function';
+  if (popover) panel.popover = 'manual';
+  const title = html('h2');
+  title.id = 'metrics-title';
+  const badge = html('span', 'tag');
+  const close = html('button', 'close');
+  close.type = 'button';
+  close.setAttribute('aria-label', '关闭详情');
+  const cross = icon();
+  cross.append(svg('path', { d: 'M5 5l8 8M13 5l-8 8' }));
+  close.append(cross);
+  const main = box('main');
+  panel.append(box('header', title, badge, close), main);
+  shadow.append(html('style', '', css), bar, panel);
+  let active                           = null;
+  let value              = 'loading';
+  let last = '';
+  let expanded = false;
+  function details(body        ) {
+    const how = html('details');
+    how.open = expanded;
+    how.append(html('summary', '', '统计口径'), box('note', body));
+    how.addEventListener('toggle', () => { if (how.isConnected) { expanded = how.open; locate(); } });
+    return how;
+  }
+
+  function chart(points         ) {
+    const block = box('section');
+    block.append(box('barhead', html('b', '', points.length ? '最近 ' + points.length + ' 个回复片段' : '近期趋势'),
+      box('legend', box('pair', dot('blue'), '速度'), box('pair', dot('mint'), '缓存'))));
+    if (!points.some(p => p.speed !== null || p.cache !== null)) {
+      block.append(box('empty', '等待带计时或用量的回复片段'));
+      return block;
+    }
+    const top = Math.max(10, Math.ceil(Math.max(...points.map(p => p.speed ?? 0)) / 10) * 10);
+    const area = box('chart');
+    const plot = svg('svg', { viewBox: '0 0 300 80', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+    const x = (i        ) => points.length === 1 ? 150 : 4 + i * 292 / (points.length - 1);
+    for (const y of [5, 40, 75]) plot.append(svg('path', { d: 'M4 ' + y + 'h292',
+      stroke: 'var(--line)', 'stroke-dasharray': y === 40 ? '3 4' : 'none' }));
+    const guide = svg('line', { y1: 3, y2: 77, stroke: 'var(--dim)', 'stroke-dasharray': '2 2' });
+    plot.append(guide);
+    const marks                     = [];
+    for (const key of ['cache', 'speed']         ) {
+      const color = key === 'speed' ? 'var(--blue)' : 'var(--mint)';
+      const scale = key === 'speed' ? top : 100;
+      let data = '', gap = true;
+      points.forEach((p, i) => {
+        const sample = p[key];
+        if (sample === null) { gap = true; return; }
+        const y = 75 - 70 * sample / scale;
+        data += (gap ? 'M' : 'L') + x(i) + ' ' + y;
+        gap = false;
+        const point = svg('circle', { cx: x(i), cy: y, fill: color, r: 1.8, 'data-idx': i });
+        marks.push(point);
+      });
+      plot.append(svg('path', { d: data, stroke: color, 'stroke-width': 1.9, 'stroke-linejoin': 'round',
+        'stroke-linecap': 'round', fill: 'none', 'vector-effect': 'non-scaling-stroke' }));
+    }
+    plot.append(...marks);
+    const output = box('chart-value');
+    area.tabIndex = 0;
+    area.setAttribute('role', 'slider');
+    area.setAttribute('aria-label', '回复片段，左右方向键查看');
+    area.setAttribute('aria-valuemin', '1');
+    area.setAttribute('aria-valuemax', String(points.length));
+    let selected = -1;
+    function show(index        ) {
+      const i = Math.min(points.length - 1, Math.max(0, index));
+      if (selected === i) return;
+      selected = i;
+      guide.setAttribute('x1', String(x(i)));
+      guide.setAttribute('x2', String(x(i)));
+      marks.forEach(p => p.setAttribute('r', Number(p.dataset.idx) === i ? '3.3' : '1.8'));
+      const p = points[i] ;
+      output.textContent = (i === points.length - 1 ? '最近' : '第 ' + (i + 1) + ' 段') +
+        '　' + rate(p.speed) + ' tok/s　·　缓存 ' + pct(p.cache);
+      area.setAttribute('aria-valuenow', String(i + 1));
+      area.setAttribute('aria-valuetext', output.textContent);
+    }
+    area.addEventListener('pointermove', event => {
+      const b = plot.getBoundingClientRect();
+      if (b.width) show(Math.round(((event.clientX - b.left) / b.width * 300 - 4) / 292 * (points.length - 1)));
+    });
+    area.addEventListener('pointerleave', () => show(points.length - 1));
+    area.addEventListener('keydown', e => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      show(e.key === 'Home' ? 0 : e.key === 'End' ? points.length - 1 : selected + (e.key === 'ArrowLeft' ? -1 : 1));
+    });
+    area.append(box('axis', html('span', '', top + ' tok/s'), html('span', '', '100%')), plot,
+      box('axis', html('span', '', '0'), html('span', '', '0%')));
+    show(points.length - 1);
+    block.append(area, output);
+    return block;
+  }
+
+  function showContext(m         ) {
+    const usagePercent = percent(m), used = m.used;
+    const meter = box('track meter');
+    if (usagePercent !== null) {
+      const fill = html('i');
+      fill.style.cssText = 'background:var(--' + ringColor(usagePercent) + ');width:' + usagePercent + '%';
+      if (usagePercent > 0) meter.append(fill);
+    }
+    main.append(box('hero', box('', box('major', pct(usagePercent)), field('上下文已用')),
+      box('align', html('strong', '', fmt(used) + ' / ' + fmt(m.window) + ' tokens'),
+        box('muted', '剩余 ' + fmt(used !== null && m.window ? m.window - used : null)))), meter);
+    if (m.breakdown && used) {
+      const track = box('track'), rows = box('rows');
+      for (const [key, name, color] of [
+        ['dialogue', '对话', 'blue'], ['instructions', '指令与工具定义', 'sky'], ['skills', '技能说明', 'purple'],
+        ['calls', '工具调用', 'ochre'], ['results', '工具结果', 'mint'], ['unknown', '未分类', 'dim'],
+      ]         ) {
+        const tokens = m.breakdown[key];
+        const portion = tokens / used * 100;
+        if (tokens) {
+          const piece = html('i');
+          piece.style.cssText = 'flex:' + tokens + ' 1 0%;background:var(--' + color + ')';
+          track.append(piece);
+        }
+        rows.append(box('row', box('field', dot(color), name), html('span', 'number', '≈' + fmt(tokens)),
+          html('span', 'share', pct(portion))));
+      }
+      main.append(box('section', box('barhead', html('b', '', '上下文构成'), field('估算 · tokens')), track, rows));
+    } else {
+      main.append(box('notice', used == null ? '等待下一次有效的上下文用量。' : '本次用量没有足够的分类信息。'));
+    }
+    const u = m.last;
+    const fresh = u?.input != null && u.cached != null ? u.input - u.cached : null;
+    main.append(box('section', box('barhead', html('b', '', '最近一次请求'), field('已压缩 ' + m.compactions + ' 次')),
+      row('输入 / 输出', fmt(u?.input) + ' / ' + fmt(u?.output)),
+      row('复用缓存 / 新增输入', fmt(u?.cached) + ' / ' + fmt(fresh)),
+      row('缓存命中率', pct(ratio(u)))),
+      details('占用取最近一次请求总量，最多计到模型窗口上限。分类按可见文本的 UTF-8 字节数粗估，每 4 字节约 1 token。超出总量时按比例缩减，余量计入未分类。压缩后根据保留内容重新估算。缓存已包含在输入中。'));
+  }
+
+  function showSession(m         ) {
+    main.append(box('barhead', html('b', '', '生成速度'), field('估算 · tok/s')),
+      box('split tinted', tile('最近有效', rate(m.speed)), tile('会话平均', rate(m.mean)), tile('峰值', rate(m.peak))),
+      chart(m.trend),
+      box('section', box('barhead', html('b', '', '最近完成的一轮')),
+        box('split', tile('首字等待', m.firstTextMs == null ? '—' : '≈' + ms(m.firstTextMs)),
+          tile('首 Token 耗时', ms(m.firstTokenMs)))),
+      box('section', box('barhead', html('b', '', '会话累计'), field('已完成 ' + m.turns + ' 轮')),
+        row('总用量', fmt(m.total?.total) + ' tokens'),
+        row('输入 / 输出', fmt(m.total?.input) + ' / ' + fmt(m.total?.output)),
+        row('缓存输入 / 命中率', fmt(m.total?.cached) + ' / ' + pct(ratio(m.total)))),
+      details('每段速度按该段文本的 token 数和生成时长估算。平均速度按时长加权，排除工具执行与等待。曲线左轴为速度，右轴为对应请求的缓存输入占比。首字等待从用户消息记录到首段回复开始，首 Token 耗时取客户端完成事件。缺失数据以 — 表示。'));
+  }
+
+  function render() {
+    if (!active) return;
+    const scroll = panel.scrollTop;
+    const focus = shadow.activeElement;
+    const restore = focus?.matches('.chart') ? '.chart' : focus?.matches('summary') ? 'summary' : '';
+    main.replaceChildren();
+    title.textContent = active === context ? '上下文用量' : '会话统计';
+    const model = typeof value === 'object' ? value.model : null;
+    badge.hidden = !model;
+    badge.title = badge.textContent = model ?? '';
+    if (typeof value === 'string') {
+      main.append(box('notice', value === 'loading' ? '正在读取当前会话…' : '当前会话暂时无法读取，正在重试。'));
+    } else {
+      if (active === context) showContext(value);
+      else showSession(value);
+      if (value.partial) main.append(box('notice', '已跳过损坏或超大的记录，部分统计可能不完整。'));
+    }
+    if (restore) main.querySelector             (restore)?.focus({ preventScroll: true });
+    panel.scrollTop = scroll;
+  }
+  function locate() {
+    if (!active) return;
+    const anchor = host.getBoundingClientRect();
+    const composer = host.parentElement?.getBoundingClientRect();
+    const gap = 8;
+    const top = Math.min(anchor.top, composer?.top ?? anchor.top);
+    const margin = Number.parseFloat(getComputedStyle(host).getPropertyValue('--powertools-top-margin')) || 10;
+    const above = top - gap - margin;
+    const bottom = Math.max(anchor.bottom, composer?.bottom ?? 0);
+    const below = innerHeight - bottom - gap - 10;
+    const up = above >= 250 || above >= below;
+    const room = up ? above : below;
+    if (room < 90 || innerWidth < 175 || host.style.visibility === 'hidden') { hide(); return; }
+    panel.style.maxHeight = Math.floor(room) + 'px';
+    const left = Math.max(10, Math.min(anchor.right - panel.offsetWidth, innerWidth - panel.offsetWidth - 10));
+    panel.style.left = Math.round(left) + 'px';
+    panel.style.top = Math.round(up ? top - gap - panel.offsetHeight : bottom + gap) + 'px';
+  }
+  function hide() {
+    if (!active) return;
+    active.setAttribute('aria-expanded', 'false');
+    active = null;
+    if (popover && panel.matches(':popover-open')) panel.hidePopover();
+    panel.hidden = true;
+    main.replaceChildren();
+  }
+  function toggle(chip                   ) {
+    if (active === chip) { hide(); return; }
+    if (active) active.setAttribute('aria-expanded', 'false');
+    active = chip;
+    active.setAttribute('aria-expanded', 'true');
+    expanded = false;
+    panel.hidden = false;
+    if (popover && !panel.matches(':popover-open')) panel.showPopover();
+    render();
+    panel.scrollTop = 0;
+    locate();
+  }
+  for (const [chip, key] of [[context, 'context'], [speed, 'session']]         ) {
+    chip.type = 'button';
+    chip.dataset.metric = key;
+    chip.setAttribute('aria-controls', panel.id);
+    chip.setAttribute('aria-haspopup', 'dialog');
+    chip.setAttribute('aria-expanded', 'false');
+    chip.addEventListener('click', () => toggle(chip));
+  }
+  close.addEventListener('click', () => {
+    const opener = active;
+    hide();
+    if (shadow.activeElement === close || document.activeElement === host) opener?.focus({ preventScroll: true });
+  });
+  // Preserve the caret on pointer clicks, including in a live draft. Do not
+  // intercept native keyboard or input events outside this shadow tree.
+  shadow.addEventListener('mousedown', e => {
+    if ((e.target           )?.closest('button')) e.preventDefault();
+    e.stopPropagation();
+  });
+  for (const name of ['click', 'pointerdown', 'dblclick']) shadow.addEventListener(name, e => e.stopPropagation());
+  document.addEventListener('pointerdown', e => {
+    if (active && !e.composedPath().includes(host)) hide();
+  }, { signal, capture: true });
+  document.addEventListener('keydown', e => {
+    if (!active || e.isComposing || e.key !== 'Escape') return;
+    const opener = active;
+    const focused = document.activeElement === host;
+    hide();
+    if (focused) {
+      opener.focus({ preventScroll: true });
+      e.stopPropagation();
+    }
+  }, { signal, capture: true });
+  const watch = new ResizeObserver(locate);
+  watch.observe(panel);
+  function theme() {
+    let dark                     ;
+    for (let el = host.parentElement; el && dark === undefined; el = el.parentElement) {
+      const styles = getComputedStyle(el);
+      const rgb = styles.backgroundColor.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/);
+      if (rgb && Number(rgb[4] ?? 1) >= .8) dark = Number(rgb[1]) * .21 + Number(rgb[2]) * .72 + Number(rgb[3]) * .07 < 130;
+      else if (el.matches('.dark,[data-theme="dark"]')) dark = true;
+      else if (el.matches('.light,[data-theme="light"]')) dark = false;
+    }
+    dark ??= matchMedia('(prefers-color-scheme: dark)').matches;
+    const name = dark ? 'dark' : 'light';
+    if (host.dataset.theme !== name) host.dataset.theme = name;
+  }
+  function update(view             ) {
+    theme();
+    const signature = JSON.stringify(view);
+    if (signature === last) return;
+    value = view;
+    last = signature;
+    const m = typeof view === 'object' ? view : null;
+    const p = percent(m);
+    arc.setAttribute('stroke-dasharray', (p ?? 0) + ' 100');
+    arc.setAttribute('stroke', 'var(--' + ringColor(p) + ')');
+    arc.setAttribute('opacity', p ? '1' : '0');
+    contextText.textContent = p === null ? '—' : p > 0 && p < 1 ? '<1%' : p < 100 && p > 99 ? '>99%' : Math.round(p) + '%';
+    speedText.textContent = rate(m?.speed);
+    context.title = '上下文已用 ' + pct(p) + ' · 查看构成';
+    speed.title = '最近有效速度 ' + rate(m?.speed) + ' tok/s · 查看会话统计';
+    for (const button of [context, speed]) button.setAttribute('aria-label', button.title);
+    render();
+  }
+  return {
+    update, locate,
+    dispose() { controller.abort(); watch.disconnect(); hide(); },
+  };
+}
+function positionMetrics(host             , owner             , editor             ) {
+  const rect = owner.getBoundingClientRect();
+  const edit = editor.getBoundingClientRect();
+  const selector = '[data-composer-footer-responsive],[data-composer-utility-rail]';
+  const interactive = 'button,a,input,select,textarea,[tabindex],[role=button],[role=menuitem],[contenteditable=true]';
+  const inside = [...owner.querySelectorAll             (selector)].filter(f => f.offsetWidth && !f.contains(editor));
+  const footer = inside.find(el => el.hasAttribute('data-composer-utility-rail')) ?? inside[0];
+  let x = 0, y = 0;
+  let inline = false;
+  host.removeAttribute('data-compact');
+  host.dataset.place = 'inline';
+  if (footer) {
+    const bounds = footer.getBoundingClientRect();
+    const controls = [...footer.querySelectorAll             (interactive + ',svg,img,label')];
+    // Count static text too. Don't inspect the editor or any conversation.
+    const walker = document.createTreeWalker(footer, NodeFilter.SHOW_TEXT);
+    const blocks            = controls.map(control => control.getBoundingClientRect());
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!n.textContent?.trim() || n.parentElement?.closest(interactive)) continue;
+      const range = document.createRange();
+      range.selectNode(n);
+      blocks.push(range.getBoundingClientRect());
+    }
+    const height = host.offsetHeight;
+    y = (bounds.top + bounds.bottom - height) / 2;
+    const left = Math.max(rect.left, bounds.left, 0) + 5;
+    const right = Math.min(rect.right, bounds.right, innerWidth) - 5;
+    let cursor = left, gap = 0, end = 0;
+    const consider = (to        ) => {
+      if (to - cursor > gap) { gap = to - cursor; end = to; }
+    };
+    for (const b of blocks.sort((a, b) => a.left - b.left)) {
+      if (!b.width || !b.height || b.bottom <= y || b.top >= y + height || b.right < left || b.left > right) continue;
+      consider(b.left - 6);
+      cursor = Math.max(cursor, b.right + 6);
+    }
+    consider(right);
+    if (host.offsetWidth > gap) host.setAttribute('data-compact', '');
+    if (blocks.some(b => b.width > 0) && y >= edit.bottom && y >= bounds.top &&
+        y + height <= innerHeight && gap >= host.offsetWidth) {
+      x = end - host.offsetWidth;
+      inline = true;
+    }
+  }
+  if (!inline) {
+    host.dataset.place = 'edge';
+    host.removeAttribute('data-compact');
+    if (host.offsetWidth + 10 > rect.width) host.setAttribute('data-compact', '');
+    x = rect.right - host.offsetWidth - 4;
+    y = rect.top - host.offsetHeight - 5;
+  }
+  const fits = x >= rect.left && x >= 0 && y >= 0 && x + host.offsetWidth <= innerWidth &&
+    y + host.offsetHeight <= innerHeight && rect.bottom > 0 && rect.top < innerHeight;
+  host.style.left = Math.round(x) + 'px';
+  host.style.top = Math.round(y) + 'px';
+  // A transform on an ancestor can change the containing block of fixed elements.
+  const actual = host.getBoundingClientRect();
+  if (Math.abs(actual.left - x) > 1 || Math.abs(actual.top - y) > 1) {
+    host.style.left = Math.round(2 * x - actual.left) + 'px';
+    host.style.top = Math.round(2 * y - actual.top) + 'px';
+  }
+  const placed = host.getBoundingClientRect();
+  let hidden = !fits || Math.abs(placed.left - x) > 2 || Math.abs(placed.top - y) > 2;
+  if (!hidden && !inline) {
+    // A handoff or approval button may appear above the composer. Never
+    // cover it with the fallback. Hit testing is limited to the proposed bar.
+    for (let sx = placed.left + 3; sx < placed.right; sx += 10) {
+      const over = document.elementsFromPoint(sx, placed.top + placed.height / 2);
+      if (over.some(el => el !== host && !el.contains(host) && el.closest(interactive))) {
+        hidden = true;
+        break;
+      }
+    }
+  }
+  host.style.visibility = hidden ? 'hidden' : 'visible';
+  return !hidden;
+}
+const owner = document.querySelector('.composer');
+const editor = document.getElementById('editor');
+const host = document.createElement('span');
+host.style.cssText = 'position:fixed;display:block;width:max-content;z-index:2';
+owner.append(host);
+const widget = mountMetrics(host,css);
+const buttons = [...document.querySelectorAll('.choice')];
+const state = new URLSearchParams(location.search);
+const has = key => document.getElementById(key).getAttribute('aria-pressed') === 'true';
+const button = key => host.shadowRoot.querySelector('[data-metric="' + key + '"]');
+let card = state.get('card') === 'context' ? 'context' : 'session';
+function reflect() {
+  for(const b of buttons) {
+    if(button(b.dataset.card).getAttribute('aria-expanded') === 'true') card = b.dataset.card;
+    b.setAttribute('aria-pressed', button(b.dataset.card).getAttribute('aria-expanded'));
+  }
+}
+function layout() {
+  document.documentElement.classList.toggle('dark',has('theme'));
+  owner.classList.toggle('narrow',has('width'));
+  const ceiling = window.innerWidth <= 880 ? document.querySelector('aside') : document.querySelector('header');
+  host.style.setProperty('--powertools-top-margin', Math.max(10, ceiling.getBoundingClientRect().bottom + 6) + 'px');
+  widget.update(has('data') ? empty : example);
+  positionMetrics(host,owner,editor);
+  widget.locate();
+}
+function open(key) {
+  if (button(key).getAttribute('aria-expanded') !== 'true') button(key).click();
+}
+for (const b of buttons) b.onclick = () => open(b.dataset.card);
+for (const b of document.querySelectorAll('.switches button')) {
+  if(state.has(b.id)) b.setAttribute('aria-pressed','true');
+  b.onclick = () => {
+    b.setAttribute('aria-pressed', String(!has(b.id)));
+    layout();
+    open(card);
+  };
+}
+const observer = new MutationObserver(reflect);
+observer.observe(host.shadowRoot, {subtree:true,attributes:true,attributeFilter:['aria-expanded']});
+addEventListener('resize',layout);
+addEventListener('scroll',layout);
+new ResizeObserver(layout).observe(owner);
+layout();
+open(card);
+</script>
+</html>
