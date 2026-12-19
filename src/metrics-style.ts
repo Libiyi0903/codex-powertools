@@ -6,6 +6,7 @@ export const metricsStyle = `
   --blue:#5664d7; --mint:#11856c; --sky:#519bc5; --ochre:#d19334;
   --low:#cf5461; --dim:#b0b7bf; --purple:#a483ca;
   --healthy:#398120; --warning:#b32439;
+  --powertools-chip-gap:6px;
   --shadow:0 12px 38px #1722381a,0 2px 7px #18263e0b;
   color-scheme:light; font:400 12px/1.45 "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;
   color:var(--ink); text-align:left; font-variant-numeric:tabular-nums; letter-spacing:0;
@@ -26,7 +27,7 @@ button:focus-visible,summary:focus-visible,.chart:focus-visible {outline:2px sol
 button:hover,button[aria-expanded=true]{background:var(--hover);color:var(--hoverInk)}
 button:active{opacity:.78}
 svg{display:block;flex:none}
-.bar {display:flex;align-items:center;gap:6px;width:max-content;color:var(--muted);height:26px}
+.bar {display:flex;align-items:center;gap:var(--powertools-chip-gap);width:max-content;color:var(--muted);height:26px}
 .chip {display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;
   pointer-events:auto;-webkit-app-region:no-drag;
   font-weight:600;font-size:12px;line-height:16px;border-radius:7px;height:26px;padding:0 7px;min-width:26px}
@@ -62,7 +63,7 @@ svg{display:block;flex:none}
 .quota-refresh:disabled {opacity:.65;cursor:default}
 .quota-footer {flex-wrap:wrap}
 .quota-footer .quota-refresh {flex:none}
-:host([data-dense]) .bar {gap:1px}
+:host([data-dense]) {--powertools-chip-gap:1px}
 :host([data-dense]) .chip {gap:4px;padding:0 4px;font-size:11px}
 :host([data-dense]) .quota-divider {margin:0 -1px}
 :host([data-compact]) .chip span {display:none}

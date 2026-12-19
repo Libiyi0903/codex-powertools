@@ -104,12 +104,12 @@ export function positionMetrics(host: HTMLElement, owner: HTMLElement, editor: H
   const top = center - height / 2;
   if (!center || !height || top < Math.max(0, edit.bottom - 1) || top + height > Math.min(innerHeight, root.bottom + 1)) return hide();
 
-  // Only gaps bounded by native controls qualify. Leave both ends usable,
-  // including disabled controls and the native context indicator.
+  // Keep clearance on the model side. The approval side uses the same
+  // gap as the chips, which depends on how much of the row fits.
   let previous = -Infinity, left = 0, right = 0;
   for (const b of blocks.sort((a, b) => a.left - b.left)) {
     if (b.bottom <= top || b.top >= top + height) continue;
-    const start = Math.max(previous, root.left, 0) + 5;
+    const start = Math.max(previous, root.left, 0);
     const end = Math.min(b.left, root.right, innerWidth) - 5;
     if (previous !== -Infinity && end - start > right - left) {
       left = start;
@@ -117,17 +117,20 @@ export function positionMetrics(host: HTMLElement, owner: HTMLElement, editor: H
     }
     previous = Math.max(previous, b.right);
   }
-  const room = right - left;
-  if (!room) return hide();
+  if (right <= left) return hide();
   host.removeAttribute('data-compact');
   host.removeAttribute('data-dense');
-  if (host.getBoundingClientRect().width > room) host.setAttribute('data-dense', '');
-  if (host.getBoundingClientRect().width > room) host.setAttribute('data-compact', '');
+  const startX = () => left + parseFloat(getComputedStyle(host).getPropertyValue('--powertools-chip-gap'));
+  let x = startX();
+  if (x + host.getBoundingClientRect().width > right) {
+    host.setAttribute('data-dense', '');
+    x = startX();
+    if (x + host.getBoundingClientRect().width > right) host.setAttribute('data-compact', '');
+  }
   const before = host.getBoundingClientRect();
-  if (!before.width || before.width > room) return hide();
-  const x = (left + right - before.width) / 2;
+  if (!Number.isFinite(x) || !before.width || x + before.width > right) return hide();
   // Adjust from the measured origin so a translated ancestor is harmless.
-  host.style.left = Math.round((parseFloat(host.style.left) || 0) + x - before.left) + 'px';
+  host.style.left = (parseFloat(host.style.left) || 0) + x - before.left + 'px';
   host.style.top = Math.round((parseFloat(host.style.top) || 0) + top - before.top) + 'px';
   const placed = host.getBoundingClientRect();
   if (Math.abs(placed.left - x) > 1 || Math.abs(placed.top - top) > 1) return hide();
