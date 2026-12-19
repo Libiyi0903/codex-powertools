@@ -321,8 +321,13 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await evaluate(session + '.textContent'), '48.0 tok/s');
     assert.equal(await evaluate(session + '.title.includes("≈48.0 tok/s")'), true);
     assert.equal(await evaluate('fixture.inline() && fixture.nativeIntact()'), true);
-    assert.equal(await evaluate('Math.abs(fixture.host().getBoundingClientRect().left + fixture.host().offsetWidth / 2 - ' +
-      'fixture.root.getBoundingClientRect().left - fixture.root.offsetWidth / 2) < 2'), true);
+    const gaps = await evaluate(`(() => {
+      const row = [fixture.rail.children[1], ...fixture.ui('.bar').children].map(el => el.getBoundingClientRect());
+      return row.slice(1).map((b, i) => b.left - row[i].right);
+    })()`) as number[];
+    // Fractional display scaling can turn a 6px gap into 6.000008 CSS pixels.
+    assert.equal(gaps.length, 3);
+    for (const gap of gaps) assert.ok(Math.abs(gap - 6) < 0.05, `Expected a 6px gap, measured ${gap}px`);
     results.push(stage);
     stage = 'offscreen-composer-does-not-evict-footer';
     await evaluate(`{
@@ -422,10 +427,9 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
           f.clip.style.height = (76 + f.frames.length * 5) + 'px';
           requestAnimationFrame(() => {
             const b = f.host().getBoundingClientRect(), left = f.rail.children[1].getBoundingClientRect().right;
-            const right = f.model.getBoundingClientRect().left;
-            const inline = f.inline(), same = f.host() === f.originalHost, error = b.left + b.right - left - right;
-            f.frames.push(inline && same && Math.abs(error) <= 2);
-            f.resizeDetails.push([f.root.offsetWidth, inline, same, error, b.width, f.host().style.visibility]);
+            const inline = f.inline(), same = f.host() === f.originalHost;
+            f.frames.push(inline && same);
+            f.resizeDetails.push([f.root.offsetWidth, inline, same, b.left - left, b.width, f.host().style.visibility]);
             resize();
           });
         }
@@ -504,7 +508,7 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await quotaText(), '61%/35%');
     assert.equal(await evaluate(quota + '.title'), '5 小时额度剩余 61% · 每周额度剩余 35%');
     assert.equal(await evaluate('fixture.inline() && !fixture.host().hasAttribute("data-compact")'), true);
-    // Changing just the model picker width must move the chips without a tick.
+    // Changing just the model picker width must compact the chips without a tick.
     await evaluate('fixture.modelStyle = fixture.model.getAttribute("style"); fixture.model.style.width="270px"');
     for (let i = 0; i < 80 && !await evaluate('fixture.inline()'); i++) await wait(25);
     assert.equal(await evaluate('fixture.inline() && fixture.host().hasAttribute("data-compact")'), true);
