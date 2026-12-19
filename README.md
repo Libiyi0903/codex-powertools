@@ -1,126 +1,189 @@
 # Codex Powertools
 
-Windows 桌面版 Codex 的本机助手。Git 栏在输入框上方，上下文、速度和剩余额度在输入框内，与批准、模型选择和发送按钮同排。支持热更新，也可以选择跟随 ChatGPT 启动，保留原厂自启设置。
+在 Windows 版 Codex 输入框旁查看**上下文、生成速度和剩余额度**，打开项目目录或切换 Git 分支。
 
-![普通宽度下的 Git 栏和会话指标](docs/p5-layout.png)
+[安装与启动](#安装与启动) · [功能图解](#功能图解) · [日常操作](#日常操作) · [更新与移除](#更新与移除) · [常见问题](#常见问题)
 
-克隆仓库后，用浏览器打开 [P5 离线交互预览](docs/p5-preview.html)，可以切换到新会话，试用双档、单档、低额度、网络异常、窄窗口和深色模式。页面使用模拟数据，不读取账号或本机仓库。[新会话截图](docs/p5-draft.png) · [窄窗口截图](docs/p5-small.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/overview-dark.png">
+  <img src="assets/readme/overview.png" alt="输入框上方是 atlas 项目和 main 分支，底栏依次显示上下文已用 53.5%、生成速度 48.0 tok/s 和剩余额度 88% / 74%">
+</picture>
 
-## 首次运行
+**免安装体验**　下载 [离线预览文件](docs/p5-preview.html) 并用浏览器打开，或在克隆后双击 `docs\p5-preview.html`。点击功能名称查看详情，用顶部菜单试用新会话、低额度和分支切换。预览和截图均使用模拟数据，不读取账号或操作本机仓库。
 
-准备好 Windows 商店版 Codex、Node.js 24 和 Git for Windows。确认 `node`、`npm.cmd` 和 `git` 在终端中可用，在项目根目录运行以下命令。
+## 安装与启动
+
+### 1. 准备环境
+
+- 在 **Windows** 上安装 Microsoft Store 版 Codex，确认能从原图标打开 ChatGPT 并进入 Codex 对话。
+- 安装 [Node.js](https://nodejs.org/) **24 或更高版本**和 [Git for Windows](https://gitforwindows.org/)。安装后重新打开 PowerShell。
+- 在 PowerShell 中依次执行 `node --version`、`npm.cmd --version` 和 `git --version`。三条命令都应显示版本号。
+
+### 2. 克隆仓库并安装依赖
+
+在文件资源管理器中打开准备存放项目的文件夹，在地址栏输入 `powershell` 并按 Enter。逐行执行以下命令，任一步报错时先解决该错误。
 
 ```powershell
+git clone https://github.com/Libiyi0903/codex-powertools.git
+Set-Location .\codex-powertools
 npm.cmd ci --ignore-scripts
 npm.cmd run update
 ```
 
-第二条命令会运行类型检查和自动化测试，通过后在本机生成 `.runtime`。保存草稿并等任务结束，从托盘完全退出客户端，再双击 [P5-Start.cmd](P5-Start.cmd) 启动。用 [P5-Status.cmd](P5-Status.cmd) 查看连接状态。
+已经克隆过仓库时，直接在含有 `package.json` 的项目根目录执行最后两行。首次运行 `update` 会检查类型、运行测试，并在项目的 `.runtime` 目录生成插件。看到 **“本地版本 … 已发布”** 后再启动。
 
-如需跟随原图标启动，双击 [P5-Auto-On.cmd](P5-Auto-On.cmd)。**启用后，新开的普通窗口可能自动退出并重开一次。** 等窗口稳定后再输入，以免丢失草稿。
+### 3. 首次启动并确认连接
 
-## 怎么打开
+1. 等所有任务结束，保存草稿，在 Windows 系统托盘中完全退出 ChatGPT。只关闭窗口可能仍有后台进程。
+2. 在本机的 `codex-powertools` 文件夹中双击 **`P5-Start.cmd`**。客户端打开后，进入一条 Codex 对话。
+3. 双击 **`P5-Status.cmd`**。看到 **“已连接，私有管道运行中”**，说明助手已经连上客户端。
+4. 新会话只显示额度。发送第一条消息后，助手匹配本地会话记录，再根据实际数据显示 Git 栏、上下文和速度。
 
-| 当前情况 | 操作 |
-| --- | --- |
-| 已启用跟随，Windows 登录或从原图标启动 | 照常打开。若新进程缺少连接，助手会间隔 2.5 秒复查，然后免确认正常退出并带参数重开一次。冷启动时请等重开完成再输入，避免丢失草稿。 |
-| 查看或更改自动挂载 | [P5-Status.cmd](P5-Status.cmd) 可查登录项和运行状态。[P5-Auto-Off.cmd](P5-Auto-Off.cmd) 关闭跟随并移除本助手登录项，[P5-Auto-On.cmd](P5-Auto-On.cmd) 恢复。两者都保留当前窗口和原厂开关。 |
-| 已经使用了一段时间的普通窗口没有挂载 | 等所有任务结束并保存草稿，再双击 [P5-Repair.cmd](P5-Repair.cmd)。这个手动入口保留 8 秒复查与确认，90 秒无操作取消。 |
-| 希望第一次就带插件打开 | 从托盘完全退出后双击 [P5-Start.cmd](P5-Start.cmd)，直接使用私有管道。已有普通实例时会保留并提示。 |
-| 已连接，想查是否挂上 | 双击 [P5-Status.cmd](P5-Status.cmd)，分别查看已绑定会话和新会话仅显示额度的窗口数。若控件不可见，可查看页面和布局状态。 |
-| 临时收起插件，随后继续用 | 依次使用 [P5-Pause.cmd](P5-Pause.cmd) 与 [P5-Resume.cmd](P5-Resume.cmd)。暂停时保留管道，不用重启。 |
-| 结束本次插件连接 | [P5-Stop.cmd](P5-Stop.cmd) 会断开管道并移除控件，保留客户端。跟随助手不会重启这个实例，下次完整启动仍会自动检查。若需持续关闭，请先用 Auto-Off。 |
+### 4. 跟随原图标启动（可选）
 
-**自动启动的范围**　启用跟随后，助手会在当前用户的 Windows 启动文件夹创建 `Codex Powertools.lnk`，指向本目录的 `scripts\p5.ps1`。助手随用户登录在后台等待。没有 ChatGPT 进程时不会代为打开。助手保留原厂开关、原快捷方式、协议和应用包，不注册系统服务或计划任务。移动本项目之前请先用 Auto-Off 移除旧链接。
+> [!WARNING]
+> 启用自动跟随后，如果新开的普通窗口没有连接插件，助手会在 2.5 秒后复查。符合条件时，客户端会**无需确认退出并重开一次**。请等窗口稳定后再输入，以免丢失草稿。
 
-**退出保护**　首次启用时保留已有窗口。自动流程只处理新启动且唯一可识别的普通主进程，跳过已连接、暂停、主动断开和带文件、链接等额外参数的实例。不强制结束进程，不循环重启。普通窗口不能可靠报告未发送草稿和任务状态，刚启动时请等窗口稳定再操作。
+双击 **`P5-Auto-On.cmd`** 启用。当前已打开的窗口会保留，下次从原图标启动即可。助手在 Windows 启动文件夹中添加自己的登录项，保留原厂自启设置和快捷方式。登录后它只等待客户端启动，不会主动打开 ChatGPT。
 
-**任务栏图标**　P5 使用商店包注册的启动别名，保持原固定图标的应用标识。旧版重开的窗口若仍单独显示在任务栏末尾，等任务完成并保存草稿，从托盘完全退出一次，再点原固定图标。无需取消固定。别名缺失或指向不同版本时，自动检查会保留原窗口。
+只想按需使用时，跳过这一步，以后用 `P5-Start.cmd` 启动。
 
-**连接权限**　P5 仅在这次打开时传入 `--remote-debugging-pipe`，助手通过继承管道访问原版客户端页面，没有为插件开放网络调试端口。请只在可信项目目录运行。原来的 [P1-Start.cmd](P1-Start.cmd) 仍供兼容性测试，旧版会使用本机随机调试端口，其他本机进程可能访问。要关闭旧端口必须完全退出该实例。
+## 功能图解
 
-## 使用 Git 栏
+### 上下文用量与生成速度
 
-- 点击输入框上方的文件夹，在资源管理器中打开当前会话工作目录。普通目录只显示文件夹。不会自动初始化仓库。
-- 点击分支名，输入本地分支名或其他工作树的路径进行搜索。带锁的分支会显示占用路径。遇到多个仓库时先选择仓库，点击菜单顶部的路径可改选。右上角可手动刷新。
-- 选中可用分支后，核对完整路径、当前分支和目标分支，点击“确认切换”。确认 45 秒内有效。按 Esc、点击取消或切换会话都会放弃尚未提交的选择。
-- 助手只在仓库明确、任务已结束、工作区干净、目标分支未被占用时允许切换，确认后会复查。不会强制切换、自动暂存、贮藏、提交或操作远端。
+- **点击圆环 `53.5%`**，查看最近一次请求用了多少上下文、还能容纳多少 Token，以及对话、工具结果等内容的估算占比。图中上限为 258,400 Token，还可用 120,156。
+- **点击速度表 `48.0 tok/s`**，对比最近一次有效速度、会话平均值和峰值。把鼠标移到曲线上，或聚焦后按 ← / →，可逐段查看最近 16 个回复片段的速度和缓存命中率。
 
-## 查看指标
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/context-dark.png">
+    <img src="assets/readme/context.png" alt="上下文用量 53.5%，按对话、工具结果等分类，并列出最近一次请求的缓存命中率" width="354" align="top">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/speed-dark.png">
+    <img src="assets/readme/speed.png" alt="会话统计面板，最近有效速度约 48 tok/s，图表对比 16 个回复片段的速度和缓存" width="354" align="top">
+  </picture>
+</p>
 
-**新会话**在批准和模型选择之间只显示账号额度，点击可查看重置时间和刷新。没有会话 ID 时，助手不会查找会话文件、计算上下文和速度或启动 Git 检查。发送后，助手等本地记录与当前会话匹配，有上下文用量时显示上下文环，有可计时回复时显示速度表。切回空白草稿会关闭旧详情并清除会话数据。
+按 Esc、再次点击图标或点击浮窗外部都可以关闭详情。
 
-- **上下文**显示最近一次请求的上下文已用百分比。点击查看窗口上限、剩余量、分类构成、压缩次数，以及最近的输入、输出和缓存。
-- **速度表**显示最近一个可计时回复片段的估算速度，单位为 tok/s。悬停或打开详情可查看估算标记。点击查看会话加权平均和峰值、最近完成一轮的首字与首 Token 耗时、累计用量和缓存命中率。鼠标移到曲线或聚焦后按左右键查看最近 16 个片段。
-- **剩余额度**按 Codex 实际返回的周期显示。双档示例 `88% / 74%` 中，左值和外环代表 5 小时剩余，右值和内环代表本周剩余。任一档剩余不超过 10% 时，该档数字变红。只有一档时显示带 `5h` 或 `周` 等周期标记的单环。点击查看本地重置时间、倒计时、7 天匀速参考和最近更新时间。“刷新额度”仅重新查询，不消费任何重置机会。
-- 点击同一按钮、浮窗右上角的关闭按钮、浮窗外部或按 Esc 关闭。
-- 统计栏固定在批准与模型选择之间。滚动聊天记录、长草稿或附件时，统计栏跟随输入框底部的按钮行。缩窄窗口时先缩小间距，再只保留图标。若仍放不下或前景控件挡住按钮，则暂时隐藏，空间恢复后重新显示。
-- `≈` 表示估算，`—` 表示没有可信数据。点击浮窗底部的“统计口径”可查看依据。分类只在本机内存中估算，助手不保存正文副本，不上传会话内容。
+速度按回复片段估算。**首字等待**从记录用户消息算到首段回复开始，**首 Token 耗时**来自客户端记录，两者可能不同。点击浮窗底部的“统计口径”可查看计算方式。
 
-[OpenAI 的额度说明](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-shared-usage-limits)列出 Plus 的 5 小时和每周两档限制。两档均需有余量，5 小时重置不会补充周额度。插件按服务端实际返回的周期展示，只收到周额度时不会推算 5 小时值。
+### 剩余额度与重置时间
 
-额度优先利用当前 Codex 客户端返回的实时信息。首次加载时，如果同一窗口在 15 秒内先后返回了匹配的账号和额度，底栏可先显示并在后台复核。没有收到完整信息时，通过随客户端安装的 Codex App Server 只读查询。Plus 返回两档时，底栏按 `5h`、`周` 展示剩余百分比，详情分别显示重置时间和倒计时。只返回一档就只显示这一档。一个周期到期时，后台复查期间保留另一档仍有效的近期读数，注明上次更新时间和刷新状态。
+点击 **`88% / 74%`** 打开额度详情。外环和左侧数字表示 **5 小时剩余 88%**，内环和右侧数字表示 **本周剩余 74%**。这里只显示账号实际返回的周期，只有一档时显示单环。
 
-**刷新时保留数字。** 点击“刷新额度”会在后台复查，期间继续显示同一账号未到期的近期读数，按钮显示“刷新中…”。到期的档位立即移除。账号变化或工作区冲突时清空读数，等新身份通过核验再显示。
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/quota-dark.png">
+    <img src="assets/readme/quota.png" alt="额度充足时，5 小时剩余 88%，本周剩余 74%，下方显示重置时间和刷新按钮" width="354" align="top">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/low-dark.png">
+    <img src="assets/readme/low.png" alt="低额度提醒，5 小时剩余 0%，本周剩余 9%，两项都标红" width="354" align="top">
+  </picture>
+</p>
 
-**跟随客户端。** 侧栏官方用量圆环与已核验的账号额度匹配后，底栏跟随当前窗口的剩余百分比下降，详情显示“跟随客户端”和核验时间。无需展开官方菜单。菜单中的额外额度余额与每周剩余百分比分开计算。
+- **看重置时间**　每档单独显示本地重置时间和倒计时。余量降到 10% 或以下时，该档数字变红。
+- **看本周进度**　“7 天匀速参考”的竖线表示本周还剩多少时间。第一张图中还剩 34% 的时间和 74% 的额度，额度比匀速参考多 40 个百分点。
+- **手动刷新**　点击右下角“刷新额度”重新查询。刷新期间保留同一账号未到期的读数。切换账号时清空旧值，核验新账号后再显示。
 
-跟随正常或最近两分钟内收到同账号的完整额度时，插件不会每五分钟另查一次，也不会因对话结束重复查询。官方信息缺失、相互冲突或到期后缺少新周期数据时，插件才自动补查。切号后先清空旧读数，再核对新账号。如果官方圆环本身停止更新，可以点击“刷新额度”独立查询。
+### 工作目录与 Git 分支
 
-会话切换和额度查询完成会主动通知助手更新，保留定时检查作为后备。输入框与可见的活动会话 ID 冲突时暂不显示控件。较长的会话记录分批连续读取，初次显示上下文和速度无需等待 Git 检查结束。
+1. 点击输入框上方的文件夹名，例如 `atlas`，在资源管理器中打开当前工作目录。普通目录只显示文件夹。发现多个仓库时，先选择要操作的仓库。
+2. 点击分支名 `main`，按分支名或工作树路径搜索。带锁的分支已被其他工作树占用，可以查看占用路径。
+3. 选中目标分支，例如 `feature/search`。核对仓库路径和切换方向，在 **45 秒内**点击“确认切换”。按 Esc 或点击“取消”即可放弃。
 
-## 如何更新
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/branches-dark.png">
+    <img src="assets/readme/branches.png" alt="本地分支搜索，当前为 main，docs/quickstart 被另一工作树占用" width="354" align="top">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/confirm-dark.png">
+    <img src="assets/readme/confirm.png" alt="确认切换分支，核对 atlas 仓库从 main 切换到 feature/search" width="354" align="top">
+  </picture>
+</p>
 
-| 使用场景 | 操作 | 结果 |
+切换会更新工作区文件。只有任务已结束、工作区干净、目标分支可用时才能切换。点击确认后助手会再次检查，条件不满足时仍可查看分支。助手不会自动暂存、提交、贮藏改动或操作远端。
+
+<details>
+<summary>查看新会话和窄窗口下的布局</summary>
+
+新会话尚未产生上下文和速度数据，底栏先显示账号额度。
+
+![新会话的批准与模型选择按钮之间只有额度双环](docs/p5-draft.png)
+
+窗口变窄时，助手会收起数字，保留可点击的图标。如果图标也放不下，加宽窗口或收起遮挡输入框的菜单即可。
+
+![窄窗口深色布局，底栏依次保留上下文、速度和额度图标](docs/p5-small.png)
+
+</details>
+
+## 日常操作
+
+下面的文件都在本机项目根目录中，双击即可运行。
+
+| 目的 | 双击文件 | 结果 |
 | --- | --- | --- |
-| 一次更新 | 双击 [P1-Update.cmd](P1-Update.cmd) 或运行 `npm.cmd run update` | 检查通过后发布本地版本。已运行的助手会自动切换，用 P5-Status 核对运行版本和结果。 |
-| 连续开发 | 在项目目录另开一个终端运行 `npm.cmd run watch` | 保存 `src` 下的插件模块后自动检查和发布。按 Ctrl+C 停止监听。 |
-| 只查状态 | `npm.cmd run status` | 查看客户端数量、调试接口和助手状态，不启动应用。 |
+| 手动启动 | `P5-Start.cmd` | 从完全退出的状态启动客户端并连接插件。已有普通窗口时会保留并提示。 |
+| 检查连接 | `P5-Status.cmd` | 查看插件版本、连接状态、可见窗口数和自动跟随状态。 |
+| 修复普通窗口 | `P5-Repair.cmd` | **先保存草稿并等任务结束。** 助手等待 8 秒复查，确认后退出并重开客户端，90 秒未确认则取消。 |
+| 隐藏或恢复插件 | `P5-Pause.cmd` / `P5-Resume.cmd` | 保留连接，随时恢复，无需重启。 |
+| 开启或关闭自动跟随 | `P5-Auto-On.cmd` / `P5-Auto-Off.cmd` | 管理后续启动行为，保留当前窗口和已有连接。 |
+| 结束本次连接 | `P5-Stop.cmd` | 移除控件并断开连接，客户端保持打开。下次完整启动时才能重新连接。 |
 
-更新时保留客户端和页面。类型或测试错误会阻止发布。新版无法启动时保留旧版，新界面未通过挂载检查时尝试恢复上一版。发布完成和已在窗口生效是两个独立步骤。修改管道宿主、启动脚本或调度器时，需要在下一次完整启动时加载。日常更新指标、额度或 Git 栏无需重启。
+## 更新与移除
 
-仅在可信的插件项目目录里启用监听。当前发布只处理 `src` 目录第一层的 TypeScript 模块，不从网络下载更新，不监视 Codex 打开的其他项目。
-
-## 助手状态
-
-| 状态关键字 | 含义 |
-| --- | --- |
-| `ordinary` / `inactive` | 普通实例已打开 / 客户端未运行。 |
-| `starting` / `connected` | 助手正在启动 / 已通过管道连接。窗口可见数分别看 `bound` 和 `quotaOnly`。 |
-| `partial` | 同时有多个客户端进程，仅统计其中已连接助手的窗口。 |
-| `paused` / `detached` | 已暂停，可以恢复 / 管道已断开，需下次完整启动。 |
-| `updated` / `rolled-back` / `kept` / `incomplete` | 热更新已生效 / 已回退 / 保留当前版 / 发布文件不完整。 |
-| `quota-only` / `quota-hidden` | 新会话尚无 ID，额度按钮可点击 / 暂时被遮挡或空间不足。按钮可点击时仍可能在查询额度。 |
-| `bound` | 已唯一匹配会话和本地工作目录，当前显示的按钮均可点击。上下文和速度各自有数据才出现。 |
-| `bound-hidden` | 已绑定，当前空间不足、需要避让原生操作，或有其他元素挡住了按钮。 |
-| `no-composer` / `no-thread` | 页面无可用输入区或还没有会话标识。 |
-| `ambiguous-composer` / `ambiguous-thread` | 有多个候选，暂不显示。 |
-| `unsupported-id` / `not-found` | 标识格式未支持，或本地找不到对应记录。 |
-| `invalid-meta` / `ambiguous-file` / `unavailable` | 元数据不匹配、存在多个候选文件或本机文件暂时不可读。 |
-| `switching` / `reconnecting` | 正在切换会话或等待页面重新挂载。 |
-
-## 开发与复验
-
-日常启动使用 Node.js 内置模块与 Windows PowerShell。分支功能和自动化测试需要 PATH 中的 Git for Windows。隔离桌面测试另外需要 PowerShell 7.4 以上。
+**更新到 GitHub 最新版**　在项目根目录打开 PowerShell，逐行运行以下命令。如果拉取失败，先处理 Git 提示。
 
 ```powershell
-npm.cmd run check
-npm.cmd run preview
-npm.cmd run test:launcher
-npm.cmd run test:desktop
-npm.cmd run test:private
-npm.cmd run test:repair
-npm.cmd run test:follow
-npm.cmd run test:login
-npm.cmd run test:auto
-npm.cmd run test:private -- -Mode auto-visible
-npm.cmd run test:taskbar
+git pull --ff-only
+npm.cmd ci --ignore-scripts
+npm.cmd run update
 ```
 
-桌面测试会短暂打开独立空配置的已安装客户端，使用模拟输入框和会话，完成测试后清理。重启测试仅对自己创建的临时实例发出正常退出请求。登录项测试只使用临时目录。在含有 `CODEX_THREAD_ID` 的 Codex 会话终端中，还可运行 `npm.cmd run check:metrics`，对照当前会话的增量读数和独立全量读取结果。报告只输出检查状态。
+`git pull` 下载新代码。`npm.cmd run update` 和双击 `P1-Update.cmd` 都只检查并发布本地代码。指标、额度和 Git 栏支持热更新，可用 `P5-Status.cmd` 核对插件版本和更新结果。启动脚本或管道宿主的改动需要下次完整启动才会加载。
 
-运行 `npm.cmd run check:quota` 可通过本机 Codex 只读检查当前额度。需要连接官方服务，输出包含周期及剩余百分比，省略账号和原始响应。
+**移动或卸载**　先运行 `P5-Auto-Off.cmd` 移除登录项，再运行 `P5-Stop.cmd` 断开当前连接。若启用了 `npm.cmd run watch`，请按 Ctrl+C 停止监听。
 
-在当前 Codex 会话终端中运行 `npm.cmd run check:git` 可核对会话目录、任务状态和识别到的仓库数。只读检查不输出路径、分支名或会话标识。
+- 移动项目后，如需自动跟随，在新位置重新运行 `P5-Auto-On.cmd`。
+- 卸载时，确认已备份自己的改动，再删除项目文件夹。
 
-各模块的离线预览包括[会话指标](docs/p2-preview.html)、[账号额度](docs/p3-preview.html)和 [Git 栏](docs/p4-preview.html)。
+## 常见问题
+
+| 现象 | 处理方法 |
+| --- | --- |
+| 提示无法核对商店启动别名或本地发布 | 确认已安装当前用户的商店版客户端，检查 `chatgpt-desktop.exe` 启动别名和 Node.js 版本，再运行 `npm.cmd run update`。 |
+| 提示“当前 ChatGPT 已普通启动，没有挂载插件” | 保存草稿，等任务结束后从文件资源管理器双击 `P5-Repair.cmd`，或从托盘完全退出后用 `P5-Start.cmd` 打开。 |
+| 已连接但只看到额度 | 新会话属于正常情况。已有对话请等本地记录匹配，并在有可计时的回复后检查速度。 |
+| 已连接但所有图标都不见了 | 切回有输入框的 Codex 对话，收起菜单、加宽窗口。若状态显示已暂停，运行 `P5-Resume.cmd`。 |
+| 运行 `P5-Stop.cmd` 后无法恢复 | `P5-Resume.cmd` 仅用于暂停后恢复。停止会断开管道，请完全退出客户端后再次启动。 |
+
+<details>
+<summary>连接方式与数据范围</summary>
+
+P5 通过 `--remote-debugging-pipe` 和继承管道访问桌面页面，不为插件开放网络调试端口。只在信任的项目目录中运行脚本。旧版 `P1-Start.cmd` 仅供兼容性测试，使用本机随机调试端口，其他本机进程可能访问。完全退出该实例后端口才会关闭。
+
+助手只为匹配的会话读取本地记录，在内存中估算分类，不保存正文副本或上传会话内容。额度优先跟随已核验的客户端读数，必要时通过 Codex App Server 向官方服务查询。离线预览只使用模拟数据。
+
+</details>
+
+<details>
+<summary>开发、测试与状态诊断</summary>
+
+| 命令 | 用途 |
+| --- | --- |
+| `npm.cmd run check` | 运行 TypeScript 检查和自动化测试。 |
+| `npm.cmd run preview` | 重新生成 P4 与 P5 离线预览。 |
+| `npm.cmd run watch` | 监听本项目 `src` 目录，检查通过后发布本地版本。按 Ctrl+C 停止。 |
+| `npm.cmd run status` | 输出 JSON。查看 `phase`、已绑定窗口数 `bound`、仅显示额度的窗口数 `quotaOnly` 和最近一次更新结果 `update`。 |
+| `npm.cmd run check:metrics` / `npm.cmd run check:git` | 在含有 `CODEX_THREAD_ID` 的 Codex 会话终端中核对统计或 Git 状态。 |
+| `npm.cmd run check:quota` | 联网查询当前账号的额度周期和剩余比例，输出省略账号与原始响应。 |
+
+热更新结果中，`updated` 表示已切换，`rolled-back` 表示已回退，`kept` 表示保留原版本，`incomplete` 表示发布文件不完整。
+
+启动器、自动跟随和登录项测试分别使用 `npm.cmd run test:launcher`、`npm.cmd run test:follow`、`npm.cmd run test:login`。隔离桌面测试需要 PowerShell 7.4 以上，会临时打开独立空配置的客户端。完整命令见 [package.json](package.json)。
+
+</details>
