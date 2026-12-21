@@ -1,0 +1,1597 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>输入框内统计 · Codex Powertools</title>
+<style>
+:root{color-scheme:light;--paper:white;--wash:#f5f6f8;--line:#e1e4e9;--text:#202128;--muted:#646977;--accent:#515fcd;--green:#15866c;--hover:#eeeef6}
+:root.dark{color-scheme:dark;--paper:#262729;--wash:#1b1c1e;--line:#393a3d;--text:#f4f4f5;--muted:#a7acb7;--accent:#a2abff;--green:#61d4b7;--hover:#36383d}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100svh;color:var(--text);background:var(--wash);font:14px/1.6 "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif}
+body,button{font-variant-numeric:tabular-nums}
+header,.brand,.switches,footer,.toolbar,.left,.send,.example-tag,.choice{display:flex;align-items:center}
+header,footer,.toolbar{justify-content:space-between}
+header,footer{gap:14px;flex-wrap:wrap}
+header{padding:20px clamp(16px,4vw,58px)}
+.brand{font-size:15px;letter-spacing:-.2px;font-weight:650;gap:10px}
+.brand svg{color:var(--accent)}
+.switches{gap:6px;flex-wrap:wrap}
+button{background:none;border:1px solid var(--line);outline-offset:3px;color:var(--text);font:inherit;cursor:pointer}
+.switches button{font-size:12px;padding:6px 13px;border-radius:20px;background:var(--paper)}
+.switches select{font:inherit;font-size:12px;padding:7px 12px;border-radius:9px;background:var(--paper);color:var(--text);border:1px solid var(--line);cursor:pointer}
+button:hover,.switches button[aria-pressed=true]{background:var(--hover);border-color:var(--accent)}
+main{max-width:1090px;margin:0 auto;padding:0 38px;display:grid;grid-template-columns:290px minmax(0,1fr);gap:48px;align-items:center;min-height:calc(100svh - 144px)}
+aside{padding:24px 0 38px}
+.example-tag{color:var(--green);font-weight:600;font-size:12px;gap:8px}
+h1{font-size:32px;margin:12px 0 8px;line-height:1.35;letter-spacing:-1px}
+p{color:var(--muted);margin:0 0 24px;text-wrap:pretty;line-height:1.8}
+.choice{gap:14px;width:100%;text-align:left;border:0;padding:15px 12px;border-radius:13px;margin-top:5px}
+.choice[aria-pressed=true]{background:var(--paper);box-shadow:0 1px 3px #18263e0d}
+.choice svg{width:25px;flex:none;stroke:var(--accent)}
+.choice b,.choice small{display:block}
+.choice b{font-weight:600;font-size:14px}
+.choice small{font-size:12px;color:var(--muted);margin-top:3px}
+.stage{display:flex;align-items:flex-end;justify-content:center;min-height:clamp(200px,calc(100svh - 144px),740px);padding:10px 0 12px;min-width:0}
+.composer{width:100%;min-width:0}
+.native{border:1px solid var(--line);box-shadow:0 6px 20px #18263e0b;background:var(--paper);border-radius:24px;padding:12px 14px}
+.composer.narrow{width:min(100%,294px)}
+#editor{font-size:14px;min-height:50px;outline:none;padding:6px;overflow-wrap:anywhere;max-height:120px;overflow:auto}
+#editor:empty:before{content:attr(data-hint);color:var(--muted);pointer-events:none}
+.toolbar{height:36px}
+.left,.right{display:flex;align-items:center;gap:14px;white-space:nowrap;font-weight:500;font-size:13px;color:var(--muted)}
+.left{margin-left:4px}
+.left span,.right span{display:flex;align-items:center;gap:5px}
+.narrow .left,.narrow .right{gap:8px}
+.narrow .left span em,.narrow .right em,.narrow .right .mic{display:none}
+.left em{font-style:normal}
+.right em{font-style:normal;color:#9c58ea}
+.right .model{color:var(--text)}
+.send{width:32px;height:32px;justify-content:center;background:var(--text);color:var(--paper);border-radius:50%}
+footer{color:var(--muted);font-size:12px;padding:16px clamp(16px,4vw,58px)}
+@media (max-width:880px){
+ body {display:flex;flex-direction:column}
+ header{padding:12px 18px}
+ main{display:flex;flex-direction:column;flex:1;min-height:0;width:100%;gap:0;padding:0 18px;max-width:670px}
+ aside{padding:0;display:grid;width:100%;grid-auto-flow:column;grid-auto-columns:1fr;column-gap:6px}
+ .example-tag,h1,p,.choice small{display:none}
+ .choice{justify-content:center;gap:8px;padding:8px 10px;margin:0}.choice svg{width:19px}
+ .stage{min-height:160px;flex:1;width:100%}
+ footer{padding:8px 18px;gap:4px}
+}
+@media(max-width:620px){.switches button{padding:5px 10px}.left,.right{gap:8px}.choice b{font-size:12px;white-space:nowrap}.choice{padding:8px 1px}.choice svg{display:none}}
+@media(max-width:470px){.left span em,.right em,.right .mic{display:none}}
+@media(max-width:380px){header{gap:7px}.switches select{max-width:132px}.choice b{font-size:11px}.switches{gap:4px}}
+@media(max-width:320px){.native{padding-inline:8px}main{padding-inline:12px}}
+</style>
+<header>
+  <div class="brand"><svg viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><path d="M24 14a10 10 0 1 1-10-10M14 14l9-9"/><circle cx="14" cy="14" r="2"/></svg>Codex Powertools</div>
+  <div class="switches">
+    <select id="mode" aria-label="模拟会话与仓库状态">
+      <option value="branches">本地分支与工作树</option>
+      <option value="draft">新会话</option>
+      <option value="review">确认切换</option>
+      <option value="multi">多个仓库</option>
+      <option value="busy">任务执行中</option>
+      <option value="dirty">有未提交的文件</option>
+      <option value="detached">分离 HEAD</option>
+      <option value="plain">普通目录</option>
+    </select>
+    <select id="limits" aria-label="模拟额度周期">
+      <option value="both">5 小时 / 每周</option>
+      <option value="week">仅每周</option>
+      <option value="short">仅 5 小时</option>
+      <option value="low">额度不足</option>
+      <option value="early">周期前 6 小时</option>
+      <option value="lightUse">已耗不足 2%</option>
+      <option value="steady">节奏平稳</option>
+      <option value="final">最后一天</option>
+      <option value="full">本周尚未使用</option>
+      <option value="zero">本周额度用完</option>
+      <option value="unknown">未提供重置时间</option>
+      <option value="expired">已到重置时间</option>
+      <option value="network">网络异常</option>
+    </select>
+    <button id="theme" aria-pressed="false">深色</button>
+    <button id="width" aria-pressed="false">窄输入框</button>
+  </div>
+</header>
+<main>
+  <aside>
+    <div class="example-tag"><svg width="7" height="7" viewBox="0 0 7 7" aria-hidden="true"><circle cx="3.5" cy="3.5" r="3.5" fill="currentColor"/></svg> P8 · 本地交互预览</div>
+    <h1>输入框内统计</h1>
+    <p id="help">点输入框上方的分支名，查看本地分支和工作树占用情况。选中可用分支后，核对仓库路径和切换方向。</p>
+    <button class="choice" data-card="git">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 3v12m12-6c0 8-9 3-10 7"/></svg>
+      <span><b>Git 栏</b><small>本地分支、工作树占用与切换</small></span>
+    </button>
+    <button class="choice" data-card="quota">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9" opacity=".25"/><path d="M12 3a9 9 0 1 1-9 9" stroke="var(--green)"/><path d="M12 7a5 5 0 1 1-3 9"/></svg>
+      <span><b>账号额度</b><small>剩余比例、每日预算与消耗预测</small></span>
+    </button>
+    <button class="choice" data-card="context">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round"><circle cx="12" cy="12" r="9" opacity=".25"/><path d="M12 3a9 9 0 1 1-9 9"/></svg>
+      <span><b>上下文窗口</b><small>分类占比、剩余空间与缓存复用</small></span>
+    </button>
+    <button class="choice" data-card="session">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><path d="M3.5 18a10 10 0 1 1 17 0M12 14l5-6"/><circle cx="12" cy="14" r="1"/></svg>
+      <span><b>会话统计</b><small>片段速度、缓存和首 Token 延迟</small></span>
+    </button>
+  </aside>
+  <div class="stage">
+    <section class="composer">
+     <div class="native">
+      <div id="editor" role="textbox" contenteditable="true" aria-label="模拟输入区" data-hint="试着在这里输入草稿…" spellcheck="false"></div>
+      <div class="toolbar" data-composer-footer-responsive>
+        <div class="left" role="button" aria-disabled="true"><svg width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" stroke-width="1.6"><path d="M9 1v16M1 9h16"/></svg>
+          <span><svg width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"><path d="M10 2 3 5v4q0 6 7 9 7-3 7-9V5zM7 10l2 2 4-4"/></svg><em>批准</em><svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.5" fill="none"><path d="M2 4l4 4 4-4"/></svg></span>
+        </div>
+        <div class="right"><span class="model" role="button" aria-disabled="true">GPT-6.3<em>Astra Ultra</em></span>
+          <span class="mic" role="button" aria-disabled="true"><svg width="17" height="17" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"><rect x="7" y="1.6" width="6" height="10" rx="3"/><path d="M4 9a6 6 0 0 0 12 0M10 15v3"/></svg></span>
+          <div class="send" role="button" aria-disabled="true"><svg width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round"><path d="M9 15V3M3.5 8.5L9 3l5.5 5.5"/></svg></div>
+        </div>
+      </div>
+     </div>
+    </section>
+  </div>
+</main>
+<footer><span id="hint" role="status">仅用模拟数据，不访问本机仓库、不执行 Git 命令。</span><span>按 Esc 或点击空白处关闭详情</span></footer>
+<script>
+const example = {"model":"gpt-6","modelSource":"usage","turns":16,"steps":35,"responses":16,"toolCalls":2,"commandMs":3500,"replyMs":64000,"compactions":1,"window":258400,"used":138244,"breakdown":{"messages":93570,"prompt":18435,"tools":4120,"agents":1367,"skills":6423,"plugins":363,"mcp":686,"rules":314,"unknown":12966},"last":{"input":138244,"cached":121654,"output":594,"total":138838},"total":{"input":1152994,"cached":960908,"output":6300,"total":1159294},"firstTokenMs":831,"firstTextMs":1650,"firstTokenSamples":16,"meanFirstTokenMs":681,"speed":48,"mean":42.625,"recentMean":43.857142857142854,"peak":54,"trend":[{"speed":34,"cache":86,"output":136,"durationMs":4000,"turnFirstTokenMs":571},{"speed":43,"cache":82,"output":172,"durationMs":4000,"turnFirstTokenMs":591},{"speed":47,"cache":80,"output":188,"durationMs":4000,"turnFirstTokenMs":611},{"speed":32,"cache":90,"output":128,"durationMs":4000,"turnFirstTokenMs":631},{"speed":39,"cache":87,"output":156,"durationMs":4000,"turnFirstTokenMs":651},{"speed":46,"cache":80,"output":184,"durationMs":4000,"turnFirstTokenMs":671},{"speed":49,"cache":68,"output":196,"durationMs":4000,"turnFirstTokenMs":691},{"speed":44,"cache":72.99941280093952,"output":176,"durationMs":4000,"turnFirstTokenMs":711},{"speed":39,"cache":82,"output":156,"durationMs":4000,"turnFirstTokenMs":731},{"speed":43,"cache":90.9995129079396,"output":172,"durationMs":4000,"turnFirstTokenMs":751},{"speed":54,"cache":79,"output":216,"durationMs":4000,"turnFirstTokenMs":771},{"speed":51,"cache":86,"output":204,"durationMs":4000,"turnFirstTokenMs":791},{"speed":45,"cache":91,"output":180,"durationMs":4000,"turnFirstTokenMs":811},{"speed":48,"cache":87.99947918173665,"output":192,"durationMs":4000,"turnFirstTokenMs":831}],"partial":false}, empty = {"model":null,"modelSource":null,"turns":0,"steps":null,"responses":null,"toolCalls":0,"commandMs":null,"replyMs":null,"compactions":0,"window":null,"used":null,"breakdown":null,"last":null,"total":null,"firstTokenMs":null,"firstTextMs":null,"firstTokenSamples":0,"meanFirstTokenMs":null,"speed":null,"mean":null,"recentMean":null,"peak":null,"trend":[],"partial":false};
+const css = ":host {\n  --paper:#fff; --ink:#1e2126; --muted:#626971;\n  --line:#e5e7ea; --tint:#f5f6f8; --hover:#eceef1; --hoverInk:#181b20;\n  --blue:#5664d7; --mint:#11856c; --sky:#519bc5; --ochre:#d19334;\n  --low:#cf5461; --dim:#b0b7bf; --purple:#a483ca;\n  --neutral:#6b6b76; --healthy:#509335; --warning:#a86408; --critical:#bd3044;\n  --powertools-chip-gap:2px;\n  --shadow:0 12px 38px #1722381a,0 2px 7px #18263e0b;\n  color-scheme:light; font:400 12px/1.45 \"Segoe UI Variable\",\"Segoe UI\",\"Microsoft YaHei UI\",system-ui,sans-serif;\n  color:var(--ink); text-align:left; font-variant-numeric:tabular-nums; letter-spacing:0;\n  -webkit-app-region:no-drag; user-select:none; cursor:default;\n}\n:host([data-theme=dark]) {\n  color-scheme:dark; --paper:#262729; --ink:#f1f2f4; --muted:#b3b7c1;\n  --line:#414246; --tint:#313236; --hover:#3a3c41; --hoverInk:#fff;\n  --blue:#a2abff; --mint:#61d4b7; --sky:#73b5db; --ochre:#efb65f; --low:#ff8c95; --dim:#69727c; --purple:#cb9be8;\n  --neutral:#b3b7c1; --healthy:#95d96d; --warning:#efb65f; --critical:#ff9098;\n  --shadow:0 12px 38px #0004,0 2px 8px #0002;\n}\n* {box-sizing:border-box}\n[hidden]{display:none!important}\nbutton,summary {font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}\nbutton {border:none;background:none;margin:0;padding:0}\nbutton:focus-visible,summary:focus-visible,.chart:focus-visible {outline:2px solid var(--blue);outline-offset:1px}\nbutton:hover,button[aria-expanded=true]{background:var(--hover);color:var(--hoverInk)}\nbutton:active{opacity:.78}\nsvg{display:block;flex:none}\n.bar {display:flex;align-items:center;gap:var(--powertools-chip-gap);width:max-content;color:var(--neutral);height:26px}\n.chip {display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;\n  pointer-events:auto;-webkit-app-region:no-drag;\n  font:550 12px/16px Bahnschrift,\"Segoe UI Variable\",\"Segoe UI\",\"Microsoft YaHei UI\",sans-serif;\n  font-variant-numeric:tabular-nums;border-radius:7px;height:26px;padding:0 5px;min-width:26px}\n.chip[data-tone=healthy] {color:var(--healthy)}\n.chip[data-tone=warning] {color:var(--warning)}\n.chip[data-tone=critical] {color:var(--critical)}\n.quota-chip:has(.quota-chip-label:only-of-type) {gap:4px}\n.chip[data-metric=session] line {transform-origin:12px 12.2px}\n@media (prefers-reduced-motion:no-preference) {\n  .chip[data-metric=session] line {transition:transform 220ms ease-out}\n}\n.quota-chip-label {display:inline-flex;align-items:baseline;gap:3px}\n.quota-divider {margin:0 -2px;color:var(--neutral);opacity:.5;font-size:.85em}\n.quota-short {font-size:11px}\n.quota-panel {--quota-blue:light-dark(#2675c9,#71b6ff)}\n.quota-line,.quota-source,.quota-refresh,.quota-notice {display:flex;align-items:center}\n.quota-line {justify-content:space-between;gap:2px 6px;flex-wrap:wrap;overflow-wrap:anywhere}\n.quota-group {border-top:1px solid var(--line);padding-top:7px;font-size:11px}\n.quota-source {gap:6px;font-size:13px;font-weight:650}\n.quota-period {margin-top:8px}\n.quota-heading {font-weight:550}\n.quota-balance {font-size:11.5px;font-weight:400;color:var(--muted)}\n.quota-percent {font-size:14px;font-weight:650;color:var(--ink)}\n.quota-low .quota-percent,.quota-delta[data-status=depleted] {color:var(--critical)}\n.quota-reset {font-size:11.5px;color:var(--muted)}\n.quota-meter {height:6px;position:relative;border-radius:4px;margin:4px 0 5px;background:var(--line)}\n.quota-meter i {display:block;height:100%;min-width:1px;border-radius:inherit;background:var(--quota-blue)}\n.quota-low .quota-meter i {background:var(--critical)}\n.quota-mark {position:absolute;top:-2px;transform:translateX(-1px);overflow:visible;color:var(--muted)}\n.quota-pace {font-size:12px;line-height:1.65;margin-top:9px;background:var(--tint);border-radius:9px;padding:6px 9px}\n.quota-legend {font-size:11px;color:var(--muted);margin-bottom:2px}\n.quota-target svg {display:inline-block;vertical-align:-1px;margin-right:5px}\n.quota-delta {font-weight:550}\n.quota-delta[data-status=surplus] {color:var(--mint)}\n.quota-delta[data-status=fast] {color:var(--warning)}\n.quota-forecast {color:var(--muted)}\n.quota-notice {gap:12px;padding:12px 0;line-height:1.6}\n.quota-refresh {gap:5px;font-size:11.5px;padding:4px 6px;margin-left:auto;color:var(--muted);border-radius:7px}\n.quota-refresh:disabled {opacity:.65;cursor:default}\n:host([data-dense]) {--powertools-chip-gap:1px}\n:host([data-dense]) .chip {gap:4px;padding:0 4px;font-size:11px}\n:host([data-dense]) .quota-divider {margin:0 -1px}\n:host([data-compact]) .chip span {display:none}\n.panel {\n  position:fixed;inset:auto;margin:0;padding:0;border-radius:13px;border:1px solid var(--line);\n  width:min(304px, calc(100vw - 20px));overflow:auto;overscroll-behavior:contain;\n  color:var(--ink);background:var(--paper);box-shadow:var(--shadow);\n  font:inherit;font-size:12.5px;line-height:1.44;font-variant-numeric:tabular-nums;scrollbar-width:thin;scrollbar-color:var(--dim) transparent;\n  z-index:50;pointer-events:auto;container-type:inline-size\n}\n.panel::backdrop {background:none;pointer-events:none}\n.header,.row,.pair,.spark-line {display:flex;align-items:center}\n.header,.row,.spark-line {justify-content:space-between}\n.header {padding:7px 8px 6px 13px;gap:6px}\nh2 {font-size:13px;font-weight:650;line-height:19px;margin:0;white-space:nowrap;letter-spacing:.1px}\n.close {height:24px;width:24px;border-radius:7px;display:grid;place-items:center;color:var(--muted);flex:none}\n.tag {margin-left:auto;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.main {padding:0 12px 9px}\n.muted,.field,.spark,.note,.notice,.empty {color:var(--muted)}\nstrong,b {font-weight:600}\n.ctx-panel {\n  --ctx-messages:light-dark(#2763ef,#749dff);--ctx-prompt:light-dark(#df6019,#ff935c);\n  --ctx-tools:light-dark(#0d9488,#44bcae);--ctx-agents:light-dark(#6667dc,#9394ff);\n  --ctx-skills:light-dark(#807570,#c4b7af);--ctx-plugins:light-dark(#8a59e9,#b393fa);\n  --ctx-unknown:light-dark(#9ba2ae,#8d93a1);--ctx-mcp:light-dark(#647d9c,#92b1cb);\n  --ctx-rules:light-dark(#519666,#89c999);--ctx-free:light-dark(#ecedf0,#43464e);\n  --ctx-cached:light-dark(#2e75bd,#73b1ee);--ctx-fresh:var(--ctx-prompt);\n}\n.ctx-heading,.ctx-foot {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:5px;color:var(--muted)}\n.ctx-heading {margin-bottom:6px}\n.ctx-heading strong {font-size:13px;color:var(--ink)}\n.ctx-track {display:flex;height:6px;border-radius:4px;overflow:hidden;background:var(--ctx-free);margin-bottom:6px}\n.ctx-track:has(.highlight) i:not(.highlight) {opacity:.28}\n.ctx-row {display:grid;grid-template-columns:minmax(0,1fr) max-content 3.8em;align-items:center;\n  gap:4px;padding:3px 2px;width:100%;text-align:right;border-radius:5px;font-variant-numeric:tabular-nums}\n.ctx-row.highlight {background:var(--tint);color:var(--ink)}\n.ctx-label {display:flex;align-items:center;gap:7px;text-align:left;overflow-wrap:anywhere}\n.ctx-amount {color:var(--muted)}\n.ctx-share {font-weight:600}\n.ctx-cache {border-top:1px solid var(--line);margin-top:7px;padding-top:9px}\n.ctx-foot {font-size:11px;margin-top:6px}\n:is(.ctx-panel,.session-panel) details {margin-top:4px;font-size:12px;overflow-wrap:anywhere}\n.ctx-panel details .row,.session-panel .row {white-space:normal;flex-wrap:wrap}\n.row {gap:8px;line-height:22px;margin-top:3px;white-space:nowrap}\n.row .field,.pair,.legend {gap:6px}\n.field {display:flex;align-items:center}\n.number {margin-left:auto;font-weight:550}\n.note {font-size:11px}\n.session-panel .row {line-height:21px;gap:0 6px;margin:0;overflow-wrap:anywhere}\n.session-panel .number {text-align:right}\n.session-panel .main > .row .number {font-size:13px}\n.session-times {border-top:1px solid var(--line);margin-top:5px;padding-top:5px}\n.session-panel details .note {font-size:11.5px;margin-block:6px}\n.spark {\n  --speed-line:light-dark(#2174ce,#70b6ff);--cache-line:light-dark(#4a952e,#96d970);\n  font-size:11.5px;margin:6px 0;padding:7px 9px 6px;background:var(--tint);\n  border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere\n}\n.spark-line {gap:2px 6px;flex-wrap:wrap}\n.chart {margin:3px 0;outline:none;cursor:crosshair;border-radius:5px}\n.chart svg {width:100%;height:54px;overflow:visible}\n.spark-foot {border-top:1px solid var(--line);margin-top:5px;padding-top:5px}\ndetails {margin-top:12px}\nsummary {display:flex;align-items:center;gap:4.65px;width:fit-content;font-size:11px;color:var(--muted)}\ndetails[open] summary svg {transform:rotate(90deg)}\n.note {margin-top:6px;line-height:1.65}\n.empty {padding:15px 0;text-align:center;font-size:12px}\n.notice {font-size:11.5px;background:var(--tint);padding:9px 10px;border-radius:8px;margin-top:10px}\n@container (max-width:300px) {\n  .main {padding-inline:9px}\n  .header {padding-left:10px}\n  .ctx-label {gap:5px}\n  .row {white-space:normal;flex-wrap:wrap}\n}\n@container (max-width:265px) {\n  .main {font-size:12px}\n  .quota-pace {padding-inline:6px;font-size:11.5px}\n  .quota-reset {font-size:11px}\n  .spark {padding-inline:6px;font-size:11px}\n  .legend .pair {gap:4px}\n}\n@container (max-width:236px) {\n  .quota-refresh span {display:none}\n  .ctx-row {grid-template-columns:minmax(0,1fr) 4em}\n  .ctx-label {grid-column:1/-1}\n}\n@media (forced-colors:active) {\n  .bar,.panel {border:1px solid CanvasText}\n  .chip {color:ButtonText}\n}\n";
+const metricsTemplate = "<div class=\"bar\" role=\"group\" aria-label=\"输入框指标\">\n  <button class=\"chip\" data-metric=\"context\"><span></span></button>\n  <button class=\"chip\" data-metric=\"speed\" data-tone=\"healthy\"><span></span></button>\n</div>\n<div class=\"panel\" id=\"powertools-metrics\" role=\"dialog\" aria-labelledby=\"metrics-title\" hidden>\n  <div class=\"header\">\n    <h2 id=\"metrics-title\"></h2>\n    <span class=\"tag\"></span>\n    <button class=\"close\" type=\"button\" aria-label=\"关闭详情\"></button>\n  </div>\n  <div class=\"main\"></div>\n</div>\n";
+const gitCSS = ".git-strip,.git-key,.git-heading,.git-row,.git-actions,.git-icon,.git-repo,.git-status {\n  display:flex;align-items:center;\n}\n.git-strip {gap:2px;width:max-content;max-width:100%;height:27px;padding:1px 3px;background:var(--paper);\n  border:1px solid var(--line);border-radius:10px;box-shadow:0 1px 4px #12172208}\n.git-key,.git-icon {color:var(--muted);height:23px;gap:6px;border-radius:7px}\n.git-key {min-width:25px;padding:0 7px;max-width:194px;white-space:nowrap;font-size:11.5px;font-weight:500}\n.git-key[data-git=branches] {max-width:236px}\n.git-key span {overflow:hidden;text-overflow:ellipsis}\n.git-key svg,.git-icon svg,.git-row svg,.git-status svg,.git-repo svg {flex:none;width:14px;height:14px}\n.git-key:hover,.git-key[aria-expanded=true],.git-icon:hover,.git-actions button:hover,.git-repo:is(button):hover {\n  background:var(--hover);color:var(--hoverInk)\n}\n.git-divider {height:12px;flex:none;width:1px;background:var(--line)}\n.git-key[data-git=branches] svg:last-child {width:10px;height:10px;margin-left:-1px}\n:host([data-mini]) .git-key[data-git=folder] span,:host([data-tiny]) .git-key span {display:none}\n:host([data-mini]) .git-key[data-git=folder] {padding:0 5px}\n.git-menu {position:fixed;inset:auto;margin:0;padding:10px;overflow:auto;overscroll-behavior:contain;outline:none;\n  font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:16px;\n  width:min(352px,calc(100vw - 16px));box-shadow:var(--shadow);z-index:4;box-sizing:border-box}\n.git-menu:not([hidden]) {display:flex;flex-direction:column;gap:8px}\n.git-menu>* {flex-shrink:0}\n.git-heading {gap:4px;padding:0 1px 0 5px}\n.git-heading strong {font-weight:630;font-size:13px;flex:1}\n.git-icon {width:25px;height:25px;justify-content:center}\n.git-icon svg {width:15px;height:15px}\n.git-repo {text-align:left;max-width:100%;gap:6px;color:var(--muted);font-size:11.5px;line-height:1.45;\n padding:2px 5px;overflow-wrap:anywhere;border-radius:6px}\n.git-repo span {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:ltr}\n.git-list {min-height:40px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;flex:1 1 auto;max-height:302px}\n.git-row {text-align:left;gap:10px;width:100%;padding:9px 8px;border-radius:9px;min-height:37px}\n.git-row:not(:disabled):hover,.git-row:focus-visible {background:var(--tint)}\n.git-row:disabled {cursor:default}\n.git-row svg {color:var(--muted)}\n.git-row>span {flex:1;min-width:0;overflow-wrap:anywhere;unicode-bidi:isolate}\n.git-row small {font:inherit;font-size:10.5px;color:var(--muted);display:block;margin-top:2px}\n.git-row i {flex:none;font:inherit;font-size:10.5px;color:var(--muted);background:var(--tint);padding:2px 6px;border-radius:6px}\n.git-row[data-current] {background:color-mix(in srgb,var(--mint) 8%,transparent)}\n.git-row[data-current] svg,.git-row[data-current] i {color:var(--mint)}\n.git-row[data-current] i {background:none}\n.git-row[data-occupied] {color:var(--muted)}\n.git-status {gap:6px;line-height:1.55;overflow-wrap:anywhere;color:var(--muted);font-size:11.5px;padding:6px}\n.git-status[data-tone=blocked] {background:color-mix(in srgb,var(--ochre) 10%,transparent);color:var(--ink);border-radius:8px}\n.git-status[data-tone=blocked] svg {color:var(--ochre)}\n.git-status[data-tone=ok] {color:var(--mint)}\n.git-summary {border-radius:10px;background:var(--tint);padding:6px 11px}\n.git-summary div {display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:baseline;padding:6px 0}\n.git-summary small {color:var(--muted);font:inherit}\n.git-summary b {font-weight:550;overflow-wrap:anywhere;unicode-bidi:isolate}\n.git-summary div:last-child b {color:var(--mint)}\n.git-note {padding:2px 5px;color:var(--muted);font-size:11.5px;line-height:1.6}\n.git-actions {justify-content:flex-end;gap:6px;padding:4px 2px 1px}\n.git-actions button {border-radius:9px;min-height:31px;padding:5px 13px;font-weight:550}\n.git-actions [data-git=confirm] {background:var(--ink);color:var(--paper)}\n.git-actions [data-git=confirm]:hover {background:var(--hoverInk);color:var(--paper)}\n.git-menu button:focus-visible,.git-strip button:focus-visible {outline:2px solid var(--blue);outline-offset:-2px}\n";
+function mountGit(owner             , metrics             , css        ,
+    send                                            , overlap                       ) {
+  function html                                       (tag   , cls = '', value = '') {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (value) el.textContent = value;
+    return el;
+  }
+  const paths = {
+    folder: 'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18',
+    branch: 'M6 3v12m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6Zm12-6a3 3 0 1 0 0-6 3 3 0 1 0 0 6Zm0 0c0 8-9 3-10 7',
+    down: 'M5 9l7 7 7-7', close: 'M6 6l12 12M6 18 18 6',
+    check: 'M4 12l5 5L20 6', lock: 'M5 10h14v11H5zm3 0V7a4 4 0 0 1 8 0v3',
+    info: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 16v-5m0-3v-.1',
+  };
+  function icon(key                    ) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'stroke-width': '1.85', 'aria-hidden': 'true' })) {
+      svg.setAttribute(k, v);
+    }
+    path.setAttribute('d', paths[key]);
+    svg.append(path);
+    return svg;
+  }
+  function button(key        , css        , label        , symbol                     ) {
+    const b = html('button', css);
+    b.type = 'button';
+    b.dataset.git = key;
+    b.setAttribute('aria-label', label);
+    b.title = label;
+    if (symbol) b.append(icon(symbol));
+    return b;
+  }
+  const host = html('span');
+  host.dataset.codexPowertoolsGit = '';
+  host.style.cssText = 'position:fixed;display:block;width:max-content;pointer-events:auto;z-index:2;visibility:hidden';
+  const shadow = host.attachShadow({ mode: 'open' });
+  const abort = new AbortController();
+  const { signal } = abort;
+  const strip = html('div', 'git-strip');
+  const folder = button('folder', 'git-key', '打开工作目录', 'folder');
+  const folderText = html('span');
+  folder.append(folderText);
+  const divider = html('i', 'git-divider');
+  const trigger = button('branches', 'git-key', '查看本地分支', 'branch');
+  const branchText = html('span');
+  trigger.append(branchText, icon('down'));
+  trigger.setAttribute('aria-haspopup', 'dialog');
+  trigger.setAttribute('aria-expanded', 'false');
+  strip.append(folder, divider, trigger);
+  const panel = html('section', 'git-menu');
+  panel.hidden = true;
+  panel.tabIndex = -1;
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-labelledby', 'git-title');
+  const popover = typeof panel.showPopover === 'function';
+  if (popover) panel.popover = 'manual';
+  const heading = html('div', 'git-heading');
+  const title = html('strong');
+  title.id = 'git-title';
+  const close = button('close', 'git-icon', '关闭分支菜单', 'close');
+  heading.append(title, close);
+  const repoKey = button('repo', 'git-repo', '选择仓库', 'folder');
+  const repoText = html('span');
+  repoKey.append(repoText, icon('down'));
+  const list = html('div', 'git-list');
+  const status = html('div', 'git-status');
+  status.setAttribute('role', 'status');
+  const summary = html('div', 'git-summary');
+  const note = html('div', 'git-note', '切换将更新工作区文件。确认后会再次检查任务、改动和工作树占用。');
+  const actions = html('div', 'git-actions');
+  const cancel = button('cancel', '', '取消');
+  const confirm = button('confirm', '', '确认切换');
+  cancel.textContent = '取消';
+  confirm.textContent = '确认切换';
+  actions.append(cancel, confirm);
+  panel.append(heading, repoKey, status, list, summary, note, actions);
+  shadow.append(html('style', '', css), strip, panel);
+  owner.append(host);
+
+  let data         ;
+  let choosing = false;
+  let last = '';
+  let sent = 0;
+  const pageSize = 80;
+  let limit = pageSize;
+  let previousFocus                         ;
+  const waiting = () => sent > data.seq || (sent === data.seq && data.waiting && sent !== 0);
+  function resetList() {
+    limit = pageSize;
+    list.scrollTop = 0;
+  }
+  function request(kind                   , id         ) {
+    sent = send({ kind, id });
+    if (!panel.hidden) render();
+  }
+  function hide(back = false) {
+    if (panel.hidden) return;
+    const focused = document.activeElement === host;
+    panel.hidden = true;
+    if (popover && panel.matches(':popover-open')) panel.hidePopover();
+    trigger.setAttribute('aria-expanded', 'false');
+    request('close');
+    last = '';
+    choosing = false;
+    if (back && focused) (previousFocus?.isConnected ? previousFocus : trigger).focus({ preventScroll: true });
+    previousFocus = undefined;
+  }
+  function show() {
+    if (!panel.hidden) return hide(true);
+    previousFocus = document.activeElement instanceof HTMLElement && document.activeElement !== document.body &&
+      document.activeElement !== host ? document.activeElement : trigger;
+    panel.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    if (popover && !panel.matches(':popover-open')) panel.showPopover();
+    resetList();
+    request('list');
+  }
+  function statusLine(message        , tone = '') {
+    status.hidden = !message;
+    status.dataset.tone = tone;
+    status.replaceChildren(icon(tone === 'ok' ? 'check' : 'info'), html('span', '', message));
+  }
+  function renderList() {
+    const choices = choosing || !data.selected;
+    const rows = choices ?
+      data.choices.map(item => ({ ...item, name: item.label, path: item.path, selected: item.id === data.selected, busy: false, unsafe: false })) :
+      (data.branches ?? []).map(item => ({ ...item, path: item.occupied, selected: item.name === data.head, busy: !!item.occupied, unsafe: !!item.unsafe }))
+        .sort((a, b) => Number(b.selected) - Number(a.selected) || Number(a.busy) - Number(b.busy));
+    const pos = list.scrollTop;
+    list.replaceChildren();
+    for (const item of rows.slice(0, limit)) {
+      const current = item.selected;
+      const row = button(choices ? 'choice' : 'branch', 'git-row', item.name, current ? 'check' : choices ? 'folder' : item.busy ? 'lock' : 'branch');
+      row.toggleAttribute('data-current', current);
+      row.toggleAttribute('data-occupied', item.busy);
+      row.disabled = !choices && (current || item.busy || item.unsafe || !!data.blocked);
+      const name = html('span', '', item.name);
+      if (item.path) {
+        name.append(html('small', '', item.path));
+        row.title += '\n' + item.path;
+      }
+      row.append(name);
+      const badge = current ? '当前' : item.busy ? '已占用' : item.unsafe ? '只读' : '';
+      if (badge) row.append(html('i', '', badge));
+      row.setAttribute('aria-label', [item.name, badge, item.path].filter(Boolean).join(' '));
+      row.onclick = event => {
+        if (!event.isTrusted || row.disabled || waiting()) return;
+        if (choices) {
+          choosing = false;
+          resetList();
+          request('choose', item.id);
+        } else request('prepare', item.id);
+      };
+      list.append(row);
+    }
+    if (!rows.length) list.append(html('div', 'git-status', choices ? '暂无可选仓库' : '暂无本地分支'));
+    if (rows.length > limit) {
+      const more = button('more', 'git-row', '加载更多');
+      more.textContent = '加载更多';
+      more.onclick = () => {
+        const start = limit;
+        const focused = list.contains(shadow.activeElement);
+        limit += pageSize;
+        renderList();
+        locatePanel();
+        if (focused) {
+          const next = list.querySelector                   (`button:nth-child(n+${start + 1}):enabled`);
+          (next ?? panel).focus({ preventScroll: !next });
+        }
+      };
+      list.append(more);
+    }
+    list.scrollTop = pos;
+  }
+  function render() {
+    const pending = waiting();
+    const review = pending ? undefined : data.review;
+    const pick = choosing || !data.selected;
+    const signature = JSON.stringify([data, pick, pending]);
+    if (last === signature) return;
+    last = signature;
+    title.textContent = review ? '确认切换分支' : pick ? '选择仓库' : '本地分支';
+    const repo = data.choices.find(r => r.id === data.selected);
+    repoKey.hidden = !!review || pick || !repo;
+    repoKey.disabled = pending || data.choices.length < 2;
+    repoKey.lastElementChild .toggleAttribute('hidden', data.choices.length < 2);
+    repoText.textContent = (data.linked ? '工作树 · ' : '') + (repo?.path ?? '');
+    repoKey.title = repo?.path ?? '';
+    repoKey.setAttribute('aria-label', (data.choices.length > 1 ? '选择仓库 ' : '') + repoText.textContent);
+    actions.hidden = note.hidden = summary.hidden = !review;
+    list.hidden = !!review || pending;
+    if (review) {
+      status.hidden = true;
+      summary.replaceChildren();
+      for (const [label, value] of [['仓库', review.root], ['当前', review.from], ['切换到', review.to]]         ) {
+        const row = html('div');
+        row.append(html('small', '', label), html('b', '', value));
+        summary.append(row);
+      }
+      cancel.focus({ preventScroll: true });
+    } else if (pending) statusLine('正在核对仓库状态…');
+    else {
+      const reason = pick ? '' : data.blocked;
+      const message = data.notice ?? reason ?? '';
+      statusLine(message, message.startsWith('已切换到 ') ? 'ok' : 'blocked');
+      renderList();
+    }
+    // Keep keyboard events in the menu even while loading or when every row is disabled.
+    const focus = shadow.activeElement;
+    if (!panel.contains(focus) || focus?.closest('[hidden],:disabled')) panel.focus({ preventScroll: true });
+    locatePanel();
+  }
+  function locatePanel() {
+    if (panel.hidden) return;
+    const box = host.getBoundingClientRect();
+    const margin = Math.max(8, parseFloat(metrics.style.getPropertyValue('--powertools-top-margin')) || 0);
+    const space = box.top - margin - 7;
+    const below = innerHeight - box.bottom - 15;
+    const above = space >= 175 || space >= below;
+    panel.style.maxHeight = Math.max(1, above ? space : below) + 'px';
+    panel.style.left = Math.round(Math.max(8, Math.min(box.left, innerWidth - panel.offsetWidth - 8))) + 'px';
+    panel.style.top = Math.round(above ? box.top - 7 - panel.offsetHeight : box.bottom + 7) + 'px';
+  }
+  function locate() {
+    if (!host.isConnected) return;
+    host.dataset.theme = metrics.dataset.theme ?? 'light';
+    const rect = owner.getBoundingClientRect();
+    const left = Math.max(4, rect.left + 4);
+    const right = Math.min(innerWidth - 4, rect.right - 4);
+    const width = Math.floor(right - left);
+    host.style.maxWidth = Math.max(1, width) + 'px';
+    host.toggleAttribute('data-mini', width < 204);
+    host.toggleAttribute('data-tiny', width < 106);
+    const top = rect.top - host.offsetHeight - 5;
+    host.style.left = Math.round(left) + 'px';
+    host.style.top = Math.round(top) + 'px';
+    const actual = host.getBoundingClientRect();
+    if (Math.abs(actual.left - left) > 1 || Math.abs(actual.top - top) > 1) {
+      host.style.left = Math.round(2 * left - actual.left) + 'px';
+      host.style.top = Math.round(2 * top - actual.top) + 'px';
+    }
+    const placed = host.getBoundingClientRect();
+    let hidden = width < (trigger.hidden ? 36 : 80) || top < 0 || rect.top >= innerHeight || placed.right > right + 1 ||
+      Math.abs(placed.left - left) > 2 || Math.abs(placed.top - top) > 2;
+    if (!hidden) {
+      // 命中检测需要包含目录栏本身，才能识别位于后方的对话控件。
+      host.style.visibility = 'visible';
+      hidden = overlap(host, owner);
+    }
+    host.style.visibility = hidden ? 'hidden' : 'visible';
+    if (hidden) hide();
+    else locatePanel();
+  }
+  function update(view         ) {
+    if (data && (view.scope !== data.scope || view.directory !== data.directory)) hide();
+    data = view;
+    folderText.textContent = view.folder;
+    folder.title = '打开工作目录\n' + view.directory;
+    if (view.notice && panel.hidden) folder.title += '\n' + view.notice;
+    folder.setAttribute('aria-label', folder.title);
+    trigger.hidden = divider.hidden = !view.choices.length;
+    branchText.textContent = view.head ?? '选择仓库';
+    trigger.title = view.head ? '查看本地分支\n' + view.head : '选择仓库';
+    trigger.setAttribute('aria-label', trigger.title);
+    if (trigger.hidden) hide();
+    if (!panel.hidden) render();
+  }
+
+  folder.onclick = event => {
+    if (!event.isTrusted) return;
+    hide();
+    request('open');
+  };
+  trigger.onclick = show;
+  close.onclick = () => hide(true);
+  repoKey.onclick = () => { choosing = true; resetList(); render(); };
+  cancel.onclick = () => request('list');
+  confirm.onclick = event => {
+    if (!event.isTrusted || !data.review || waiting() || panel.hidden) return;
+    request('confirm', data.review.id);
+  };
+  shadow.addEventListener('mousedown', e => {
+    if ((e.target           )?.closest('button')) e.preventDefault();
+    e.stopPropagation();
+  });
+  for (const name of ['click', 'pointerdown', 'dblclick', 'keyup', 'keypress']) {
+    shadow.addEventListener(name, e => e.stopPropagation());
+  }
+  shadow.addEventListener('keydown', raw => {
+    const e = raw                 ;
+    e.stopPropagation();
+    if (e.isComposing || panel.hidden) return;
+    if (e.key === 'Escape') { e.preventDefault(); hide(true); return; }
+    if (list.hidden || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+    const buttons = [...list.querySelectorAll                   ('button:not(:disabled)')];
+    const i = buttons.indexOf(shadow.activeElement                     );
+    e.preventDefault();
+    const index = e.key === 'ArrowDown' ? i + 1 : i === -1 ? buttons.length - 1 : i - 1;
+    buttons[index]?.focus();
+  });
+  document.addEventListener('pointerdown', e => {
+    if (!panel.hidden && !e.composedPath().includes(host)) hide();
+  }, { signal, capture: true });
+  document.addEventListener('focusin', e => {
+    if (!panel.hidden && !e.composedPath().includes(host)) hide();
+  }, { signal, capture: true });
+  document.addEventListener('keydown', e => {
+    if (!panel.hidden && e.key === 'Escape' && !e.isComposing && !e.composedPath().includes(host)) hide();
+  }, { signal, capture: true });
+
+  return {
+    update, locate, hide,
+    connected: () => host.parentElement === owner,
+    active: (menu         ) => host.isConnected && host.style.visibility === 'visible' && (!menu || !panel.hidden),
+    dispose() {
+      abort.abort();
+      if (popover && panel.matches(':popover-open')) panel.hidePopover();
+      host.remove();
+    },
+  };
+}
+function mountMetrics(host             , css        , createQuota                      ,
+    describe                      , refreshQuota            , template        ) {
+  host.dataset.place = 'inline';
+  host.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;z-index:2;visibility:hidden;display:block;width:max-content;margin:0;user-select:none';
+  const shadow = host.attachShadow({ mode: 'open' });
+  const controller = new AbortController();
+  const { signal } = controller;
+  function html                                       (tag   , cls = '', text = '') {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text) node.textContent = text;
+    return node;
+  }
+  const box = (cls        , ...children                   ) => {
+    const node = html('div', cls);
+    node.append(...children);
+    return node;
+  };
+  function svg                                      (tag   , attrs                                 ) {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+    return node;
+  }
+  const icon = () => svg('svg', { viewBox: '0 0 18 18', width: 16, height: 16, fill: 'none',
+    stroke: 'currentColor', 'stroke-width': 1.65, 'stroke-linecap': 'round', 'aria-hidden': 'true' });
+  const dot = (color        , width        , height        , rx        ) => {
+    const mark = svg('svg', { class: 'dot', width, height, viewBox: `0 0 ${width} ${height}`, 'aria-hidden': 'true' });
+    mark.append(svg('rect', { width, height, rx, fill: 'var(--' + color + ')' }));
+    return mark;
+  };
+  const field = (name        ) => html('span', 'field', name);
+  const row = (name        , value        ) => box('row', field(name), html('b', 'number', value));
+  const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 });
+  const compactTokens = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSignificantDigits: 3 });
+  const fmt = (n                ) => n == null ? '—' : number.format(n);
+  function tokenAmount(tag              , cls        , tokens                ) {
+    const amount = html(tag, cls, tokens == null ? '—' : compactTokens.format(tokens));
+    if (tokens != null) amount.title = fmt(tokens) + ' Token';
+    return amount;
+  }
+
+  function tokenPair(label        , left            , right            ) {
+    const values = html('b', 'number');
+    values.append(tokenAmount('span', ...left), ' / ', tokenAmount('span', ...right));
+    return box('row', field(label), values);
+  }
+  const pct = (n                ) => n == null ? '—' : n > 0 && n < 0.1 ? '<0.1%' :
+    n < 100 && n > 99.9 ? '>99.9%' : Number(n.toFixed(1)) + '%';
+  const speedValue = (n        ) => n < 0.1 ? '<0.1' : n.toFixed(1);
+  const rate = (n                ) => n == null ? '—' : '≈' + speedValue(n);
+  const tps = (n               ) => n === null ? '—' : rate(n) + ' tok/s';
+  const ms = (n               ) => n === null ? '—' : n < 1000 ? n + ' ms' : (n / 1000).toFixed(2) + ' 秒';
+  function duration(n               ) {
+    if (n === null || n < 60000) return ms(n);
+    const seconds = Math.round(n / 1000);
+    return fmt(Math.floor(seconds / 60)) + ' 分 ' + (seconds % 60) + ' 秒';
+  }
+  const ratio = (usage                 ) => usage?.input && usage.cached !== null ? usage.cached * 100 / usage.input : null;
+  const percent = (m                ) => m?.window && m.used !== null ? m.used * 100 / m.window : null;
+  const contextTone = (p        ) => p >= 95 ? 'critical' : p >= 80 ? 'warning' : 'neutral';
+
+  const ring = icon();
+  const circle = { cx: 9, cy: 9, r: 6.5, 'stroke-width': 2 };
+  const arc = svg('circle', { ...circle, pathLength: 100, transform: 'rotate(-90 9 9)', 'stroke-linecap': 'butt' });
+  ring.append(svg('circle', { ...circle, opacity: .2 }), arc);
+  const gauge = svg('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none',
+    stroke: 'currentColor', 'stroke-linecap': 'round', 'aria-hidden': 'true' });
+  const needle = svg('line', { x1: 12, y1: 12.2, x2: 12, y2: 6.4, 'stroke-width': 2 });
+  gauge.append(svg('circle', { cx: 12, cy: 12, r: 9.1, 'stroke-width': 2.15 }),
+    svg('path', { d: 'M7.7 16.3a6.1 6.1 0 1 1 8.6 0', 'stroke-width': 1.55, opacity: .35 }),
+    needle, svg('circle', { cx: 12, cy: 12.2, r: 1.5, fill: 'currentColor', stroke: 'none' }));
+  // 只解析随插件打包的静态骨架，指标值仍通过 DOM API 写入。
+  const layout = document.createElement('template');
+  layout.innerHTML = template;
+  const fragment = layout.content;
+  const bar = fragment.querySelector                ('.bar') ;
+  const panel = fragment.querySelector                ('.panel') ;
+  const context = bar.querySelector                   ('[data-metric="context"]') ;
+  const speed = bar.querySelector                   ('[data-metric="speed"]') ;
+  const contextText = context.querySelector('span') ;
+  const speedText = speed.querySelector('span') ;
+  context.prepend(ring);
+  speed.prepend(gauge);
+  const quota = createQuota(describe, refreshQuota);
+  bar.append(quota.chip);
+  const title = panel.querySelector                    ('h2') ;
+  const badge = panel.querySelector                 ('.tag') ;
+  const close = panel.querySelector                   ('.close') ;
+  const main = panel.querySelector                ('.main') ;
+  const popover = typeof panel.showPopover === 'function';
+  if (popover) panel.popover = 'manual';
+  const cross = icon();
+  cross.append(svg('path', { d: 'M5 5l8 8M13 5l-8 8' }));
+  close.append(cross);
+  close.before(quota.refresh);
+  shadow.append(html('style', '', css), fragment);
+  let active                           = null;
+  let value              = 'loading';
+  let last = '';
+  let expanded = false;
+  function details(body        ) {
+    const how = html('details');
+    how.open = expanded;
+    const summary = html('summary', '', '统计口径');
+    const arrow = svg('svg', { width: 7, height: 8, viewBox: '0 0 7 8', 'aria-hidden': 'true' });
+    arrow.append(svg('path', { d: 'M0 0.4 6.3 4 0 7.6Z', fill: 'currentColor' }));
+    summary.prepend(arrow);
+    how.append(summary, box('note', body));
+    how.addEventListener('toggle', () => { if (how.isConnected) { expanded = how.open; locate(); } });
+    return how;
+  }
+
+  function chart(points         , average               ) {
+    const caption = html('span');
+    const block = box('spark', box('spark-line', caption, html('span', '', '均值 ' + tps(average))));
+    if (!points.length) return box('empty', '暂无计时片段');
+    const speeds = points.map(p => p.speed);
+    const top = Math.max(...speeds) * 1.08;
+    const base = Math.min(...speeds) * .72;
+    const area = box('chart');
+    const plot = svg('svg', { viewBox: '0 0 256 60', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+    const x = (i        ) => points.length === 1 ? 128 : 5 + i * 246 / (points.length - 1);
+    const speedY = (v        ) => 55 - 50 * (v - base) / (top - base);
+    const gradient = svg('linearGradient', { id: 'speed-fill', x2: 0, y2: 1 });
+    for (const offset of [0, 1]) gradient.append(svg('stop', {
+      offset, 'stop-color': 'var(--speed-line)', 'stop-opacity': offset ? 0 : .19,
+    }));
+    plot.append(gradient);
+    if (average !== null) plot.append(svg('path', { d: 'M5 ' + speedY(average) + 'h246',
+      stroke: 'var(--dim)', 'stroke-dasharray': '3 3' }));
+    const guide = svg('line', { y1: 3, y2: 57, stroke: 'var(--dim)', 'stroke-dasharray': '2 2' });
+    plot.append(guide);
+    const marks                     = [];
+    for (const key of ['speed', 'cache']         ) {
+      const color = key === 'speed' ? 'var(--speed-line)' : 'var(--cache-line)';
+      let data = '', previous                = null;
+      points.forEach((p, i) => {
+        const sample = p[key];
+        if (sample === null) { previous = null; return; }
+        const y = key === 'speed' ? speedY(sample) : 55 - sample / 2;
+        // Horizontal control points keep the curve within each pair of readings.
+        const mid = (x(i - 1) + x(i)) / 2;
+        data += (previous === null ? 'M' : 'C' + mid + ' ' + previous + ' ' + mid + ' ' + y + ' ') + x(i) + ' ' + y;
+        previous = y;
+        const point = svg('circle', { cx: x(i), cy: y, fill: color, 'data-idx': i });
+        if (key === 'cache' && points[i - 1]?.cache == null && points[i + 1]?.cache == null) {
+          point.setAttribute('data-isolated', '');
+        }
+        marks.push(point);
+      });
+      if (key === 'speed' && points.length > 1) plot.append(svg('path', {
+        d: data + 'V59H5Z', fill: 'url(#speed-fill)',
+      }));
+      plot.append(svg('path', { d: data, stroke: color, 'stroke-width': key === 'speed' ? 2 : 1.6,
+        'stroke-linecap': 'round', fill: 'none', 'vector-effect': 'non-scaling-stroke' }));
+    }
+    plot.append(...marks);
+    const speedLabel = html('span'), hitLabel = html('span'), count = html('span'), latency = html('span');
+    const output = box('chart-value',
+      box('spark-line legend', box('pair', dot('speed-line', 10, 3, 1.5), speedLabel),
+        box('pair', dot('cache-line', 10, 3, 1.5), hitLabel)),
+      box('spark-line spark-foot', count, latency));
+    area.tabIndex = 0;
+    area.setAttribute('role', 'slider');
+    area.setAttribute('aria-label', '回复片段，左右方向键查看');
+    area.setAttribute('aria-valuemin', '1');
+    area.setAttribute('aria-valuemax', String(points.length));
+    let selected = -1;
+    function show(index        ) {
+      const i = Math.min(points.length - 1, Math.max(0, index));
+      if (selected === i) return;
+      selected = i;
+      guide.setAttribute('x1', String(x(i)));
+      guide.setAttribute('x2', String(x(i)));
+      guide.setAttribute('visibility', i === points.length - 1 ? 'hidden' : 'visible');
+      marks.forEach(p => p.setAttribute('r', Number(p.dataset.idx) === i ? '3.2' : p.hasAttribute('data-isolated') ? '2' : '0'));
+      const p = points[i] ;
+      caption.textContent = i === points.length - 1 ? '近 ' + points.length + ' 段' : '第 ' + (i + 1) + ' 段';
+      speedLabel.textContent = '速度 ' + tps(p.speed);
+      hitLabel.textContent = '缓存 ' + pct(p.cache);
+      count.textContent = '输出 ' + fmt(p.output);
+      latency.textContent = '本轮首 Token ' + ms(p.turnFirstTokenMs);
+      area.setAttribute('aria-valuenow', String(i + 1));
+      area.setAttribute('aria-valuetext', [speedLabel, hitLabel, count, latency].map(el => el.textContent).join('，'));
+    }
+    area.addEventListener('pointermove', event => {
+      const b = plot.getBoundingClientRect();
+      if (b.width) show(Math.round(((event.clientX - b.left) / b.width * 256 - 5) / 246 * (points.length - 1)));
+    });
+    area.addEventListener('pointerleave', () => show(points.length - 1));
+    area.addEventListener('keydown', e => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      show(e.key === 'Home' ? 0 : e.key === 'End' ? points.length - 1 : selected + (e.key === 'ArrowLeft' ? -1 : 1));
+    });
+    area.append(plot);
+    show(points.length - 1);
+    block.append(area, output);
+    return block;
+  }
+
+  const groups                                                      = [
+    ['messages', '消息'], ['prompt', '系统提示'], ['tools', '系统工具'],
+    ['agents', '子智能体'], ['skills', '技能'], ['plugins', '插件'],
+    ['unknown', '其他及未分类'], ['mcp', 'MCP 工具'], ['rules', '规则'],
+  ];
+  function showContext(m         ) {
+    const { used, window: capacity, breakdown: parts, last: u } = m;
+    if (!capacity || used === null) return;
+    const track = box('ctx-track'), rows = box('ctx-rows');
+    const totals = html('span', 'ctx-totals', compactTokens.format(used) + ' / ' + compactTokens.format(capacity));
+    totals.title = fmt(used) + ' / ' + fmt(capacity) + ' Token';
+    main.append(box('ctx-heading', html('strong', '', '已使用 ' + pct(percent(m))), totals), track, rows);
+
+    function addLine(parent             , name        , tokens               , total        ,
+        key        , bar             ) {
+      const line = box('ctx-row');
+      line.dataset.group = key;
+      const label = html('span', 'ctx-label');
+      const color = 'ctx-' + key;
+      label.append(dot(color, 8, 8, parent === cache ? 4 : 3), name);
+      if (tokens && total) {
+        const piece = html('i');
+        piece.style.background = 'var(--' + color + ')';
+        piece.style.width = tokens / total * 100 + '%';
+        bar.append(piece);
+        function highlight(on         ) {
+          piece.classList.toggle('highlight', on);
+          line.classList.toggle('highlight', on);
+        }
+        for (const target of [line, piece]) {
+          target.addEventListener('mouseenter', () => highlight(true));
+          target.addEventListener('mouseleave', () => highlight(false));
+        }
+      }
+      line.append(label, tokenAmount('span', 'ctx-amount', tokens),
+        html('span', 'ctx-share', pct(tokens !== null && total ? tokens / total * 100 : null)));
+      parent.append(line);
+    }
+
+    const cache = box('ctx-cache'), hits = box('ctx-track');
+    if (parts) {
+      for (const [key, label] of groups) {
+        if (parts[key]) addLine(rows, label, parts[key], capacity, key, track);
+      }
+    } else if (used) {
+      addLine(rows, '未分类输入', used, capacity, 'unknown', track);
+    }
+    addLine(rows, '剩余空间', capacity - used, capacity, 'free', track);
+
+    const input = u?.input ?? 0, cached = u?.cached ?? null;
+    if (input && cached !== null) cache.append(hits);
+    addLine(cache, '缓存复用上下文', cached, input, 'cached', hits);
+    addLine(cache, '本步新增输入', cached === null ? null : input - cached, input, 'fresh', hits);
+    const how = details('1K = 1,000 Token，1M = 1,000,000 Token。悬停数字可查看原值。占用取最近一次请求的输入量，最多计到窗口上限，不含本次输出。分类占比以整个窗口为准，缓存复用和新增输入的占比以本次输入为准。' +
+      '各类仅按本地会话已有内容估算，插件只计入可识别的技能说明。每 4 个 UTF-8 字节约 1 Token，超出输入量时等比缩减，差额归入未分类。压缩后按保留内容重新估算。');
+    how.append(row('模型', m.model ?? '—'),
+      tokenPair('已用 / 上限', ['ctx-used', used], ['ctx-capacity', capacity]),
+      tokenPair('输入 / 输出', ['ctx-input', u?.input], ['ctx-output', u?.output]));
+    main.append(cache, box('ctx-foot', html('span', '', '最近一次请求输入 · Token'),
+      html('span', '', '已压缩 ' + fmt(m.compactions) + ' 次')), how);
+  }
+
+  function showSession(m         ) {
+    const how = details('轮次只计已完成任务。本地步数按已完成条目的类型和 ID 去重，含用户消息、回复、工具和压缩等。响应数按用量记录中的响应 ID 去重。工具调用按函数和自定义工具的调用 ID 去重。');
+    how.append(row('模型来源', m.modelSource === 'usage' ? '用量记录' : m.modelSource === 'context' ? '轮次配置' : '—'),
+      tokenPair('累计输入 / 输出', ['session-input', m.total?.input], ['session-output', m.total?.output]),
+      box('row', field('累计缓存输入'), tokenAmount('b', 'number session-cached', m.total?.cached)),
+      box('note', '每段速度为输出 Token 数除以片段时长，两者均为正才计入。最近速度取最新有效片段，峰值取最快片段。会话平均和图中虚线均按各自范围内的总输出除以总时长计算。'),
+      box('note', '蓝线按片段速度自动缩放，绿线范围为 0–100%。缓存命中率为缓存输入占总输入的比例。图中按同轮随后的用量记录配对，多个片段可能共用一条记录。缺值处断线。'),
+      row('最近完成轮首字等待', m.firstTextMs == null ? '—' : '≈' + ms(m.firstTextMs)),
+      row('最近完成轮首 Token', ms(m.firstTokenMs)),
+      box('note', '首字等待从用户消息记录到首段回复开始。首 Token 延迟取已完成轮次的客户端记录，按有值的 ' +
+        fmt(m.firstTokenSamples) + ' 轮求平均。图中显示片段所属轮次的延迟。命令用时只合并有起止时间的命令执行区间，并行部分只计一次。'),
+      row('模型总用时', '—'), row('流式状态', '—'), row('API 参考费用', '—'),
+      box('note', '记录模型未核实实际路由。回复片段用时只累计有效片段时长。缺少可靠依据时显示 —，费用未知不代表免费。'));
+    main.append(row('完成轮次 / 本地步数', fmt(m.turns) + ' / ' + fmt(m.steps)),
+      row('记录模型', m.model ?? '—'),
+      box('row', field('累计 Token'), tokenAmount('b', 'number session-total', m.total?.total)),
+      row('平均速度', tps(m.mean)), row('峰值速度', tps(m.peak)), row('最近速度', tps(m.speed)),
+      chart(m.trend, m.recentMean), row('累计缓存命中率', pct(ratio(m.total))),
+      box('session-times', row('响应数 / 工具调用', fmt(m.responses) + ' / ' + fmt(m.toolCalls)), row('回复片段用时', duration(m.replyMs)),
+        row('命令用时', duration(m.commandMs)), row('平均首 Token 延迟', ms(m.meanFirstTokenMs))), how);
+  }
+
+  function render() {
+    if (!active) return;
+    const scroll = panel.scrollTop;
+    const focus = shadow.activeElement;
+    const restore = focus?.matches('.chart') ? '.chart' : focus?.matches('summary') ? 'summary' : '';
+    quota.detach();
+    main.replaceChildren();
+    panel.classList.toggle('ctx-panel', active === context);
+    panel.classList.toggle('session-panel', active === speed);
+    panel.classList.toggle('quota-panel', active === quota.chip);
+    quota.refresh.hidden = active !== quota.chip;
+    title.textContent = active === context ? '上下文窗口' : active === speed ? '会话统计' : '账号额度';
+    const tag = active === context ? '会话快照 · 分项估算' :
+      active === quota.chip ? '' : '回复片段 · 速度估算';
+    badge.hidden = !tag;
+    badge.title = badge.textContent = tag ?? '';
+    if (active === quota.chip) quota.show(main);
+    else if (typeof value === 'string') {
+      main.append(box('notice', value === 'loading' ? '正在读取当前会话…' : '当前会话暂时无法读取，正在重试。'));
+    } else {
+      if (active === context) showContext(value);
+      else showSession(value);
+      if (value.partial) main.append(box('notice', '部分记录无法完整统计，结果可能有偏差。'));
+    }
+    if (restore) main.querySelector             (restore)?.focus({ preventScroll: true });
+    panel.scrollTop = scroll;
+  }
+  function locate() {
+    if (!active) return;
+    const anchor = host.getBoundingClientRect();
+    const composer = host.parentElement?.getBoundingClientRect();
+    const gap = 8;
+    const top = Math.min(anchor.top, composer?.top ?? anchor.top);
+    const margin = Number.parseFloat(getComputedStyle(host).getPropertyValue('--powertools-top-margin')) || 10;
+    const above = top - gap - margin;
+    const bottom = Math.max(anchor.bottom, composer?.bottom ?? 0);
+    const below = innerHeight - bottom - gap - 10;
+    const up = above >= 250 || above >= below;
+    const room = up ? above : below;
+    if (room < 90 || innerWidth < 175 || host.style.visibility === 'hidden') { hide(); return; }
+    panel.style.maxHeight = Math.floor(room) + 'px';
+    // Center each card on its own chip, constrained to the visible composer.
+    const left = Math.max(10, Math.ceil(composer?.left ?? 0));
+    const right = Math.min(innerWidth - 10, Math.floor(composer?.right ?? innerWidth));
+    panel.style.maxWidth = (right - left) + 'px';
+    const card = panel.getBoundingClientRect();
+    const trigger = active.getBoundingClientRect();
+    const target = (trigger.left + trigger.right - card.width) / 2;
+    panel.style.left = Math.max(left, Math.min(Math.round(target), right - card.width)) + 'px';
+    panel.style.top = Math.round(up ? top - gap - card.height : bottom + gap) + 'px';
+  }
+  function hide() {
+    if (!active) return;
+    active.setAttribute('aria-expanded', 'false');
+    active = null;
+    quota.detach();
+    if (popover && panel.matches(':popover-open')) panel.hidePopover();
+    panel.hidden = true;
+    main.replaceChildren();
+  }
+  function toggle(chip                   ) {
+    if (chip.hidden) return;
+    if (active === chip) { hide(); return; }
+    if (active) active.setAttribute('aria-expanded', 'false');
+    active = chip;
+    active.setAttribute('aria-expanded', 'true');
+    expanded = false;
+    panel.hidden = false;
+    if (popover && !panel.matches(':popover-open')) panel.showPopover();
+    render();
+    panel.scrollTop = 0;
+    locate();
+  }
+  for (const [chip, key] of [[context, 'context'], [speed, 'session'], [quota.chip, 'quota']]         ) {
+    chip.type = 'button';
+    chip.dataset.metric = key;
+    chip.setAttribute('aria-controls', panel.id);
+    chip.setAttribute('aria-haspopup', 'dialog');
+    chip.setAttribute('aria-expanded', 'false');
+    chip.addEventListener('click', () => toggle(chip));
+  }
+  close.addEventListener('click', () => {
+    const opener = active;
+    hide();
+    if (shadow.activeElement === close || document.activeElement === host) opener?.focus({ preventScroll: true });
+  });
+  // Preserve the caret on pointer clicks, including in a live draft. Do not
+  // intercept native keyboard or input events outside this shadow tree.
+  shadow.addEventListener('mousedown', e => {
+    if ((e.target           )?.closest('button')) e.preventDefault();
+    e.stopPropagation();
+  });
+  for (const name of ['click', 'pointerdown', 'dblclick']) shadow.addEventListener(name, e => e.stopPropagation());
+  document.addEventListener('pointerdown', e => {
+    if (active && !e.composedPath().includes(host)) hide();
+  }, { signal, capture: true });
+  document.addEventListener('keydown', e => {
+    if (!active || e.isComposing || e.key !== 'Escape') return;
+    const opener = active;
+    const focused = document.activeElement === host;
+    hide();
+    if (focused) {
+      opener.focus({ preventScroll: true });
+      e.stopPropagation();
+    }
+  }, { signal, capture: true });
+  const watch = new ResizeObserver(locate);
+  watch.observe(panel);
+  function theme() {
+    let dark                     ;
+    for (let el = host.parentElement; el && dark === undefined; el = el.parentElement) {
+      const styles = getComputedStyle(el);
+      const rgb = styles.backgroundColor.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/);
+      if (rgb && Number(rgb[4] ?? 1) >= .8) dark = Number(rgb[1]) * .21 + Number(rgb[2]) * .72 + Number(rgb[3]) * .07 < 130;
+      else if (el.matches('.dark,[data-theme="dark"]')) dark = true;
+      else if (el.matches('.light,[data-theme="light"]')) dark = false;
+    }
+    dark ??= matchMedia('(prefers-color-scheme: dark)').matches;
+    const name = dark ? 'dark' : 'light';
+    if (host.dataset.theme !== name) host.dataset.theme = name;
+  }
+  function update(view                         , quotaView           ) {
+    theme();
+    const changed = quota.update(quotaView);
+    if (changed && active === quota.chip) render();
+    const signature = JSON.stringify(view ?? null);
+    if (signature === last) return;
+    value = view ?? 'unavailable';
+    last = signature;
+    const m = typeof view === 'object' ? view : null;
+    const p = percent(m);
+    // A thread ID alone has no usage or timing data. Reveal each chip
+    // independently, and close its details if the reading disappears.
+    context.hidden = p === null;
+    speed.hidden = m?.speed == null;
+    if (active?.hidden) hide();
+    if (!m) return;
+    if (p !== null) {
+      arc.setAttribute('stroke-dasharray', p + ' 100');
+      context.dataset.tone = contextTone(p);
+    }
+    contextText.textContent = pct(p);
+    if (m.speed != null) {
+      // AGY's logarithmic dial spans 0–240 tok/s, with ~47 tok/s at twelve o'clock.
+      const fraction = Math.log1p(Math.min(m.speed, 240) / 15) / Math.log1p(240 / 15);
+      needle.style.transform = 'rotate(' + Math.round(210 * fraction - 105) + 'deg)';
+    }
+    speedText.textContent = m.speed == null ? '—' : speedValue(m.speed) + ' tok/s';
+    context.title = '上下文已用 ' + pct(p) + ' · 查看构成';
+    speed.title = '最近有效速度 ' + rate(m.speed) + ' tok/s · 查看会话统计';
+    for (const button of [context, speed]) button.setAttribute('aria-label', button.title);
+    if (active !== quota.chip) render();
+  }
+  // A transparent wrapper can leave the icons visible while taking
+  // their clicks. Check both sides of the closed shadow boundary.
+  function clickable() {
+    return [context, speed, quota.chip].every(chip => {
+      if (chip.hidden) return true;
+      const rect = chip.getBoundingClientRect();
+      const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+      return document.elementFromPoint(x, y) === host && chip.contains(shadow.elementFromPoint(x, y));
+    });
+  }
+  return {
+    update, locate, clickable, hide,
+    readings: () => ({ context: !context.hidden, speed: !speed.hidden }),
+    dispose() { controller.abort(); watch.disconnect(); hide(); },
+  };
+}
+function createQuotaUI(describe                      , request            ) {
+  const chip = document.createElement('button');
+  chip.type = 'button';
+  chip.className = 'chip quota-chip';
+  const html = (cls        , text = '') => {
+    const el = document.createElement('div');
+    el.className = cls;
+    el.textContent = text;
+    return el;
+  };
+  const span = (cls        , text = '') => {
+    const el = document.createElement('span');
+    el.className = cls;
+    el.textContent = text;
+    return el;
+  };
+  function svg                                      (tag   , attrs                                 ) {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, String(value));
+    return el;
+  }
+
+
+  const isLow = (item      ) => item.remaining < 20;
+  const chipColor = (item      ) => isLow(item) ? 'var(--critical)' :
+    item.remaining < 50 ? 'var(--warning)' : 'var(--healthy)';
+  function rings(items        , size        ) {
+    const single = items.length === 1 ? items[0] : undefined;
+    const center = items.length ? 9 : 24;
+    const s = svg('svg', { viewBox: `0 0 ${center * 2} ${center * 2}`, width: size, height: size,
+      fill: 'none', 'aria-hidden': 'true', class: 'quota-rings' });
+    if (!items.length) {
+      s.append(svg('circle', { cx: 24, cy: 24, r: 19, stroke: 'var(--dim)',
+        'stroke-width': 4, 'stroke-dasharray': '4 5', 'stroke-linecap': 'round' }));
+    }
+    items.forEach((item, i) => {
+      const attrs = { cx: center, cy: center, r: single ? 6.5 : i ? 4.1 : 7.4,
+        'stroke-width': single ? 1.9 : 2, stroke: chipColor(item) };
+      s.append(svg('circle', { ...attrs, opacity: i ? .22 : .2 }));
+      if (item.remaining > 0) s.append(svg('circle', { ...attrs, pathLength: 100,
+        transform: `rotate(-90 ${center} ${center})`, 'stroke-linecap': item.remaining < 3 ? 'butt' : 'round',
+        'stroke-dasharray': item.remaining + ' 100', 'data-minutes': item.minutes }));
+    });
+    if (single) s.append(svg('path', { d: 'M9.6 5.5 7.1 9.4h2l-.7 3.1 2.5-3.9h-2Z', fill: chipColor(single) }));
+    return s;
+  }
+  function bar(item      ) {
+    const track = html('quota-meter');
+    track.setAttribute('role', 'meter');
+    track.setAttribute('aria-label', item.title + '剩余');
+    track.setAttribute('aria-valuenow', String(item.remaining));
+    track.setAttribute('aria-valuetext', item.percent);
+    if (item.remaining > 0) {
+      const fill = document.createElement('i');
+      fill.style.width = item.remaining + '%';
+      track.append(fill);
+    }
+    return track;
+  }
+  function drawChip(model       ) {
+    chip.replaceChildren(rings(model.items, model.items.length > 1 ? 17 : 16));
+    chip.dataset.state = model.state;
+    if (model.items.length) {
+      model.items.forEach((item, i) => {
+        if (i) chip.append(span('quota-divider', '/'));
+        const label = span('quota-chip-label');
+        label.style.color = chipColor(item);
+        if (item.minutes !== 300 && item.minutes !== 10080) label.append(span('quota-short', item.short));
+        label.append(span('quota-left', item.percent));
+        chip.append(label);
+      });
+    } else chip.append(span('', model.state === 'loading' ? '查询中' : '额度 —'));
+    const summary = model.message || model.items.map(item => item.title + '剩余 ' + item.percent).join(' · ');
+    chip.title = model.refreshing ? summary + ' · 刷新中…' : summary;
+    chip.setAttribute('aria-busy', String(model.state === 'loading' || model.refreshing));
+    chip.setAttribute('aria-label', '额度详情，' + chip.title);
+  }
+  let data            = { state: 'loading' };
+  let previous = '';
+  let timer                    ;
+  let lastManual = -Infinity;
+  const coolingDown = () => performance.now() - lastManual < 2500;
+  function update(view           , model = describe(view, Date.now())) {
+    const signature = JSON.stringify([view, model.items.length]);
+    if (signature === previous) return false;
+    previous = signature;
+    data = view;
+    drawChip(model);
+    return true;
+  }
+  function detach() {
+    window.clearInterval(timer);
+    timer = undefined;
+  }
+  const refresh = document.createElement('button');
+  refresh.className = 'quota-refresh';
+  refresh.type = 'button';
+  refresh.title = '刷新当前账号额度';
+  refresh.setAttribute('aria-label', refresh.title);
+  const icon = svg('svg', { viewBox: '0 0 16 16', height: 14, width: 14, fill: 'none',
+    stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+  icon.append(svg('path', { d: 'M13 6a5.3 5.3 0 1 0 .1 4M13.4 2.5V6H10' }));
+  const label = span('');
+  refresh.append(icon, label);
+  refresh.addEventListener('click', () => {
+    if (refresh.disabled) return;
+    lastManual = performance.now();
+    refresh.disabled = true;
+    label.textContent = '刷新中…';
+    request();
+  });
+
+  function paceMark() {
+    const mark = svg('svg', { width: 2, height: 10, viewBox: '0 0 2 10', 'aria-hidden': 'true' });
+    mark.append(svg('rect', { width: 2, height: 10, rx: 1, fill: 'currentColor' }));
+    return mark;
+  }
+  function showPace(block             , meter             ) {
+    const mark = paceMark();
+    mark.classList.add('quota-mark');
+    mark.prepend(svg('rect', { x: -1, y: -1, width: 4, height: 12, rx: 2, fill: 'var(--paper)' }));
+    meter.append(mark);
+    const pace = html('quota-pace');
+    const legend = html('quota-line quota-legend');
+    const target = span('quota-target');
+    const targetText = document.createTextNode('');
+    target.append(paceMark(), targetText);
+    legend.append(target, span('', '本地估算'));
+    const progress = html('quota-line');
+    const day = span(''), delta = span('quota-delta');
+    progress.append(day, delta);
+    const forecast = html('quota-line quota-forecast');
+    const budget = span('quota-budget'), projection = span('quota-projection');
+    forecast.append(budget, projection);
+    const rate = (value        ) => (value < .01 ? '<0.01' : value.toFixed(2)) + '%/天';
+    pace.append(legend, progress, forecast);
+    block.append(pace);
+    return (current       ) => {
+      const p = current.pace;
+      if (!p) return;
+      targetText.data = '7 天匀速参考 ' + p.timeLabel;
+      mark.style.left = p.timeLeft + '%';
+      meter.title = target.title = '竖线表示匀速消耗时应剩的额度。' + p.text + '。';
+      day.textContent = '第 ' + p.dayIndex + ' / 7 天';
+      const diff = Math.round(Math.abs(p.remaining - p.timeLeft)) + ' 个百分点';
+      delta.dataset.status = p.status;
+      delta.textContent = {
+        untouched: '本周尚未使用', early: '周期刚开始', depleted: p.rounded ? '客户端显示剩余 0%' : '本周额度已用完',
+        fast: '消耗超前 ' + diff, surplus: '余量多 ' + diff, steady: '节奏平稳',
+      }[p.status];
+      delta.title = p.text;
+      forecast.hidden = p.status === 'early' || p.status === 'untouched' || p.status === 'depleted';
+      if (forecast.hidden) return;
+      const daily = p.dailyBudget < 1 ? '<1' : Math.round(p.dailyBudget);
+      budget.textContent = p.isFinalDay ? '最后一天剩余 ' + p.quotaLabel : '后续预算 ' + daily + '%/天';
+      budget.title = p.isFinalDay ? '距重置不足 24 小时，显示本周剩余额度。' :
+        '把剩余的 ' + p.quotaLabel + ' 周额度均分到重置前，约 ' + rate(p.dailyBudget) + '。';
+      const scope = p.otherDepleted ? '周额度' : '';
+      projection.textContent = p.dailyUsed === null
+        ? (p.uncertain ? '用量接近 2%，暂不预测' : '用量不足 2%，暂不预测')
+        : scope + (p.willLastUntilReset ? '预计可撑至重置' : '预计可撑 ' + p.durationLabel);
+      projection.title = p.dailyUsed === null
+        ? '本周已用量达到 2% 后再估算。客户端圆环的整数读数可能经过取整。'
+        : '本周平均消耗约 ' + rate(p.dailyUsed) + '，含空闲时间。仅估算周额度，其他额度可能更早用完。';
+    };
+  }
+  function show(main             ) {
+    detach();
+    const model = describe(data, Date.now());
+    // The period can expire between the last worker frame and the click.
+    update(data, model);
+    const { items, pace } = model;
+    const busy = model.state === 'loading' || model.refreshing;
+    const updateClocks                               = [];
+    label.textContent = busy ? '刷新中…' : '刷新额度';
+    refresh.disabled = busy || coolingDown();
+    if (items.length) {
+      const group = html('quota-line quota-group');
+      const nativeOnly = data.state === 'ready' && data.nativeOnly;
+      const cached = data.state === 'ready' && data.fromCache;
+      const synced = data.state === 'ready' && data.mirrored;
+      const held = !nativeOnly && !synced && items.some(item => item.rounded);
+      const stamp = span('muted', cached ? '官方用量缓存 · ' + model.checked : nativeOnly ? '跟随客户端用量' :
+        (synced ? '跟随客户端 · 核验 ' : held ? '上次圆环读数 · 核验 ' : '上次更新 ') + model.checked);
+      if (nativeOnly) stamp.title = '仅显示当前窗口官方用量的百分比，暂时无法核验重置时间。';
+      if (cached) stamp.title = '客户端最近一次写入用量缓存的时间。收起侧栏后仍可接收更新。';
+      if (synced) stamp.title = '剩余比例跟随侧栏用量圆环，重置时间来自最近核验的账号额度。';
+      if (held) stamp.title = '圆环跟随已暂停，保留同一账号和周期的最近可见读数。可手动刷新额度。';
+      const source = span('quota-source', 'Codex');
+      const dot = svg('svg', { width: 7, height: 7, viewBox: '0 0 7 7', 'aria-hidden': 'true' });
+      dot.append(svg('circle', { cx: 3.5, cy: 3.5, r: 3.5, fill: 'var(--quota-blue)' }));
+      source.prepend(dot);
+      group.append(source, stamp);
+      main.append(group);
+      for (const item of items) {
+        const block = html('quota-period');
+        block.dataset.minutes = String(item.minutes);
+        if (isLow(item)) block.classList.add('quota-low');
+        const heading = html('quota-line quota-heading');
+        const remaining = span('quota-balance', '剩余 ');
+        const percent = span('quota-percent', item.percent);
+        if (item.rounded) percent.title = '客户端用量圆环显示的整数百分比，可能经过取整。';
+        remaining.append(percent);
+        heading.append(span('quota-period-name', item.title), remaining);
+        const meter = bar(item);
+        const caption = html('quota-line quota-reset');
+        caption.append(span('', item.resetsAt === null ? item.reset : '重置时间 ' + item.reset));
+        if (item.countdown !== null) {
+          const clock = span('quota-clock');
+          caption.append(clock);
+          updateClocks.push(current => {
+            const left = current.items.find(w => w.minutes === item.minutes)?.countdown;
+            clock.textContent = left ? left + ' 后' : '';
+          });
+        }
+        block.append(heading, meter, caption);
+        if (item.minutes === 10080 && pace) updateClocks.push(showPace(block, meter));
+        main.append(block);
+      }
+      for (const refreshClock of updateClocks) refreshClock(model);
+    } else {
+      const notice = html('quota-notice');
+      notice.setAttribute('role', 'status');
+      notice.append(rings([], 32), html('muted', model.message));
+      main.append(notice);
+    }
+    timer = window.setInterval(() => {
+      const now = Date.now();
+      const current = describe(data, now);
+      if (current.items.length !== items.length || !!current.pace !== !!pace) {
+        main.replaceChildren();
+        show(main);
+        return;
+      }
+      for (const refreshClock of updateClocks) refreshClock(current);
+      if (!busy && refresh.disabled && !coolingDown()) {
+        refresh.disabled = false;
+        label.textContent = '刷新额度';
+      }
+    }, 1000);
+  }
+  return { chip, refresh, show, update, detach };
+}
+function describeQuota(view           , now        ) {
+  const two = (n        ) => String(n).padStart(2, '0');
+  function time(ms        , seconds = false) {
+    const date = new Date(ms);
+    return two(date.getHours()) + ':' + two(date.getMinutes()) + (seconds ? ':' + two(date.getSeconds()) : '');
+  }
+  function dateTime(seconds        ) {
+    const date = new Date(seconds * 1000);
+    const year = new Date(now).getFullYear() === date.getFullYear() ? '' : date.getFullYear() + '年';
+    return year + (date.getMonth() + 1) + '月' + date.getDate() + '日 ' + time(seconds * 1000);
+  }
+  function duration(seconds        ) {
+    const days = Math.floor(seconds / 86400);
+    return (days ? days + ' 天 ' : '') + two(Math.floor(seconds / 3600) % 24) + ':' +
+      two(Math.floor(seconds / 60) % 60) + ':' + two(seconds % 60);
+  }
+  function label(minutes        ) {
+    if (minutes === 10080) return { title: '每周额度', short: '周' };
+    if (minutes % 1440 === 0) return { title: minutes / 1440 + ' 天额度', short: minutes / 1440 + '天' };
+    if (minutes % 60 === 0) return { title: minutes / 60 + ' 小时额度', short: minutes / 60 + 'h' };
+    return { title: minutes + ' 分钟额度', short: minutes + '分' };
+  }
+  function pct(value        , balance = false) {
+    if (value > 0 && value < .1 - 1e-12) return '<0.1%';
+    if (value < 100 && value > 99.9) return '>99.9%';
+    const rounded = Number(value.toFixed(1));
+    // Rounding must not contradict the warning colors or the 2% sample gate.
+    if (balance && (rounded === 20 || rounded === 50) && value < rounded) return '<' + rounded + '%';
+    if (balance && rounded === 98 && value > rounded) return '>98%';
+    return rounded + '%';
+  }
+  function forecastDuration(days        ) {
+    if (days >= 1) return days.toFixed(1) + ' 天';
+    const minutes = days * 1440;
+    if (minutes < 1) return '不足 1 分钟';
+    if (minutes < 60) return Math.floor(minutes) + ' 分钟';
+    return Number((days * 24).toFixed(1)) + ' 小时';
+  }
+  const items = (view.state === 'ready' ? view.windows : [])
+    .filter(w => w.resetsAt === null || w.resetsAt * 1000 > now)
+    .map(w => {
+      const until = w.resetsAt === null ? null : w.resetsAt * 1000 - now;
+      return {
+        ...w, ...label(w.minutes), percent: pct(w.remaining, true),
+        reset: w.resetsAt === null ? '未提供重置时间' : dateTime(w.resetsAt),
+        countdown: until === null ? null : duration(Math.ceil(until / 1000)),
+      };
+    });
+  const weekly = items.find(w => w.minutes === 10080);
+  const dayMs = 86_400_000;
+  const weekMs = 7 * dayMs;
+  const epsilon = 1e-9;
+
+  function paceStatus(remaining        , early         , difference        )             {
+    if (remaining === 0) return 'depleted';
+    if (remaining === 100) return 'untouched';
+    if (early) return 'early';
+    if (difference <= -10 + epsilon) return 'fast';
+    if (difference >= 5 - epsilon) return 'surplus';
+    return 'steady';
+  }
+  const leftMs = weekly?.resetsAt == null ? 0 : weekly.resetsAt * 1000 - now;
+  let pace = null;
+  if (weekly && leftMs > 0 && leftMs <= weekMs) {
+    const elapsedDays = (weekMs - leftMs) / dayMs;
+    const remainingDays = leftMs / dayMs;
+    const early = elapsedDays < 6 / 24;
+    const used = 100 - weekly.remaining;
+    const timeLeft = leftMs / weekMs * 100;
+    const difference = weekly.remaining - timeLeft;
+    const delta = Number(difference.toFixed(1));
+    // Budget spreads the balance over the time left. The projection assumes
+    // consumption continues at this cycle's average rate, including idle time.
+    // A native ring showing 98% can still represent less than 2% used.
+    const uncertain = weekly.rounded === true && weekly.remaining === 98;
+    const dailyUsed = !early && used >= 2 && !uncertain ? used / elapsedDays : null;
+    const projectedDaysLeft = dailyUsed === null ? null : weekly.remaining / dailyUsed;
+    pace = {
+      dayIndex: Math.floor(elapsedDays) + 1,
+      status: paceStatus(weekly.remaining, early, difference),
+      isFinalDay: remainingDays < 1,
+      dailyBudget: weekly.remaining / Math.max(1, remainingDays),
+      dailyUsed, uncertain, projectedDaysLeft,
+      durationLabel: projectedDaysLeft === null ? null : forecastDuration(projectedDaysLeft),
+      otherDepleted: items.some(w => w.minutes !== weekly.minutes && w.remaining === 0),
+      rounded: weekly.rounded === true,
+      willLastUntilReset: projectedDaysLeft !== null && projectedDaysLeft >= remainingDays - epsilon,
+      timeLeft, timeLabel: pct(timeLeft), remaining: weekly.remaining, quotaLabel: weekly.percent, delta,
+      text: !delta ? '与匀速参考持平' : '剩余额度比匀速参考' + (delta > 0 ? '多 ' : '少 ') +
+        Math.abs(delta) + ' 个百分点',
+    };
+  }
+  const state = view.state === 'ready' && !items.length ? 'expired' : view.state;
+  const messages = {
+    loading: '正在查询当前账号的额度…',
+    ready: '',
+    'signed-out': '未登录或登录已失效。请在 Codex 中登录后刷新。',
+    unsupported: '当前登录方式未提供 ChatGPT 额度。',
+    identity: '账号状态变更或无法核对，已清除旧额度。请稍后刷新。',
+    'no-limits': '当前账号未返回可用的 Codex 额度窗口。',
+    expired: '已到重置时间，等待服务端更新额度。',
+    unavailable: '本机额度服务不可用，请检查 Codex 安装。',
+    network: '暂时无法连接额度服务，请检查网络后刷新。',
+    timeout: '查询额度超时，请稍后刷新。',
+    failed: '暂时无法获取额度，请稍后刷新。',
+  };
+  return {
+    state, items, pace, message: messages[state],
+    refreshing: view.state === 'ready' && view.refreshing === true,
+    checked: view.state === 'ready' && items.length ? time(view.checkedAt, true) : null,
+  };
+}
+function positionMetrics(host             , owner             , editor             , overlap                       ) {
+  function hide() {
+    host.style.visibility = 'hidden';
+    return false;
+  }
+  const root = owner.getBoundingClientRect();
+  // A multiline ProseMirror or attachment can extend far past the bottom of
+  // its scrolling viewport. Use the same visible bounds for finding the row
+  // and testing native controls. Cache only for this layout pass.
+  const clips = new Map                                                 ();
+  const measured = new Map                  ();
+  function bounds(el         )          {
+    const saved = measured.get(el);
+    if (saved) return saved;
+    const b = el.getBoundingClientRect();
+    let top = b.top, bottom = b.bottom;
+    for (let p = el.parentElement; p && p !== owner; p = p.parentElement) {
+      let clip = clips.get(p);
+      if (clip === undefined) {
+        clip = null;
+        if (getComputedStyle(p).overflowY !== 'visible' && p.getClientRects().length) {
+          const start = p.getBoundingClientRect().top + p.clientTop;
+          clip = { top: start, bottom: start + p.clientHeight };
+        }
+        clips.set(p, clip);
+      }
+      if (clip) {
+        top = Math.max(top, clip.top);
+        bottom = Math.min(bottom, clip.bottom);
+      }
+    }
+    // With a tall attachment above it the whole editor can be below the
+    // viewport. Collapse it at the clip edge, not at its offscreen origin.
+    const visible = top === b.top && bottom === b.bottom ? b :
+      new DOMRect(b.left, Math.min(top, bottom), b.width, Math.max(0, bottom - top));
+    measured.set(el, visible);
+    return visible;
+  }
+  const edit = bounds(editor);
+  const buttons = 'button,[role=button],a,input,select,[role=menuitem]';
+  const blocks            = [];
+  let center = 0;
+  for (const el of owner.querySelectorAll(buttons + ',svg,img,label')) {
+    if (editor.contains(el) || el.contains(editor)) continue;
+    const box = bounds(el);
+    if (!box.width || !box.height || box.bottom <= edit.bottom || box.top >= root.bottom ||
+        box.left >= root.right || box.right <= root.left || getComputedStyle(el).visibility !== 'visible') continue;
+    blocks.push(box);
+    const mid = (box.top + box.bottom) / 2;
+    if (el.matches(buttons) && mid <= root.bottom && mid > edit.bottom) center = Math.max(center, mid);
+  }
+  const height = host.getBoundingClientRect().height;
+  const top = center - height / 2;
+  if (!center || !height || top < Math.max(0, edit.bottom - 1) || top + height > Math.min(innerHeight, root.bottom + 1)) return hide();
+
+  // Keep clearance on the model side. The approval side uses the same
+  // gap as the chips, which depends on how much of the row fits.
+  let previous = -Infinity, left = 0, right = 0;
+  for (const b of blocks.sort((a, b) => a.left - b.left)) {
+    if (b.bottom <= top || b.top >= top + height) continue;
+    const start = Math.max(previous, root.left, 0);
+    const end = Math.min(b.left, root.right, innerWidth) - 5;
+    if (previous !== -Infinity && end - start > right - left) {
+      left = start;
+      right = end;
+    }
+    previous = Math.max(previous, b.right);
+  }
+  if (right <= left) return hide();
+  host.removeAttribute('data-compact');
+  host.removeAttribute('data-dense');
+  const startX = () => left + parseFloat(getComputedStyle(host).getPropertyValue('--powertools-chip-gap'));
+  let x = startX();
+  if (x + host.getBoundingClientRect().width > right) {
+    host.setAttribute('data-dense', '');
+    x = startX();
+    if (x + host.getBoundingClientRect().width > right) host.setAttribute('data-compact', '');
+  }
+  const before = host.getBoundingClientRect();
+  if (!Number.isFinite(x) || !before.width || x + before.width > right) return hide();
+  // Adjust from the measured origin so a translated ancestor is harmless.
+  host.style.left = (parseFloat(host.style.left) || 0) + x - before.left + 'px';
+  host.style.top = Math.round((parseFloat(host.style.top) || 0) + top - before.top) + 'px';
+  const placed = host.getBoundingClientRect();
+  if (Math.abs(placed.left - x) > 1 || Math.abs(placed.top - top) > 1) return hide();
+  // Include the full row in the hit stack, even when initially hidden or
+  // sampling the gaps between chips. Restore click-through before painting.
+  host.style.visibility = 'visible';
+  const pointerEvents = host.style.pointerEvents;
+  host.style.pointerEvents = 'auto';
+  try {
+    if (overlap(host, owner, bounds)) return hide();
+  } finally {
+    host.style.pointerEvents = pointerEvents;
+  }
+  return true;
+}
+function overlapsNative(host             , owner             ,
+    bounds                           = el => el.getBoundingClientRect()) {
+  const rect = host.getBoundingClientRect();
+  const controls = 'button,a,input,select,textarea,[tabindex]:not([tabindex="-1"]),[role=button],[role=menuitem],[contenteditable=true]';
+  // Disabled, pointer-transparent buttons can still be visible. Check bounds
+  // inside the composer and hit-test portal controls above it. Ignore any
+  // page-level focus wrapper which is itself an ancestor of our host.
+  for (const el of owner.querySelectorAll             (controls)) {
+    const b = bounds(el);
+    if (b.width && b.height && b.top < rect.bottom && b.bottom > rect.top &&
+        b.right > rect.left && b.left < rect.right && getComputedStyle(el).visibility !== 'hidden') return true;
+  }
+  // The native footer may have a transparent stacking context above the
+  // chips. Only follow layers inside this composer, never a menu or portal.
+  const layers = host.dataset.place === 'inline' ? new Set         () : null;
+  for (let x = rect.left + 3; x < rect.right; x += 9) {
+    for (const y of [rect.top + 3, rect.top + rect.height / 2, rect.bottom - 3]) {
+      let behind = false;
+      for (const el of document.elementsFromPoint(x, y)) {
+        // Hit testing also lists covered links/buttons in the transcript.
+        // Still collect footer layers below the chips so their z-order is
+        // stable on subsequent measurements.
+        if (el === host) { behind = true; continue; }
+        if (behind && !owner.contains(el)) continue;
+        const control = el.closest(controls);
+        if (control && !control.contains(host)) return true;
+        if (layers && el !== host && el !== owner && !layers.has(el) && owner.contains(el)) {
+          // A pointer-transparent ancestor is missing from elementsFromPoint
+          // but still establishes the stacking context of its children.
+          for (let p                 = el; p && p !== owner && !layers.has(p); p = p.parentElement) {
+            if (p.matches('[role=dialog],[role=menu],[role=listbox],[popover]')) return true;
+            layers.add(p);
+          }
+        }
+      }
+    }
+  }
+  if (layers) {
+    let z = 2;
+    for (const el of layers) {
+      const level = Number(getComputedStyle(el).zIndex);
+      if (Number.isFinite(level)) z = Math.max(z, level + 1);
+    }
+    host.style.zIndex = String(z);
+  }
+  return false;
+}
+const owner = document.querySelector('.composer');
+const editor = document.getElementById('editor');
+const host = document.createElement('span');
+owner.append(host);
+const widget = mountMetrics(host,css,createQuotaUI,describeQuota,simulateRefresh,metricsTemplate);
+const buttons = [...document.querySelectorAll('.choice')];
+const state = new URLSearchParams(location.search);
+if (location.pathname.endsWith('/p8-preview.html') && !state.has('card')) state.set('card','quota');
+const has = key => document.getElementById(key).getAttribute('aria-pressed') === 'true';
+const mode = document.getElementById('mode');
+const limits = document.getElementById('limits');
+if ([...limits.options].some(o => o.value === state.get('limits'))) limits.value = state.get('limits');
+limits.onchange = () => {
+  clearTimeout(refreshTimer);
+  loading = false;
+  refreshed = 0;
+  checkedAt = Date.now();
+  layout();
+  open('quota');
+};
+const help = document.getElementById('help');
+const notes = {
+  branches:help.textContent,
+  draft:'新会话只显示账号额度。点击圆环查看重置时间或手动刷新。切回「本地分支与工作树」，可预览有上下文用量和生成速度时的布局。',
+  plain:'当前工作目录没有仓库，输入框上方只显示目录入口。点击可查看模拟路径。',
+  multi:'这个目录中有两个仓库。选择仓库后即可查看本地分支。点菜单顶部的路径可以重新选择仓库。',
+  review:'核对完整仓库路径、当前分支和目标分支。点击“确认切换”只会修改预览数据。',
+  busy:'任务执行期间仍可查看分支和工作树路径。等任务结束后，助手会重新核对状态。',
+  dirty:'工作区有未提交或未跟踪的文件。可以查看分支，暂时无法切换。',
+  detached:'当前工作树处于分离 HEAD 状态，可以查看本地分支及其他工作树的占用情况。'
+};
+if ([...mode.options].some(o => o.value === state.get('mode'))) mode.value = state.get('mode');
+const initialCard = () => mode.value === 'draft' ? 'quota' : 'git';
+let card = ['context','session','quota'].includes(state.get('card')) ? state.get('card') : initialCard();
+let seq = 0, model;
+const demo = mountGit(owner,host,css+gitCSS,handleGit,overlapsNative);
+const gitHost = owner.querySelector('[data-codex-powertools-git]');
+const button = key => key === 'git' ? gitHost.shadowRoot.querySelector('[data-git=branches]') :
+  host.shadowRoot.querySelector('[data-metric="' + key + '"]');
+function gitSample() {
+  const modeName = mode.value;
+  const multiple = modeName === 'multi', plain = modeName === 'plain';
+  const project = {id:'project',label:'atlas',path:'D:\\Code\\atlas'};
+  const alternate = {id:'docs',label:'atlas-docs',path:'D:\\Code\\atlas-docs'};
+  const blocked = {busy:'任务执行中，仅可查看分支',dirty:'有未提交或未跟踪的文件，暂不能切换',detached:'HEAD 已分离，仅可查看分支'};
+  const names = ['main','feature/search','fix/session-menu','refactor/toolbar','release/1.4','docs/quickstart'];
+  const branches = names.map((name,index) => ({name,id:String(index),
+    occupied:index===5?'D:\\Worktrees\\atlas-docs':undefined}));
+  return {seq,waiting:false,directory:plain?'D:\\Notes':multiple?'D:\\Code':project.path,
+    folder:plain?'Notes':multiple?'Code':project.label,
+    choices:plain?[]:multiple?[project,alternate]:[project],selected:multiple||plain?undefined:project.id,
+    head:multiple||plain?undefined:modeName==='detached'?'分离 HEAD':'main',branches,
+    blocked:blocked[modeName]};
+}
+function selectBranch(item) {
+  const repo = model.choices.find(c=>c.id===model.selected);
+  if (!repo || !item || item.occupied || item.name === model.head || model.blocked) return;
+  model.review = {id:'sample',root:repo.path,from:model.head,to:item.name};
+}
+let reviewOnOpen = mode.value === 'review';
+function handleGit(action) {
+  const ack = ++seq;
+  queueMicrotask(()=>{
+    if(ack!==seq) return;
+    model.seq = ack;
+    const review = model.review;
+    model.review = model.notice = undefined;
+    if(action.kind==='list' && reviewOnOpen) {
+      selectBranch(model.branches[1]);
+      reviewOnOpen=false;
+    } else if(action.kind==='open') {
+      document.getElementById('hint').textContent = '模拟打开目录  ' + model.directory + '。预览页不会访问磁盘。';
+    } else if(action.kind==='choose') {
+      model.selected = action.id;
+      model.head = 'main';
+    } else if(action.kind==='prepare') {
+      selectBranch(model.branches.find(b=>b.id===action.id));
+    } else if(action.kind==='confirm' && action.id===review?.id) {
+      model.head = review.to;
+      model.notice = '已切换到 ' + model.head + '（模拟）';
+    }
+    layout();
+  });
+  return ack;
+}
+model = gitSample();
+let refreshed = 0, loading = false, checkedAt = Date.now(), refreshTimer;
+const epoch = Math.floor(checkedAt/1000);
+function quotaSample() {
+  if (limits.value==='network') return {state:loading?'loading':'network'};
+  const short = {minutes:300,remaining:88-refreshed,resetsAt:epoch+178*60};
+  const week = (remaining,hours) => ({minutes:10080,remaining,resetsAt:hours===null?null:epoch+hours*3600});
+  const windows = {
+    both:[short,week(74-refreshed,150)],week:[week(57-refreshed,72)],short:[short],
+    low:[{...short,remaining:0},week(9-refreshed,57)],early:[week(90,165)],lightUse:[week(99,120)],
+    steady:[week(50,84)],final:[week(12,14)],full:[week(100,150)],zero:[week(0,30)],
+    unknown:[week(74,null)],expired:[week(74,0)]
+  };
+  return {state:'ready',windows:windows[limits.value],checkedAt,refreshing:loading};
+}
+function simulateRefresh() {
+  loading = true;
+  layout();
+  refreshTimer = setTimeout(() => {
+    loading = false;
+    refreshed = (refreshed+1)%5;
+    checkedAt = Date.now();
+    layout();
+  }, 700);
+}
+function reflect() {
+  for(const b of buttons) {
+    if(button(b.dataset.card).getAttribute('aria-expanded') === 'true') card = b.dataset.card;
+    b.setAttribute('aria-pressed', button(b.dataset.card).getAttribute('aria-expanded'));
+  }
+  help.textContent = button('quota').getAttribute('aria-expanded') === 'true' ?
+    '用顶部菜单切换额度示例。横条表示实际剩余，竖线表示匀速参考。预算和可用时长在本地估算，刷新只更新模拟数据。' : notes[mode.value];
+}
+function layout() {
+  const draft = mode.value === 'draft';
+  document.documentElement.classList.toggle('dark',has('theme'));
+  owner.classList.toggle('narrow',has('width'));
+  gitHost.hidden = draft;
+  widget.update(draft ? undefined : state.has('data') ? empty : example,quotaSample());
+  for (const b of buttons) {
+    b.hidden = b.dataset.card === 'git' ? draft : button(b.dataset.card).hidden;
+  }
+  const ceiling = window.innerWidth <= 880 ? document.querySelector('aside') : document.querySelector('header');
+  host.style.setProperty('--powertools-top-margin', Math.max(10, ceiling.getBoundingClientRect().bottom + 6) + 'px');
+  positionMetrics(host,owner,editor,overlapsNative);
+  widget.locate();
+  if (!draft) {
+    demo.update(model);
+    demo.locate();
+    buttons[0].disabled = mode.value==='plain';
+  }
+  reflect();
+}
+function open(key) {
+  if(button(key).hidden || (key==='git' && gitHost.hidden)) return;
+  for(const b of buttons) {
+    const other = button(b.dataset.card);
+    if (b.dataset.card!==key && other.getAttribute('aria-expanded')==='true') other.click();
+  }
+  if (button(key).getAttribute('aria-expanded') !== 'true') button(key).click();
+}
+for (const b of buttons) b.onclick = () => open(b.dataset.card);
+mode.onchange = () => {
+  if(button('git').getAttribute('aria-expanded')==='true') button('git').click();
+  seq++;
+  model = gitSample();
+  reviewOnOpen = mode.value === 'review';
+  card = initialCard();
+  document.getElementById('hint').textContent = '仅用模拟数据，不访问本机仓库、不执行 Git 命令。';
+  layout();
+  if (card === 'git') open(card);
+};
+for (const b of document.querySelectorAll('.switches button')) {
+  if(state.has(b.id)) b.setAttribute('aria-pressed','true');
+  b.onclick = () => {
+    b.setAttribute('aria-pressed', String(!has(b.id)));
+    layout();
+    open(card);
+  };
+}
+const observer = new MutationObserver(reflect);
+observer.observe(host.shadowRoot, {subtree:true,attributes:true,attributeFilter:['aria-expanded']});
+observer.observe(gitHost.shadowRoot, {subtree:true,attributes:true,attributeFilter:['aria-expanded']});
+addEventListener('resize',layout);
+addEventListener('scroll',layout);
+new ResizeObserver(layout).observe(owner);
+layout();
+if(state.has('card') && !state.has('closed')) open(card);
+</script>
+</html>

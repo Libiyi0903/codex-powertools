@@ -2,18 +2,6 @@
 /AGENTS.md
 /START-HERE.md
 /docs/*
-!/docs/p[2-5]-preview.html
-!/docs/tracker-preview.html
-!/docs/p2-context.png
-!/docs/p2-session.png
-!/docs/p3-both.png
-!/docs/p3-week.png
-!/docs/p4-branches.png
-!/docs/p4-confirm.png
-!/docs/p4-narrow.png
-!/docs/p5-draft.png
-!/docs/p5-layout.png
-!/docs/p5-small.png
 /tests/desktop/acceptance.md
 # 独立克隆的参考项目
 /agy-powertools/
@@ -122,7 +110,7 @@ node_modules/
 # 测试输出、截图、录屏和诊断转储
 /output/
 coverage/
-p0/result-*.json
+/scripts/diagnostics/desktop-mount-result-*.json
 reports/
 .nyc_output/
 test-results/

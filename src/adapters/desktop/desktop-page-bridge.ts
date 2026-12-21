@@ -1,0 +1,130 @@
+import { metricsStyle, metricsTemplate, gitStyle, trackerStyle } from './desktop-ui-assets.ts';
+import { installBridge } from '../../frontend/shell/desktop-renderer.ts';
+import { watchDesktopQuota } from '../../frontend/quota/desktop-quota-observer.ts';
+import { watchDesktopTask } from '../../frontend/shell/desktop-task-observer.ts';
+import type { TaskReading } from '../../contracts/desktop-task.ts';
+import { observeUsageCache } from '../../frontend/quota/desktop-usage-cache-observer.ts';
+import { mountMetrics } from '../../frontend/metrics/metrics-panel.ts';
+import { overlapsNative, positionMetrics } from '../../frontend/shell/composer-toolbar-placement.ts';
+import { createQuotaUI } from '../../frontend/quota/quota-panel.ts';
+import { describeQuota } from '../../frontend/quota/quota-display.ts';
+import { mountGit } from '../../frontend/git/branch-menu.ts';
+import { mountNavigation } from '../../frontend/shell/sidebar-navigation.ts';
+import { mountTracker } from '../../frontend/reset-radar/reset-tracker.ts';
+import { mountOverview } from '../../frontend/overview/usage-overview.ts';
+import type { Reading, RenderResult } from '../../contracts/desktop-bridge.ts';
+import type { RadarView } from '../../contracts/reset-radar.ts';
+import type { Rpc } from './desktop-debug-transport.ts';
+
+import type { Desktop } from '../../contracts/desktop-bridge.ts';
+export type { Page, Desktop } from '../../contracts/desktop-bridge.ts';
+
+type Target = { type: string; url: string; targetId: string };
+type FrameTree = { frameTree: { frame: { id: string; url: string } } };
+type Evaluation<T> = { result?: { value?: T }; exceptionDetails?: unknown };
+
+// 兼容旧版平铺快照的 CDP 隔离世界名与页面桥接句柄，切换与回退期间新旧版本需共用。
+const COMPAT_ISOLATED_WORLD = 'CodexPowertools.P1';
+const COMPAT_BRIDGE_HANDLE = 'globalThis.__codexPowertoolsP1';
+
+// Both the offline fixture and the isolated desktop world execute this exact
+// installation in one JS task. No account or network lookup in the installer.
+export function bridgeScript(leaseMs: number, bindingSalt?: string, publicRadar?: RadarView) {
+  const args = [leaseMs, mountMetrics, positionMetrics, metricsStyle, createQuotaUI, describeQuota,
+    mountGit, gitStyle, overlapsNative, watchDesktopQuota, bindingSalt, mountNavigation, mountTracker,
+    trackerStyle, publicRadar, mountOverview, watchDesktopTask, metricsTemplate];
+  return '(' + installBridge.toString() + ')(' + args.map(value =>
+    typeof value === 'function' ? value.toString() : JSON.stringify(value) ?? 'undefined').join(',') + ');true';
+}
+
+// The isolated world disappears on document navigation. The supervisor
+// discards that page binding and rechecks the new document before attaching.
+export function desktop(rpc: Rpc, leaseMs = 8000, changed?: () => void, bindingSalt?: string,
+    initialRadar?: () => RadarView | undefined): Desktop {
+  return {
+    async list() {
+      const { targetInfos } = await rpc<{ targetInfos: Target[] }>('Target.getTargets');
+      return targetInfos.filter(t => t.type === 'page' && t.url.startsWith('app:')).map(t => t.targetId);
+    },
+    async attach(targetId) {
+      const { sessionId } = await rpc<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
+      const detach = () => rpc('Target.detachFromTarget', { sessionId }).catch(() => {});
+      try {
+        const { frameTree: { frame } } = await rpc<FrameTree>('Page.getFrameTree', {}, sessionId);
+        if (!frame.url.startsWith('app:')) throw new Error('Not a local application page');
+        const { executionContextId } = await rpc<{ executionContextId: number }>('Page.createIsolatedWorld', {
+          frameId: frame.id, worldName: COMPAT_ISOLATED_WORLD,
+        }, sessionId);
+        if (!Number.isSafeInteger(executionContextId)) throw new Error('No isolated world');
+        async function evaluate<T>(expression: string, awaitPromise = false): Promise<T> {
+          const answer = await rpc<Evaluation<T>>('Runtime.evaluate', {
+            contextId: executionContextId, expression, returnByValue: true, silent: true, awaitPromise,
+          }, sessionId);
+          if (answer.exceptionDetails || answer.result?.value === undefined) throw new Error('Page changed');
+          return answer.result.value;
+        }
+        await evaluate(bridgeScript(leaseMs, bindingSalt, initialRadar?.()));
+        const bridge = COMPAT_BRIDGE_HANDLE;
+        // The app owns this QueryClient. Keep its read-only subscription
+        // scoped to the current document and separate from the UI world.
+        let handle: string | undefined;
+        if (bindingSalt) {
+          const expression = '(' + observeUsageCache.toString() + ')(' + JSON.stringify(bindingSalt) + ',' + leaseMs + ')';
+          const observer = await rpc<{ result?: { objectId?: string } }>('Runtime.evaluate',
+            { expression, returnByValue: false, silent: true }, sessionId).catch(() => undefined);
+          handle = observer?.result?.objectId;
+        }
+        async function usage() {
+          if (!handle) return;
+          const reply = await rpc<Evaluation<Pick<Reading, 'usageCache' | 'cacheOwner' | 'cacheSubscribed' | 'cacheWait'>>>('Runtime.callFunctionOn', {
+            objectId: handle,
+            functionDeclaration: `async function(){
+              const usageCache = await this.read() ?? undefined;
+              return {usageCache,cacheOwner:usageCache ? undefined : this.owner,cacheSubscribed:this.subscribed,cacheWait:this.waiting};
+            }`,
+            awaitPromise: true, returnByValue: true, silent: true,
+          }, sessionId).catch(() => undefined);
+          return reply?.result?.value ?? undefined;
+        }
+        let disposed = false, listening = false;
+        async function listen() {
+          listening = true;
+          try {
+            while (!disposed && changed) {
+              const dirty = await evaluate<boolean>(bridge + '.waitForChange()', true);
+              if (!disposed && dirty) changed();
+            }
+          } catch {
+            // Background windows can suspend timers. Retry on the next
+            // regular sample without detaching a healthy page.
+          } finally { listening = false; }
+        }
+        return {
+          async sample() {
+            if (changed && !listening && !disposed) void listen();
+            const [reading, cache] = await Promise.all([evaluate<Reading>(bridge + '.sample()'), usage()]);
+            return cache && !disposed ? { ...reading, ...cache } : reading;
+          },
+          taskStatus: (...args) => evaluate<TaskReading | null>(bridge + '.taskStatus(...' + JSON.stringify(args) + ')'),
+          validGit: (...args) => evaluate<boolean>(bridge + '.validGit(...' + JSON.stringify(args) + ')'),
+          present: next => evaluate<RenderResult>(bridge + '.present(' + JSON.stringify(next) + ')'),
+          async dispose() {
+            disposed = true;
+            if (handle) {
+              await rpc('Runtime.callFunctionOn', { objectId: handle, silent: true,
+                functionDeclaration: 'function(){this.dispose()}' }, sessionId).catch(() => {});
+              await rpc('Runtime.releaseObject', { objectId: handle }, sessionId).catch(() => {});
+              handle = undefined;
+            }
+            try { await evaluate(bridge + '?.dispose();true'); }
+            catch { /* Gone or reloaded. The lease handles a lost connection. */ }
+            await detach();
+          },
+        };
+      } catch (error) {
+        await detach();
+        throw error;
+      }
+    },
+  };
+}

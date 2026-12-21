@@ -5,11 +5,11 @@
 [安装与启动](#安装与启动) · [功能图解](#功能图解) · [日常操作](#日常操作) · [更新与移除](#更新与移除) · [常见问题](#常见问题)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/overview-dark.svg">
-  <img src="assets/readme/overview.svg" alt="输入框上方是 atlas 项目和 main 分支，批准按钮右侧依次显示上下文已用 53.5%、生成速度 48.0 tok/s 和剩余额度 88% / 74%">
+  <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/overview-dark.svg">
+  <img src="src/resource/readme/overview.svg" alt="输入框上方是 atlas 项目和 main 分支，批准按钮右侧依次显示上下文已用 53.5%、生成速度 48.0 tok/s 和剩余额度 88% / 74%">
 </picture>
 
-**免安装体验**　下载 [离线预览文件](docs/p5-preview.html) 并用浏览器打开，或在克隆后双击 `docs\p5-preview.html`。点击功能名称查看详情，用顶部菜单试用新会话、低额度和分支切换。预览和 SVG 图解均使用模拟数据，不读取账号或操作本机仓库。
+**免安装体验**　下载 [离线预览文件](src/resource/previews/composer-panel.html) 并用浏览器打开，或在克隆后双击 `src\resource\previews\composer-panel.html`。点击功能名称查看详情，用顶部菜单试用新会话、低额度和分支切换。预览和 SVG 图解均使用模拟数据，不读取账号或操作本机仓库。
 
 ## 安装与启动
 
@@ -34,7 +34,7 @@ npm.cmd run update
 
 ### 3. 设置一次，以后点原图标
 
-1. 首次使用时，在本机项目目录双击 **`P5-Auto-On.cmd`** 启用自动挂载。已经启用的电脑可以跳过。助手只添加自己的登录项，保留 ChatGPT 的原图标和原厂自启设置。
+1. 首次使用时，在项目目录找到并双击 **`scripts/launchers/Enable-DesktopAutoFollow.cmd`** 启用自动挂载。已经启用的电脑可以跳过。助手只添加自己的登录项，保留 ChatGPT 的原图标和原厂自启设置。
 2. 启用前已经打开的窗口会保留。等任务结束、保存草稿后，从系统托盘完全退出 ChatGPT 一次。只关窗口可能仍有后台进程。
 3. 以后直接点**任务栏、开始菜单或 Windows 搜索里的 ChatGPT**。也可以点击 ChatGPT 的 Windows 通知。客户端已连接时，由它处理通知并打开对应会话。
 
@@ -43,7 +43,7 @@ npm.cmd run update
 
 ### 4. 确认连接
 
-打开一条已有的本地 Codex 对话，检查输入框附近的统计栏。新会话可能只显示额度。需要排查时，双击 `P5-Status.cmd` 查看是否显示“已连接，私有管道运行中”。如果希望完全手动启动，可以跳过自动挂载设置，在客户端完全退出后使用 `P5-Start.cmd`。
+打开一条已有的本地 Codex 对话，检查输入框附近的统计栏。新会话可能只显示额度。需要排查时，双击 `scripts/launchers/Get-DesktopPluginStatus.cmd` 查看是否显示“已连接，私有管道运行中”。如果希望完全手动启动，可以跳过自动挂载设置，在客户端完全退出后使用 `scripts/launchers/Start-DesktopPlugin.cmd`。
 
 ## 功能图解
 
@@ -57,12 +57,12 @@ npm.cmd run update
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/context-dark.svg">
-    <img src="assets/readme/context.svg" alt="上下文窗口已用 53.5%，显示消息、系统提示、插件等分类占比，最近一次输入有 88% 命中缓存" width="304" align="top">
+    <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/context-dark.svg">
+    <img src="src/resource/readme/context.svg" alt="上下文窗口已用 53.5%，显示消息、系统提示、插件等分类占比，最近一次输入有 88% 命中缓存" width="304" align="top">
   </picture>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/speed-dark.svg">
-    <img src="assets/readme/speed.svg" alt="会话统计面板，最近速度约 48 tok/s，近 14 段的加权均速约 43.9 tok/s" width="304" align="top">
+    <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/speed-dark.svg">
+    <img src="src/resource/readme/speed.svg" alt="会话统计面板，最近速度约 48 tok/s，近 14 段的加权均速约 43.9 tok/s" width="304" align="top">
   </picture>
 </p>
 
@@ -82,12 +82,12 @@ npm.cmd run update
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/quota-dark.svg">
-    <img src="assets/readme/quota.svg" alt="5 小时剩余 88%，本周剩余 74%，消耗超前 15 个百分点，后续预算每天 12%，预计可撑 2.1 天" width="304" align="top">
+    <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/quota-dark.svg">
+    <img src="src/resource/readme/quota.svg" alt="5 小时剩余 88%，本周剩余 74%，消耗超前 15 个百分点，后续预算每天 12%，预计可撑 2.1 天" width="304" align="top">
   </picture>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/low-dark.svg">
-    <img src="assets/readme/low.svg" alt="低额度提醒，5 小时剩余 0%，本周剩余 9%，两项都标红" width="304" align="top">
+    <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/low-dark.svg">
+    <img src="src/resource/readme/low.svg" alt="低额度提醒，5 小时剩余 0%，本周剩余 9%，两项都标红" width="304" align="top">
   </picture>
 </p>
 
@@ -103,30 +103,30 @@ npm.cmd run update
 
 在侧栏「更多」下方点击 **Powertools**，在主栏打开独立页面。拖动分隔条或操作右栏时，当前标签和滚动位置会保留。再次点击入口、在主栏按 Esc 或从侧栏选择会话即可离开。
 
-以下截图和[离线交互预览](docs/tracker-preview.html)均使用模拟数据。在预览左下角可以切换场景和主题，点击来源链接才会打开外部网页。
+以下截图和[离线交互预览](src/resource/previews/usage-overview-and-reset-radar.html)均使用模拟数据。在预览左下角可以切换场景和主题，点击来源链接才会打开外部网页。
 
 #### 周期概览
 
 **概览默认显示本轮周限额内用量。** 统计从下次周限额重置前 7 天开始，截止到本机统计更新时间。无法核验周限额窗口时，用量显示为「—」，可手动切换到「近 7 日（含今天）」。页面打开期间暂停跟踪聊天底栏的会话 ID、上下文、生成速度和 Git 信息，切回聊天后恢复。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/usage-overview-dark.png">
-  <img src="assets/readme/usage-overview.png" alt="周期概览示例，本轮周限额内记录了 306 次请求、896.6 万 Token 和 34.92 美元参考费用，下方是用量热力图和模型健康时间线">
+  <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/usage-overview-dark.png">
+  <img src="src/resource/readme/usage-overview.png" alt="周期概览示例，本轮周限额内记录了 306 次请求、896.6 万 Token 和 34.92 美元参考费用，下方是用量热力图和模型健康时间线">
 </picture>
 
 - **请求次数**　按有用量明细的响应 ID 去重，含子线程、上下文压缩和回退前的记录。已识别的自动审核单列。没有用量记录的尝试或重试无法计入。
 - **标准 API 参考费用**　每条响应分别计算普通输入、缓存读取和输出，按[公开标准费率](https://developers.openai.com/api/docs/pricing)估算。卡片标注定价覆盖数量。未知费率不填零，实际扣费以账单为准。
 - **用量热力图**　所选周期均分为 371 格，按 53 列 × 7 行排列。时间从左上角开始，先向下再向右。可切换 Token、请求和费用，蓝色越深代表该时段的数值越高。灰格表示没有观测记录，费用视图中的斜纹表示全部或部分请求未定价。悬停或按方向键可查看时段和数值。
 - **模型健康时间线**　蓝格展示已记录的响应数。另起一行按轮次展示完成、失败和中断，成功率只计完成和失败。将鼠标移到格子上或聚焦后按方向键查看，展开「查看失败详情」可读到已知的错误类别和轮次用时。
-- **本机刷新**　概览打开时后台约每分钟复查一次。点击右上角的刷新按钮可立即复查，不增加账号或额度查询。切换周期或热力图指标使用已有汇总。用 `node scripts/preview.ts --local-overview-only` 可生成模拟预览 `output/local-overview/index.html`。
+- **本机刷新**　概览打开时后台约每分钟复查一次。点击右上角的刷新按钮可立即复查，不增加账号或额度查询。切换周期或热力图指标使用已有汇总。用 `node scripts/generate-offline-previews.ts --local-overview-only` 可生成模拟预览 `output/local-overview/index.html`。
 
 #### 重置雷达
 
 点击右上角的「重置雷达」，查看下一次公开预告、重置历史和公告。**预告倒计时只表示距离公开计划还有多久。** 要确认个人额度，请查看页面底部的「我的账号」。每周额度使用浅绿色圆环和圆点，剩余不足 20% 时标红。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/reset-radar-dark.png">
-  <img src="assets/readme/reset-radar.png" alt="重置雷达示例，顶部显示预告倒计时，历史日历用绿色标记自动重置、黄色标记发放重置卡，底部显示账号额度和 1 张可用重置卡">
+  <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/reset-radar-dark.png">
+  <img src="src/resource/readme/reset-radar.png" alt="重置雷达示例，顶部显示预告倒计时，历史日历用绿色标记自动重置、黄色标记发放重置卡，底部显示账号额度和 1 张可用重置卡">
 </picture>
 
 - **公共预告**　重置雷达自动开启，多个窗口共享一次同步。在会话和概览中每 2 分钟从 [Codex Resets](https://codex-resets.com/) 检查预告，在「重置雷达」中每分钟检查，也可点击右上角的「同步雷达」。历史每 15 分钟同步，有新事件时提前补齐。遇到限流会延后重试，主源异常时才使用 [Reset Beacon](https://resetbeacon.com/)。第三方请求不含账号、会话或额度。
@@ -142,12 +142,12 @@ npm.cmd run update
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/branches-dark.svg">
-    <img src="assets/readme/branches.svg" alt="本地分支列表，当前为 main，docs/quickstart 被另一工作树占用" width="354" align="top">
+    <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/branches-dark.svg">
+    <img src="src/resource/readme/branches.svg" alt="本地分支列表，当前为 main，docs/quickstart 被另一工作树占用" width="354" align="top">
   </picture>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/confirm-dark.svg">
-    <img src="assets/readme/confirm.svg" alt="确认切换分支，核对 atlas 仓库从 main 切换到 feature/search" width="354" align="top">
+    <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/confirm-dark.svg">
+    <img src="src/resource/readme/confirm.svg" alt="确认切换分支，核对 atlas 仓库从 main 切换到 feature/search" width="354" align="top">
   </picture>
 </p>
 
@@ -158,11 +158,11 @@ npm.cmd run update
 
 新会话尚未产生上下文和速度数据，额度会直接显示在“批准”按钮右侧。
 
-![新会话的批准与模型选择按钮之间显示单周额度 57%](assets/readme/draft.svg)
+![新会话的批准与模型选择按钮之间显示单周额度 57%](src/resource/readme/draft.svg)
 
 窗口变窄或模型选择器变宽时，助手会先缩小间距，再收起数字，保留可点击的图标。空间仍然不足时，指标会暂时隐藏。加宽窗口或收起遮挡输入框的菜单即可恢复。
 
-![窄窗口深色布局，底栏依次保留上下文、速度和额度图标](assets/readme/small-dark.svg)
+![窄窗口深色布局，底栏依次保留上下文、速度和额度图标](src/resource/readme/small-dark.svg)
 
 </details>
 
@@ -172,12 +172,12 @@ npm.cmd run update
 
 | 目的 | 双击文件 | 结果 |
 | --- | --- | --- |
-| 手动启动 | `P5-Start.cmd` | 从完全退出的状态启动客户端并连接插件。已有普通窗口时会保留并提示。 |
-| 检查连接 | `P5-Status.cmd` | 查看插件版本、连接状态、可见窗口数和自动跟随状态。 |
-| 修复普通窗口 | `P5-Repair.cmd` | **先保存草稿并等任务结束。** 助手等待 8 秒复查，确认后退出并重开客户端，90 秒未确认则取消。 |
-| 隐藏或恢复插件 | `P5-Pause.cmd` / `P5-Resume.cmd` | 保留连接，随时恢复，无需重启。 |
-| 开启或关闭自动跟随 | `P5-Auto-On.cmd` / `P5-Auto-Off.cmd` | 管理后续启动行为，保留当前窗口和已有连接。 |
-| 结束本次连接 | `P5-Stop.cmd` | 移除控件并断开连接，客户端保持打开。下次完整启动时才能重新连接。 |
+| 手动启动 | `scripts/launchers/Start-DesktopPlugin.cmd` | 从完全退出的状态启动客户端并连接插件。已有普通窗口时会保留并提示。 |
+| 检查连接 | `scripts/launchers/Get-DesktopPluginStatus.cmd` | 查看插件版本、连接状态、可见窗口数和自动跟随状态。 |
+| 修复普通窗口 | `scripts/launchers/Repair-DesktopConnection.cmd` | **先保存草稿并等任务结束。** 助手等待 8 秒复查，确认后退出并重开客户端，90 秒未确认则取消。 |
+| 隐藏或恢复插件 | `scripts/launchers/Pause-DesktopPlugin.cmd` / `scripts/launchers/Resume-DesktopPlugin.cmd` | 保留连接，随时恢复，无需重启。 |
+| 开启或关闭自动跟随 | `scripts/launchers/Enable-DesktopAutoFollow.cmd` / `scripts/launchers/Disable-DesktopAutoFollow.cmd` | 管理后续启动行为，保留当前窗口和已有连接。 |
+| 结束本次连接 | `scripts/launchers/Stop-DesktopPlugin.cmd` | 移除控件并断开连接，客户端保持打开。下次完整启动时才能重新连接。 |
 
 ## 更新与移除
 
@@ -189,7 +189,7 @@ npm.cmd ci --ignore-scripts
 npm.cmd run update
 ```
 
-`git pull` 下载新代码。`npm.cmd run update` 和双击 `P1-Update.cmd` 都只检查并发布本地代码。概览、热力图、雷达和聊天底栏都支持热更新，可用 `P5-Status.cmd` 核对插件版本和更新结果。
+`git pull` 下载新代码。`npm.cmd run update` 和双击 `scripts/launchers/Publish-LocalUpdate.cmd` 都只检查并发布本地代码。概览、热力图、雷达和聊天底栏都支持热更新，可用 `scripts/launchers/Get-DesktopPluginStatus.cmd` 核对插件版本和更新结果。
 
 **默认自动热更新**　客户端通过 Powertools 成功连接后，助手会在后台监听本项目 `src` 顶层的 TypeScript 文件，并检查尚未发布的改动。只在可信目录安装和运行 Powertools，因为更新会执行该项目的检查和测试。关闭客户端后监听退出，下次连接时自动恢复。开关只保存在项目的 `.runtime` 中。
 
@@ -197,9 +197,22 @@ npm.cmd run update
 
 用 `npm.cmd run watch:status` 查看后台监听。检查中显示 `checking`，失败显示 `check-failed`，此时可运行 `npm.cmd run check` 查看错误。核对 `source` 和 `release` 是否一致即可判断当前源码是否已切换。用 `npm.cmd run watch:off` 关闭后台监听，关闭状态在下次连接后仍然有效。用 `npm.cmd run watch:on` 恢复监听。
 
-**移动或卸载**　先运行 `P5-Auto-Off.cmd` 移除登录项，再运行 `P5-Stop.cmd` 断开当前连接。运行 `npm.cmd run watch:off` 保存关闭状态。若启用了 `npm.cmd run watch`，请按 Ctrl+C 停止前台监听。
+**旧快捷方式迁移**　项目根目录原有的双击脚本已迁到 `scripts/launchers/`，名称按实际操作区分。可在文件资源管理器手动修改已有快捷方式的目标，也可以执行上表对应的 npm 或脚本命令。既有自动跟随继续使用兼容入口。首次切换需要在允许的窗口重新启动助手，以载入新版快照读取规则。
 
-- 移动项目后，如需自动跟随，在新位置重新运行 `P5-Auto-On.cmd`。
+| 旧入口 | 新入口 |
+| --- | --- |
+| `P1-Start.cmd` | `scripts/launchers/Start-LegacyDebugPort.cmd` |
+| `P1-Update.cmd` | `scripts/launchers/Publish-LocalUpdate.cmd` |
+| `P5-Start.cmd` | `scripts/launchers/Start-DesktopPlugin.cmd` |
+| `P5-Status.cmd` | `scripts/launchers/Get-DesktopPluginStatus.cmd` |
+| `P5-Repair.cmd` | `scripts/launchers/Repair-DesktopConnection.cmd` |
+| `P5-Auto-On.cmd` / `P5-Auto-Off.cmd` | `scripts/launchers/Enable-DesktopAutoFollow.cmd` / `Disable-DesktopAutoFollow.cmd` |
+| `P5-Pause.cmd` / `P5-Resume.cmd` | `scripts/launchers/Pause-DesktopPlugin.cmd` / `Resume-DesktopPlugin.cmd` |
+| `P5-Stop.cmd` | `scripts/launchers/Stop-DesktopPlugin.cmd` |
+
+**移动或卸载**　先运行 `scripts/launchers/Disable-DesktopAutoFollow.cmd` 移除登录项，再运行 `scripts/launchers/Stop-DesktopPlugin.cmd` 断开当前连接。运行 `npm.cmd run watch:off` 保存关闭状态。若启用了 `npm.cmd run watch`，请按 Ctrl+C 停止前台监听。
+
+- 移动项目后，如需自动跟随，在新位置重新运行 `scripts/launchers/Enable-DesktopAutoFollow.cmd`。
 - 卸载时，确认已备份自己的改动，再删除项目文件夹。
 
 ## 常见问题
@@ -209,18 +222,18 @@ npm.cmd run update
 | 提示无法核对商店启动别名或本地发布 | 确认已安装当前用户的商店版客户端，检查 `chatgpt-desktop.exe` 启动别名和 Node.js 版本，再运行 `npm.cmd run update`。 |
 | 提示“当前 ChatGPT 已普通启动，没有挂载插件” | 确认自动挂载已开启。保存草稿、等任务结束，从托盘完全退出后再点原图标。 |
 | 已连接但只看到额度 | 还没发送消息时只显示账号额度。首轮发送后，如果输入框暂缺会话 ID，助手会用侧栏选中的本地会话和当前页面的最新轮次核对本地记录。匹配后，有用量就显示上下文，有可计时的回复就显示速度。Git 栏仍需输入框提供会话 ID。 |
-| 已连接但所有图标都不见了 | 切回有输入框的 Codex 对话，收起菜单、加宽窗口。若状态显示已暂停，运行 `P5-Resume.cmd`。 |
-| 点击 Windows 通知后又打开一个没有插件的客户端 | 运行 `P5-Status.cmd` 核对启动名称。如果仍在使用旧启动名称，等任务结束并保存草稿，从系统托盘完全退出所有 ChatGPT 实例，再按原方式启动。只关闭窗口或热更新插件不会更换启动名称。 |
-| 运行 `P5-Stop.cmd` 后无法恢复 | `P5-Resume.cmd` 仅用于暂停后恢复。停止会断开管道，请完全退出客户端后再次启动。 |
+| 已连接但所有图标都不见了 | 切回有输入框的 Codex 对话，收起菜单、加宽窗口。若状态显示已暂停，运行 `scripts/launchers/Resume-DesktopPlugin.cmd`。 |
+| 点击 Windows 通知后又打开一个没有插件的客户端 | 运行 `scripts/launchers/Get-DesktopPluginStatus.cmd` 核对启动名称。如果仍在使用旧启动名称，等任务结束并保存草稿，从系统托盘完全退出所有 ChatGPT 实例，再按原方式启动。只关闭窗口或热更新插件不会更换启动名称。 |
+| 运行 `scripts/launchers/Stop-DesktopPlugin.cmd` 后无法恢复 | `scripts/launchers/Resume-DesktopPlugin.cmd` 仅用于暂停后恢复。停止会断开管道，请完全退出客户端后再次启动。 |
 
 <details>
 <summary>连接方式与数据范围</summary>
 
-P5 仍通过商店别名启动，将命令行中的程序名设为 Windows 通知使用的 `ChatGPT.exe`。这样两种入口使用相同的默认浏览器配置，通知对应的对话由客户端原有的点击回调打开。助手不读取通知正文，也不根据最近活跃时间猜测对话。`npm.cmd run status` 的 `nativeLaunchName` 只表示启动名称是否匹配，无法核对时为 `null`。
+启动器仍通过商店别名启动，将命令行中的程序名设为 Windows 通知使用的 `ChatGPT.exe`。这样两种入口使用相同的默认浏览器配置，通知对应的对话由客户端原有的点击回调打开。助手不读取通知正文，也不根据最近活跃时间猜测对话。`npm.cmd run status` 的 `nativeLaunchName` 只表示启动名称是否匹配，无法核对时为 `null`。
 
 从完全退出状态点击 Windows 通知时，助手会保留原始数字标记，在带管道重开时交还给 ChatGPT。如果原通知已失效或客户端已丢失对应的会话信息，助手无法单凭标记恢复目标会话。通知跳转和插件连接需要分别验证。
 
-P5 通过 `--remote-debugging-pipe` 和继承管道访问桌面页面，不为插件开放网络调试端口。只在信任的项目目录中运行脚本。旧版 `P1-Start.cmd` 仅供兼容性测试，使用本机随机调试端口，其他本机进程可能访问。完全退出该实例后端口才会关闭。
+桌面插件通过 `--remote-debugging-pipe` 和继承管道访问桌面页面，不为插件开放网络调试端口。只在信任的项目目录中运行脚本。旧版 `scripts/launchers/Start-LegacyDebugPort.cmd` 仅供兼容性测试，使用本机随机调试端口，其他本机进程可能访问。完全退出该实例后端口才会关闭。
 
 聊天底栏只读取匹配的会话。周期概览通过只读 SQLite 和本机活动、归档会话文件核对当前工作空间和创建成员，包含同一成员的其他本机会话。无法确认归属的记录会排除。统计只在内存中保留，不保存正文副本或上传会话内容。额度优先跟随已核验的客户端读数，必要时通过 Codex App Server 向官方服务查询。离线预览只使用模拟数据。
 
@@ -232,9 +245,9 @@ P5 通过 `--remote-debugging-pipe` 和继承管道访问桌面页面，不为�
 | 命令 | 用途 |
 | --- | --- |
 | `npm.cmd run check` | 运行 TypeScript 检查和自动化测试。 |
-| `npm.cmd run preview` | 重新生成 P4、P5 与追踪页离线预览。只生成追踪页可运行 `node scripts/preview.ts --tracker-only`。 |
-| `node test/git-menu-check.mjs` | 生成预览后，用 Playwright 和本机 Chrome 离线检查仓库选择、分支列表、键盘导航、翻页和切换确认。 |
-| `node test/tracker-check.mjs` | 生成预览后，用 Playwright 和本机 Chrome 离线检查同帧挂载、页面交互和布局，截图与帧记录写入 `output/tracker`。Chrome 路径可用 `CHROME_PATH` 指定。 |
+| `npm.cmd run preview` | 重新生成输入框和追踪页离线预览。只生成追踪页可运行 `node scripts/generate-offline-previews.ts --tracker-only`。 |
+| `node tests/desktop/git-menu-check.mjs` | 生成预览后，用 Playwright 和本机 Chrome 离线检查仓库选择、分支列表、键盘导航、翻页和切换确认。 |
+| `node tests/desktop/tracker-check.mjs` | 生成预览后，用 Playwright 和本机 Chrome 离线检查同帧挂载、页面交互和布局，截图与帧记录写入 `output/tracker`。Chrome 路径可用 `CHROME_PATH` 指定。 |
 | `npm.cmd run watch` | 在前台临时监听 `src`，检查通过后发布本地版本。按 Ctrl+C 停止。已开启后台监听时无需重复运行。 |
 | `npm.cmd run watch:on` / `watch:status` / `watch:off` | 恢复、查看或关闭默认随 Powertools 连接开启的后台监听。 |
 | `npm.cmd run status` | 输出 JSON。查看连接状态 `phase`、已绑定窗口数 `bound`、等待匹配的额度窗口数 `quotaOnly` 和更新结果 `update`。`contextVisible` 和 `speedVisible` 分别统计可见的上下文和速度按钮，未取得显示状态时为 `null`。 |

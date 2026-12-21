@@ -1,0 +1,626 @@
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { bridgeScript } from '../../src/adapters/desktop/desktop-page-bridge.ts';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { checkNavigation } from './navigation-check.mjs';
+import { checkOverview } from './overview-check.mjs';
+import { checkLocalOverview } from './local-overview-check.mjs';
+
+const require = createRequire(import.meta.url);
+const { chromium } = (() => {
+  try { return require('playwright'); }
+  catch { return require(join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')); }
+})();
+// 支持系统级与用户级安装位置；CHROME_PATH 可显式覆盖。
+const chromePath = process.env.CHROME_PATH || [
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+  join(process.env.LOCALAPPDATA ?? '', 'Google/Chrome/Application/chrome.exe'),
+  join(process.env.LOCALAPPDATA ?? '', 'Google/Chrome/Bin/chrome.exe'),
+].find(path => existsSync(path));
+if (!chromePath) throw new Error('未找到 Chrome，请设置 CHROME_PATH');
+const browser = await chromium.launch({ headless: true, chromiumSandbox: true, executablePath: chromePath });
+const overviewOnly = process.argv.includes('--overview-only');
+const localOnly = process.argv.includes('--local-overview-only');
+const workspace = process.argv.includes('--isolated') ? 'output/local-overview/workspace' : 'output/powertools-overview';
+const output = localOnly ? 'output/local-overview' : overviewOnly ? workspace : 'output/tracker';
+const url = pathToFileURL(resolve(overviewOnly || localOnly ? join(output, 'index.html') : 'src/resource/previews/usage-overview-and-reset-radar.html')).href;
+const options = { offline: true, timezoneId: 'Asia/Shanghai', viewport: { width: 1280, height: 1000 } };
+const nav = '[data-codex-powertools-nav]', metrics = '[data-codex-powertools="p1"]';
+const host = '[data-codex-powertools-page]';
+const errors = [];
+async function run() {
+  const page = await browser.newPage(options);
+  page.setDefaultTimeout(4000);
+  page.on('pageerror', error => { console.error(error); errors.push(error.message); });
+  page.on('request', request => { if (!request.url().startsWith('file:')) errors.push(request.url()); });
+  await mkdir(output, { recursive: true });
+  const shot = name => page.screenshot({ path: join(output, name + '.png') });
+  const entry = page.locator(nav), panel = page.locator(host);
+  const radarTab = panel.getByRole('tab', { name: '重置雷达' });
+  const openOverview = async () => {
+    await entry.click();
+    const overviewTab = panel.getByRole('tab', { name:'概览' });
+    assert.equal(await overviewTab.getAttribute('aria-selected'), 'true');
+    assert.equal(await overviewTab.evaluate(tab => getComputedStyle(tab).outlineStyle), 'none', 'pointer opening must not outline the selected tab');
+    assert.equal(await panel.locator('.overview .cycle').isVisible(), true);
+    assert.equal(await panel.locator('.radar').isVisible(), false);
+  };
+  const scene = name => page.selectOption('#scenario', name);
+  if (localOnly) {
+    await checkLocalOverview({ page, url, panel, openOverview, radarTab, scene, shot, output });
+    assert.deepEqual(errors, [], 'Local demo must remain offline and free of renderer errors');
+    return;
+  }
+  const contains = async (selector, phrase) => assert.ok((await page.locator(selector).innerText()).includes(phrase), phrase);
+  await page.clock.setFixedTime(new Date('2026-12-20T03:04:00+08:00'));
+  // Run the actual, closed-shadow production installer in a named Chromium
+  // world. Do not call sample/present or start a mock transport before paint.
+  const isolated = await browser.newPage(options);
+  const session = await isolated.context().newCDPSession(isolated);
+  const results = [];
+  for (const variant of ['thread', 'draft', 'dark', 'late anchors', 'hidden anchors']) {
+    await isolated.goto(url + '?manual&' + variant);
+    const { frameTree } = await session.send('Page.getFrameTree');
+    // 与桌面桥接共用旧版隔离世界名，验证预览页可在同一世界中挂载与卸载。
+    const world = await session.send('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName:'CodexPowertools.P1' });
+    async function evaluate(expression) {
+      const value = await session.send('Runtime.evaluate', { contextId:world.executionContextId, expression,
+        returnByValue:true, awaitPromise:true });
+      assert(!value.exceptionDetails, value.exceptionDetails?.exception?.description);
+      return value.result.value;
+    }
+    const hidden = variant === 'hidden anchors';
+    const late = variant === 'late anchors' || hidden;
+    if (late) await evaluate(`
+      const rail = document.querySelector('aside'), composer = document.querySelector('.composer');
+      ${hidden ? "rail.hidden=true;composer.hidden=true;" : "rail.remove();composer.remove();"} true
+    `);
+    const { initial, frames } = await evaluate(`(async () => {
+      ${bridgeScript(8000)}
+      const initial = {
+        entry:document.querySelectorAll('${nav}').length,
+        metrics:document.querySelectorAll('${metrics}').length,
+        hidden:document.querySelector('${host}')?.hidden
+      };
+      const count = selector => {
+        const node = document.querySelector(selector);
+        if (!node || !node.checkVisibility({opacityProperty:true,visibilityProperty:true})) return false;
+        const b = node.getBoundingClientRect();
+        if (b.width <= 0 || b.height <= 0 || b.bottom > innerHeight || b.right > innerWidth) return false;
+        const hit = document.elementFromPoint(b.left + b.width/2, b.top + b.height/2);
+        return !!hit && (hit === node || node.contains(hit));
+      };
+      ${hidden ? "rail.hidden=false;composer.hidden=false; await Promise.resolve();" :
+        late ? "document.body.prepend(rail); document.querySelector('main').append(composer); await Promise.resolve();" : ''}
+      const rows = [];
+      for (let frame=1; frame<=5; frame++) {
+        await new Promise(requestAnimationFrame);
+        rows.push({frame, nav:count('${nav}'), metrics:count('${metrics}')});
+      }
+      return {initial,frames:rows};
+    })()`);
+    assert.deepEqual(initial, {entry:late?0:1, metrics:late?0:1, hidden:true});
+    const sidebar = frames.find(x => x.nav)?.frame, footer = frames.find(x => x.metrics)?.frame;
+    console.log(variant,frames);
+    assert.equal(sidebar, 1);
+    assert.equal(footer, 1);
+    assert(frames.every(x => x.nav && x.metrics));
+    results.push({ variant, initial, sidebar, footer, delta:Math.abs(sidebar-footer), frames });
+    const tree = await session.send('DOM.getDocument', { depth:-1, pierce:true });
+    const dom = JSON.stringify(tree);
+    for (const name of ['data-pt-root', 'data-metric","quota', '查询中']) assert(dom.includes(name),name);
+    assert.doesNotMatch(dom, /data-pt-back|返回会话/);
+    assert.equal(await evaluate('globalThis.__codexPowertoolsP1.sample().state'),variant==='draft'?'no-thread':'identified');
+    await evaluate('globalThis.__codexPowertoolsP1.dispose();true');
+    assert.equal(await isolated.locator([nav,host,metrics].join(',')).count(),0);
+  }
+  const lease = await session.send('Runtime.evaluate', { expression:bridgeScript(300) });
+  assert.equal(lease.result.value,true);
+  assert.equal(await isolated.locator(nav).count(),1);
+  await isolated.locator(nav).waitFor({ state:'detached' });
+  assert.equal(await isolated.locator([host,metrics].join(',')).count(),0,'lease cleanup');
+  await isolated.close();
+  await writeFile(join(output, 'frames.json'), JSON.stringify(results,null,2)+'\n');
+  const native = await browser.newPage({offline:true});
+  await checkNavigation(native);
+  await native.close();
+  console.log('Native navigation verified');
+
+  const frame = () => page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+  // The page is a body portal, but theme tokens may be scoped to the visible
+  // main surface. Change palettes without a sample, a timer or a reopen.
+  await page.goto(url + '?manual');
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML('afterbegin', '<main data-app-shell-main-pane hidden class="dark"></main>');
+    const pane = document.querySelector('main:not([hidden])');
+    pane.style.cssText = '--color-surface:var(--app-color-background-surface);' +
+      '--app-color-background-surface:#f8faf5;--color-surface-card:#fffefc;background:var(--color-surface)';
+    install();
+    pulse();
+  });
+  await openOverview();
+  const colors = () => panel.locator('[data-pt-root]').evaluate(root => {
+    const card = root.querySelector('[role=tabpanel]:not([hidden]) .card');
+    return [getComputedStyle(root).backgroundColor, getComputedStyle(card).backgroundColor,
+      getComputedStyle(root).colorScheme];
+  });
+  assert.deepEqual(await colors(), ['rgb(248, 250, 245)', 'rgb(255, 254, 252)', 'light']);
+  const livePane = page.locator('main:not([hidden])');
+  await livePane.evaluate(el => el.style.setProperty('--app-color-background-surface', '#fdfbf8'));
+  await frame();
+  assert.equal((await colors())[0], 'rgb(253, 251, 248)', 'same-mode custom theme');
+  await radarTab.click();
+  assert.equal((await colors())[0], 'rgb(253, 251, 248)', 'shared radar background');
+  await livePane.evaluate(el => {
+    el.dataset.theme = 'dark';
+    el.style.colorScheme = 'dark';
+    el.style.setProperty('--app-color-background-surface', 'light-dark(white,#171819)');
+    el.style.setProperty('--color-surface-card', '#202122');
+  });
+  await frame();
+  assert.deepEqual(await colors(), ['rgb(23, 24, 25)', 'rgb(32, 33, 34)', 'dark']);
+  await livePane.evaluate(el => { el.style.cssText = 'background:#1c1d1e'; });
+  await frame();
+  assert.equal((await colors())[0], 'rgb(28, 29, 30)', 'opaque fallback when theme tokens disappear');
+  await page.keyboard.press('Escape');
+  console.log('Active surface, card, light/dark, live custom palette and fallback verified');
+
+  // No transport runs in manual mode. The entry first opens Overview. Capture
+  // the very first radar frame before any sample/present can hide a flash.
+  const firstFrame = async () => {
+    await openOverview();
+    await radarTab.evaluate(button => {
+      window.firstPaint = null;
+      button.addEventListener('click', () => requestAnimationFrame(() => {
+        const root = document.querySelector('[data-codex-powertools-page]').shadowRoot.querySelector('.radar');
+        const visible = selector => !!root.querySelector(selector)?.checkVisibility();
+        window.firstPaint = {
+          hero: root.querySelector('.hero').innerText,
+          countdown: visible('.digits'),
+          stats: visible('.stats') && root.querySelector('.stats').innerText.includes('平均重置间隔'),
+          history: visible('.record'),
+          timeline: visible('.post'),
+        };
+      }), { once:true, capture:true });
+    });
+    await radarTab.click();
+    await page.waitForFunction(() => window.firstPaint);
+    const view = await page.evaluate(() => window.firstPaint);
+    assert.doesNotMatch(view.hero, /加载|正在同步/);
+    return view;
+  };
+  await page.goto(url + '?manual');
+  const restored = await page.evaluate(() => demo({}).publicRadar);
+  await page.evaluate(bridgeScript(8000, undefined, restored).replaceAll("mode: 'closed'", "mode: 'open'"));
+  const installed = await firstFrame();
+  assert.match(installed.hero,/已安排重置/);
+  assert.equal(installed.history,true,'warm installation needs no prior sample or present');
+  await page.keyboard.press('Escape');
+  // Inject only a synthetic, post-sample projection. Inspect the first paint
+  // before any open-panel response, including on a generation-only change.
+  await page.goto(url + '?manual');
+  await page.evaluate(() => {
+    install();
+    const bridge = __codexPowertoolsP1;
+    const frame = demo(bridge.sample());
+    frame.personalPreview = {state:'ready', checkedAt:Date.now(), validUntil:Date.now()+90000,
+      availableCount:0, ordinaryUsageAllowed:false};
+    frame.quotaGeneration = 2;
+    window.oldFrame = frame;
+    bridge.present(frame);
+  });
+  const profileFrame = async () => {
+    await openOverview();
+    await radarTab.evaluate(button => {
+      window.profilePaint = null;
+      button.addEventListener('click', () => requestAnimationFrame(() => {
+        const root = document.querySelector('[data-codex-powertools-page]').shadowRoot;
+        window.profilePaint = root.querySelector('.account-title').innerText + root.querySelector('.profile').innerText;
+      }), { once:true, capture:true });
+    });
+    await radarTab.click();
+    await page.waitForFunction(() => window.profilePaint);
+    return page.evaluate(() => window.profilePaint);
+  };
+  for (const pass of [1,2]) {
+    const text = await profileFrame();
+    assert.match(text,/0 张/);
+    assert.match(text,/暂不可用/);
+    assert.match(text,/上次核验/);
+    assert.doesNotMatch(text,/发放明细/);
+    await page.keyboard.press('Escape');
+  }
+  await page.clock.setFixedTime(new Date('2026-12-20T03:05:31+08:00'));
+  const cold = await profileFrame();
+  assert.match(cold,/已过期/);
+  assert.doesNotMatch(cold,/0 张|暂不可用/);
+  await page.keyboard.press('Escape');
+  await page.clock.setFixedTime(new Date('2026-12-20T03:04:00+08:00'));
+  await page.evaluate(() => {
+    const bridge = __codexPowertoolsP1;
+    bridge.present({...oldFrame, quotaGeneration:3, personalPreview:undefined, quota:{state:'loading'}});
+    bridge.present(oldFrame);
+  });
+  const cleared = await profileFrame();
+  assert.doesNotMatch(cleared,/0 张|暂不可用|88%/);
+  await page.keyboard.press('Escape');
+  console.log('Private first paint, reopen, expiry and generation revocation verified');
+  await page.goto(url + '?manual&cached');
+  assert.equal(await page.evaluate(() => {
+    install();
+    pulse();
+    const reading = __codexPowertoolsP1.sample();
+    const next = demo(reading);
+    return reading.radarRevision===version && !next.publicRadar && !next.tracker;
+  }), true, 'chat receives the public snapshot once without personal details');
+  for (const phase of ['first open','reopen']) {
+    const {hero, ...visible} = await firstFrame();
+    assert.match(hero, /已安排重置/, phase);
+    assert.deepEqual(visible, {countdown:true, stats:true, history:true, timeline:true}, phase);
+    assert.equal(await page.evaluate(() => {
+      const reading = __codexPowertoolsP1.sample();
+      const next = demo(reading);
+      __codexPowertoolsP1.present(next);
+      return reading.tracker.radarRevision===version && !next.tracker.radar;
+    }), true, 'no repeat snapshot on open');
+    await page.keyboard.press('Escape');
+  }
+  await page.evaluate(() => {
+    version++;
+    const next = demo(__codexPowertoolsP1.sample());
+    next.publicRadar.expiresAt = Date.now()+1000;
+    __codexPowertoolsP1.present(next);
+  });
+  await page.clock.setFixedTime(new Date('2026-12-20T03:04:02+08:00'));
+  const expired = await firstFrame();
+  assert.match(expired.hero, /已过期|等待重新同步/);
+  assert.equal(expired.countdown,false);
+  assert.equal(expired.history,true);
+  await page.keyboard.press('Escape');
+  await scene('scheduled');
+  const resumed = await firstFrame();
+  assert.match(resumed.hero, /已安排重置/);
+  assert.equal(resumed.history, true);
+  assert.equal(await panel.locator('.settings').count(), 0);
+  assert.equal(await panel.getByText(/雷达设置|公共雷达|关闭雷达|恢复同步/).count(), 0);
+  assert.equal(await panel.getByRole('button', {name:'同步雷达'}).isVisible(), true);
+  console.log('Preloaded first frame, reopen, expiry and automatic recovery verified before transport response');
+
+  await page.clock.setFixedTime(new Date('2026-12-20T03:04:00+08:00'));
+  await page.goto(url + '?manual');
+  await page.evaluate(() => install());
+  await contains('[data-metric=quota]','查询中');
+  assert.equal(await page.locator('[data-metric]:visible').count(),1);
+  assert.equal(await page.locator('[data-pt-back]').count(),0);
+  assert.equal(await panel.isVisible(),false);
+  assert.equal(await page.locator('#more + '+nav).count(),1);
+  await page.evaluate(() => {
+    window.before = document.querySelector('[data-codex-powertools-nav]');
+    window.shell = document.querySelector('[data-codex-powertools-page]');
+    setDraft(true);
+  });
+  await frame();
+  assert.equal(await page.evaluate(() => pulse().visible),true);
+  assert.equal(await page.locator('[data-metric]:visible').count(),1);
+  await page.evaluate(() => { window.saved = document.querySelector('.composer'); saved.remove(); });
+  await frame();
+  assert.equal(await entry.count(),1);
+  assert.equal(await page.locator(metrics).count(),0);
+  await openOverview();
+  await radarTab.click();
+  await page.evaluate(() => pulse());
+  await contains('.radar .hero','已安排重置');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => document.querySelector('main').append(saved));
+  await frame();
+  assert.equal(await page.locator(metrics).count(),1);
+  await page.evaluate(() => {setDraft(false); pulse()});
+  await frame();
+  await page.evaluate(() => pulse());
+  assert.equal(await page.evaluate(() => before === document.querySelector('[data-codex-powertools-nav]') &&
+    shell === document.querySelector('[data-codex-powertools-page]')),true);
+  assert.equal(await page.locator('[data-metric]:visible').count(),3);
+  await page.evaluate(() => { document.querySelector('aside').hidden = true; });
+  await frame();
+  assert.equal(await entry.count(),0);
+  assert.equal(await page.locator(metrics).isVisible(),true);
+  await page.evaluate(() => { document.querySelector('aside').hidden = false; });
+  await frame();
+  assert.equal(await entry.count(),1);
+  await page.evaluate(() => { install(); pulse(); });
+  for (const selector of [host,nav,metrics]) assert.equal(await page.locator(selector).count(),1);
+  await page.locator('.composer').evaluate(node => node.replaceWith(node.cloneNode(true)));
+  await frame();
+  await page.evaluate(() => pulse());
+  for (const selector of [host,nav,metrics]) assert.equal(await page.locator(selector).count(),1);
+  await page.locator('#editor').fill('保留原草稿');
+  await page.locator('[data-metric=quota]').click();
+  assert.equal(await page.locator('.quota-panel').isVisible(),true);
+  await page.evaluate(() => { window.oldChat = demo(__codexPowertoolsP1.sample()); });
+  await openOverview();
+  await radarTab.click();
+  assert.doesNotMatch(await panel.locator('.profile').innerText(), /88%|74%/, 'no quota from the previous footer');
+  assert.equal(await page.locator(metrics).count(),0);
+  const independent = await page.evaluate(async () => {
+    const bridge = __codexPowertoolsP1;
+    const before = bridge.sample();
+    const portal = document.querySelector('[data-above-composer-conversation-id]');
+    const get = Element.prototype.getAttribute;
+    let ids = 0;
+    Element.prototype.getAttribute = function(name) {
+      if (name === 'data-above-composer-conversation-id' || name === 'data-sidebar-archive-thread-id') ids++;
+      return get.call(this, name);
+    };
+    try {
+      portal.dataset.aboveComposerConversationId = 'aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa';
+      thread.dataset.sidebarArchiveThreadId = portal.dataset.aboveComposerConversationId;
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const after = bridge.sample();
+      const stale = bridge.present(oldChat);
+      return [before.threadId, after.threadId, after.pending, after.composerBusy, after.gitAction,
+        after.state, before.revision === after.revision, before.tracker.serial === after.tracker?.serial,
+        after.tracker?.page, stale.accepted, ids];
+    } finally {
+      Element.prototype.getAttribute = get;
+      portal.dataset.aboveComposerConversationId = thread.dataset.sidebarArchiveThreadId = threadId;
+    }
+  });
+  assert.deepEqual(independent,[null,null,undefined,undefined,undefined,'no-composer',true,true,'radar',false,0]);
+  const result = await page.evaluate(() => pulse());
+  assert.equal(result.accepted,true);
+  assert.equal(result.visible,false);
+  // The shell can replace the entire pane while a user is scrolled down
+  // in the radar. Neither the opening nor the scroll container should reset.
+  const beforeDrag = await page.evaluate(() => {
+    const shell = document.querySelector('[data-codex-powertools-page]');
+    const scroll = shell.shadowRoot.querySelector('.scroll');
+    scroll.scrollTop = 140;
+    const reading = __codexPowertoolsP1.sample();
+    const old = document.querySelector('main');
+    const pane = old.cloneNode(false);
+    pane.style.flex = '0 0 800px';
+    pane.append(...old.childNodes);
+    old.replaceWith(pane);
+    return [reading.tracker.serial, scroll.scrollTop];
+  });
+  await frame();
+  assert.deepEqual(await page.evaluate(() => {
+    const reading = __codexPowertoolsP1.sample();
+    const shell = document.querySelector('[data-codex-powertools-page]');
+    return [reading.tracker?.serial, shell.shadowRoot.querySelector('.scroll').scrollTop, reading.tracker?.page,
+      shell.offsetWidth, reading.threadId];
+  }), [...beforeDrag, 'radar', 800, null]);
+  await page.locator('main').evaluate(el => el.style.flex = '');
+  await panel.locator('.scroll').evaluate(el => { el.scrollTop = 0; });
+  await frame();
+  assert.equal(await page.locator('.quota-panel').isVisible(),false);
+  assert.equal(await page.locator('main').evaluate(node => node.inert),true);
+  assert.equal(await page.evaluate(() => __codexPowertoolsP1.validGit(threadId,__codexPowertoolsP1.sample().revision,1,false)),false);
+  await page.evaluate(() => {
+    version++;
+    const msg = structuredClone(demo(__codexPowertoolsP1.sample()));
+    msg.tracker.radar.scheduled.deadline = Date.now()+1000;
+    msg.tracker.radar.scheduled.text = '已重置 https://t.co/abc，详情见 https://t.co.example.org/path。';
+    msg.tracker.radar.history[0].text = 'Reset landed. https://t.co/OX5wriCWkq https://t.co/ShlqcmZSAj';
+    msg.tracker.radar.history[0].url = 'https://x.com/thsottiaux/status/123';
+    msg.tracker.radar.history[1].text = 'http://t.co/123 ' + 'X'.repeat(225) +
+      ' https://t.co/After?ref=test <img src=x onerror="throw new Error()">';
+    msg.tracker.radar.history[1].observed = true;
+    msg.tracker.radar.history[1].url = 'https://x.com/thsottiaux/status/456';
+    msg.tracker.radar.history[2].text = 'https://t.co/Only';
+    msg.tracker.radar.history[2].url = 'https://x.com/thsottiaux/status/789';
+    msg.tracker.radar.loading = true;
+    __codexPowertoolsP1.present(msg);
+  });
+  await contains('.radar .hero','00:00:01');
+  const posts = page.locator('.timeline .post');
+  assert.deepEqual(await posts.locator('p').allTextContents(), [
+    '已重置，详情见 https://t.co.example.org/path。', 'Reset landed.', 'X'.repeat(220) + '…',
+  ]);
+  await posts.getByRole('button', {name:'展开'}).click();
+  assert.equal(await posts.nth(2).locator('p').textContent(), 'X'.repeat(225) + ' <img src=x onerror="throw new Error()">');
+  assert.equal(await page.locator('.timeline img').count(),0);
+  assert.deepEqual(await page.locator('.timeline a').evaluateAll(links =>
+    links.map(a => [a.textContent, a.href, a.target, a.rel])), [
+    ['原帖', 'https://x.com/thsottiaux/status/123', '_blank', 'noopener noreferrer'],
+    ['关联帖', 'https://x.com/thsottiaux/status/456', '_blank', 'noopener noreferrer'],
+  ]);
+  await page.getByRole('button', {name:'查看更多公告'}).click();
+  assert.equal(await posts.nth(3).locator('p').count(), 0);
+  assert.equal(await posts.nth(3).getByRole('link', {name:'原帖'}).getAttribute('href'), 'https://x.com/thsottiaux/status/789');
+  await page.locator('.scroll').evaluate(el => { el.scrollTop = 0; });
+  assert.equal(await page.locator('.history .sources a[href="https://codex-resets.com/"]').count(), 1);
+  const sync = page.getByRole('button', {name:'同步雷达'});
+  assert.equal(await sync.getAttribute('aria-busy'), 'true');
+  assert.equal(await sync.isDisabled(), true);
+  await page.emulateMedia({ reducedMotion:'reduce' });
+  assert.equal(await sync.locator('svg').evaluate(node => getComputedStyle(node).animationName), 'none');
+  await page.emulateMedia({ reducedMotion:'no-preference' });
+  assert.equal(await sync.locator('svg').evaluate(node => getComputedStyle(node).animationName), 'radar-sync');
+  await page.evaluate(() => {
+    version++;
+    const msg = demo(__codexPowertoolsP1.sample());
+    msg.tracker.radar.scheduled.deadline = Date.now()+1000;
+    __codexPowertoolsP1.present(msg);
+  });
+  assert.equal(await sync.getAttribute('aria-busy'), 'false');
+  assert.equal(await sync.locator('svg').evaluate(node => getComputedStyle(node).animationName), 'none');
+  await page.clock.setFixedTime(new Date('2026-12-20T03:04:02+08:00'));
+  await page.evaluate(() => pulse());
+  await contains('.radar .hero','超时待确认');
+  await contains('.profile','88%');
+  const quotaColors = () => panel.locator('.profile').evaluate(profile => [
+    ...Array.from(profile.querySelectorAll('.gauge [stroke-dasharray]'), arc => getComputedStyle(arc).stroke),
+    ...Array.from(profile.querySelectorAll('.window .dot'), dot => getComputedStyle(dot).fill),
+  ]);
+  const weekly = 'rgb(120, 200, 161)', short = 'rgb(20, 118, 65)', low = 'rgb(191, 52, 69)';
+  assert.deepEqual(await quotaColors(), [short, weekly, short, weekly]);
+  for (const [remaining, color] of [[83, weekly], [19, low]]) {
+    await page.evaluate(remaining => {
+      const message = demo(__codexPowertoolsP1.sample());
+      message.tracker.quota.windows = [{...message.tracker.quota.windows.find(w => w.minutes === 10080), remaining}];
+      __codexPowertoolsP1.present(message);
+    }, remaining);
+    assert.deepEqual(await quotaColors(), [color, color]);
+    if (remaining === 83) await panel.locator('.account').screenshot({ path: join(output,'weekly.png') });
+  }
+  await page.evaluate(() => pulse());
+  const stale = await page.evaluate(() => {
+    const reading = __codexPowertoolsP1.sample();
+    const stale = demo(reading);
+    const next = demo(reading);
+    next.quota = next.tracker.quota = {state:'loading'};
+    next.tracker.personal = undefined;
+    next.quotaGeneration = 1;
+    __codexPowertoolsP1.present(next);
+    __codexPowertoolsP1.present(stale);
+    return document.querySelector('[data-codex-powertools-page]').shadowRoot.querySelector('.profile').innerText;
+  });
+  assert(!/88%|1 张/.test(stale));
+  await page.evaluate(() => __codexPowertoolsP1.dispose());
+  assert.equal(await page.locator('#editor').textContent(),'保留原草稿');
+  assert.equal(await page.locator('main').evaluate(node => node.inert),false);
+  assert.equal(await page.locator([host,nav,metrics].join(',')).count(),0);
+  console.log('Dynamic anchors, drafts, remount, stale generation, unmount verified');
+
+  if (overviewOnly) await checkOverview({ page, url, panel, openOverview, radarTab, scene, shot, frame });
+  else await checkLocalOverview({ page, url, panel, openOverview, radarTab, scene, shot, output });
+
+  await page.clock.setFixedTime(new Date('2026-12-20T03:04:00+08:00'));
+  await page.setViewportSize(options.viewport);
+  await page.goto(url);
+  await page.mouse.move(1,1);
+  await shot('chat');
+  await openOverview();
+  await radarTab.click();
+  await page.mouse.move(1,1);
+  await contains('.radar .hero','已安排重置');
+  assert.equal(await panel.getByText(/启用.*雷达/).count(), 0);
+  await contains('.radar .hero','04:56:00');
+  await contains('.stats','平均重置间隔');
+  await contains('.stats','最长等待');
+  const month = panel.locator('.stats .stat').last();
+  assert.equal(await month.textContent(),'近 30 天5次再往前 30 天是 4 次');
+  assert.equal(await panel.locator('.stats .bars').count(),0);
+  await contains('.profile','88%');
+  await contains('.profile','1 张');
+  await contains('.history','Codex 重置历史');
+  await contains('.timeline','重置公告');
+  await shot('light');
+  await page.click('#theme');
+  await page.mouse.move(1,1);
+  await shot('dark');
+  await page.locator('.credit summary').click();
+  await contains('.credit','发放');
+  await page.locator('.credit summary').click();
+  await page.locator('.grid button').last().click();
+  assert.equal(await page.locator('.record').count(),1);
+  assert.equal(await page.locator('.post').count(),1);
+  await page.getByText('清除筛选').click();
+  await page.getByText('查看更多记录').click();
+  assert.equal(await page.locator('.record').count(),13);
+  await page.getByRole('button',{name:'上一年'}).click();
+  await contains('.year','2025');
+  await page.getByRole('button',{name:'下一年'}).click();
+  await contains('.year','2026');
+  await page.getByText('查看更多公告').click();
+  assert.equal(await page.locator('.post').count(),13);
+  const kinds = panel.getByRole('group',{name:'公告类型'});
+  for (const [label,kind] of [['重置卡','banked'],['自动重置','regular']]) {
+    await kinds.getByRole('button',{name:label}).click();
+    assert.equal(await panel.locator('.post.'+kind).count(),3);
+    assert.equal(await panel.locator('.post:not(.'+kind+')').count(),0);
+  }
+  await panel.getByRole('button',{name:'查看公告'}).click();
+  assert.equal(await kinds.getByRole('button',{name:'全部'}).getAttribute('aria-pressed'),'true');
+  await contains('.timeline','预告');
+  await entry.click();
+  assert.equal(await panel.isVisible(),false);
+  await page.click('#theme');
+  await openOverview();
+  await radarTab.click();
+  await page.mouse.move(1,1);
+  await page.locator('.scroll').evaluate(el => {el.scrollTop=el.scrollHeight});
+  await shot('history');
+  await page.locator('.scroll').evaluate(el => {el.scrollTop=0});
+  for(const [mode, selector, text] of [
+    ['empty','.hero','暂无预告'],['banked','.hero','已安排发卡'],['watch','.hero','可能重置'],
+    ['offline','.hero','等待同步'],['conflict','.hero','时间待核实'],['unknown','.hero','时间未定'],
+    ['logout','.profile','未登录'],['partial','.credit','部分明细'],['backup','.note','非全量'],
+    ['late','.hero','超时待确认']
+  ]){
+    await scene(mode);
+    await contains('.radar '+selector,text);
+    if (mode==='empty') {
+      assert.equal(await panel.locator('.hero .intro p').count(),0);
+      const gap = await panel.locator('.hero').evaluate(hero =>
+        hero.querySelector('.bulletin').getBoundingClientRect().top - hero.querySelector('h2').getBoundingClientRect().bottom);
+      assert.ok(gap >= 10 && gap <= 22,'title to bulletin gap: '+gap);
+      await shot('no-forecast');
+    }
+    if (mode==='watch') await contains('.hero .intro','出现公开线索');
+    if (mode==='backup') assert.match(await month.textContent(),/样本.*再往前 30 天记录 4 次/);
+    if (!['banked','logout','partial','backup'].includes(mode)) assert.equal(await page.locator('.radar .digits').count(),0);
+    if (mode==='backup') await contains('.note','Reset Beacon');
+  }
+  const latest = await page.evaluate(() => historyRows[0].at);
+  for (const [minutes, text] of [[1439,'23时59分'],[1440,'1天00时00分'],[1663,'1天03时43分']]) {
+    await page.evaluate(m => { historyRows[0] = { ...historyRows[0], at: now - m * 60000 }; }, minutes);
+    await scene('empty');
+    assert.equal(await panel.locator('.hero .timer').textContent(),text);
+  }
+  await shot('elapsed-days');
+  await page.evaluate(at => { historyRows[0] = { ...historyRows[0], at }; }, latest);
+  const original = await page.evaluate(() => {
+    const original = historyRows.slice();
+    const times = [0, 30*day-1, 30*day, 60*day-1, 60*day];
+    historyRows.splice(0,historyRows.length,...times.map((age,i) => ({...original[i],at:Date.now()-age})));
+    return original;
+  });
+  await scene('empty');
+  assert.equal(await month.textContent(),'近 30 天2次再往前 30 天是 2 次');
+  await page.evaluate(rows => historyRows.splice(0,historyRows.length,...rows),original);
+  await scene('scheduled');
+  await contains('.radar .hero','已安排重置');
+  assert.equal(await panel.locator('.radar > :visible').first().evaluate(el => el.matches('.hero')), true);
+  assert.equal(await panel.locator('.controls > button:visible').count(), 1);
+  const beforeSync = await page.evaluate(() => [version, checked, usageRevision]);
+  await sync.click();
+  await page.waitForFunction(previous => version > previous, beforeSync[0]);
+  assert.deepEqual(await page.evaluate(() => [version, checked, usageRevision]),
+    [beforeSync[0] + 1, beforeSync[1], beforeSync[2]], 'manual sync only updates public data once');
+  assert.ok(await page.locator('.record').count() > 0);
+  await contains('.profile','88%');
+  await scene('late');
+  await page.click('#theme');
+  await page.mouse.move(1,1);
+  await page.setViewportSize({width:546,height:920});
+  await frame();
+  await shot('narrow');
+  for(const width of [460,546,620,680,820,980,1080,1260]){
+    await page.setViewportSize({width,height:920});
+    await frame();
+    for (const mode of ['empty','scheduled']) {
+      await scene(mode);
+      const layout = await page.locator('.scroll').evaluate(el => ({
+        clipped: el.scrollWidth-el.clientWidth,
+        overflow:[...el.querySelectorAll('.profile,.hero,.stats,.record,.post,.timer,.stat')].filter(n => n.scrollWidth>n.clientWidth+1).map(n=>n.className)
+      }));
+      assert.deepEqual(layout,{clipped:0,overflow:[]}, mode+' width '+width+' '+JSON.stringify(layout));
+    }
+  }
+  await page.locator('#new').click();
+  await frame();
+  assert.equal(await panel.isVisible(),false);
+  assert.equal(await page.locator('[data-metric]:visible').count(),1);
+  assert.deepEqual(errors,[]);
+  console.log('Light, dark, narrow, history, timeline, automatic display and manual sync verified at 8 widths. No external requests.');
+}
+try { await run(); } finally { await browser.close(); }
