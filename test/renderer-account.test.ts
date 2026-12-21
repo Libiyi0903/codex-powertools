@@ -76,6 +76,8 @@ test('native percentages require a verified match and stay local and monotone du
   assert.equal(next.checkedAt, baseline.checkedAt);
   assert.equal(next.windows[0]?.resetsAt, baseline.windows[0]?.resetsAt);
   assert.deepEqual(percentages(next), [61]);
+  assert.equal(next.windows[0]?.rounded, true);
+  assert.equal(baseline.windows[0] && 'rounded' in baseline.windows[0], false);
   assert.deepEqual(percentages(baseline), [63.25]);
   assert.deepEqual(percentages(monitor.project(busy)), [61]);
   button.description = '每周用量：剩余 62%';
@@ -99,6 +101,26 @@ test('refresh holds the last visible reading even if the native ring changes or 
   button.description = '每周用量：剩余 58%';
   assert.deepEqual(percentages(monitor.project(busy)), [61]);
   assert.deepEqual(percentages(monitor.project(verified(baseline.checkedAt + 1))), [63.25]);
+  monitor.dispose();
+});
+
+test('collapsing the sidebar keeps the last visible balance but cannot sample hidden values or stop verification', () => {
+  const button = usageButton('每周用量：剩余 63%');
+  const { monitor } = nativeQuota(button);
+  const baseline = verified();
+  monitor.project(baseline);
+  button.description = '每周用量：剩余 50%';
+  assert.deepEqual(percentages(monitor.project(baseline)), [50]);
+  button.hidden = true;
+  button.description = '每周用量：剩余 40%';
+  assert.deepEqual(percentages(monitor.project(baseline)), [50]);
+  assert.equal(monitor.mirrored, false);
+  button.hidden = false;
+  assert.deepEqual(percentages(monitor.project(baseline)), [40]);
+  assert.equal(monitor.mirrored, true);
+  button.hidden = true;
+  assert.deepEqual(percentages(monitor.project(verified(baseline.checkedAt + 1))), [63.25]);
+  assert.equal(monitor.mirrored, false);
   monitor.dispose();
 });
 
@@ -213,21 +235,23 @@ function fixture(crypto: unknown = webcrypto, salt = 'salt') {
   const listeners = new Map<string, (event: unknown) => void>();
   const window = { setTimeout: noop, clearTimeout: noop };
   const rect = () => ({ width: 1, height: 1, left: 0, top: 0, right: 1, bottom: 1 });
-  const editor = { getBoundingClientRect: rect };
+  const editor = { getBoundingClientRect: rect, closest: (_selector: string): object | null => null };
+  const editors = [editor];
   let placement = 'thread';
   const owner = {
     matches: (s: string) => s === '[data-codex-composer-root]',
     getAttribute: (s: string) => s === 'data-composer-placement' ? placement : null,
     children: [{ matches: () => true, getAttribute: () => threadA }],
-    querySelectorAll: (s: string) => s.includes('contenteditable') ? [editor] : [],
+    querySelectorAll: (s: string) => s.includes('contenteditable') ? editors : [],
     querySelector: () => null, getBoundingClientRect: rect, appendChild: noop,
   };
   const roots = [owner];
+  const buttons: ReturnType<typeof usageButton>[] = [];
   const updates: unknown[][] = [];
   const context = {
     window, location: { origin }, crypto, TextEncoder, salt, noop, innerWidth: 400, innerHeight: 600,
     document: {
-      querySelectorAll: (s: string) => s.includes('sidebar') ? roots : [],
+      querySelectorAll: (s: string) => s.includes('sidebar') ? roots : s.includes('aria-description') ? buttons : [],
       createElement: () => ({ parentElement: owner, dataset: {}, style: {}, getBoundingClientRect: rect, remove: noop }),
     },
     mount: () => ({ update: (...args: unknown[]) => updates.push(args), locate: noop, dispose: noop, clickable: () => true }),
@@ -240,7 +264,10 @@ function fixture(crypto: unknown = webcrypto, salt = 'salt') {
     sample(): Reading; waitForChange(): Promise<boolean>; present(next: Presentation): RenderResult; dispose(): void;
   };
   return {
-    bridge, updates,
+    bridge, updates, buttons,
+    addEditor(inQuestion: boolean) {
+      editors.unshift({ ...editor, closest: selector => inQuestion && selector.includes('[data-composer-request-card]') ? {} : null });
+    },
     addRoot(left: number, top: number) {
       roots.push({ ...owner, getBoundingClientRect: () => ({ ...rect(), left, top, right: left + 1, bottom: top + 1 }) });
     },
@@ -251,6 +278,66 @@ function fixture(crypto: unknown = webcrypto, salt = 'salt') {
     sample: () => JSON.parse(JSON.stringify(bridge.sample())) as Reading,
   };
 }
+
+test('the footer follows the visible native percentage even when the independent lookup cannot bind', () => {
+  const { sample, bridge, buttons, updates, emit } = fixture();
+  const button = usageButton('每周用量：剩余 84%');
+  buttons.push(button);
+  const draw = (quota: QuotaView) => {
+    const { revision, quotaEpoch, ownerRevision } = sample();
+    bridge.present({ revision, quotaEpoch, ownerRevision, threadId: threadA, label: 'test', canMirror: false, quota });
+    return updates.at(-1)?.[1] as QuotaView;
+  };
+  const failed = { state: 'identity' } as const;
+  const first = draw(failed);
+  assert.equal(first.state, 'ready');
+  assert.equal(first.nativeOnly, true);
+  assert.deepEqual(percentages(first), [84]);
+  assert.equal(first.windows[0]?.resetsAt, null);
+  assert.equal(first.windows[0]?.rounded, true);
+  assert.doesNotMatch(JSON.stringify(sample()), /84|remaining/);
+  button.description = '每周用量：剩余 83%';
+  assert.deepEqual(percentages(draw({ state: 'loading' })), [83]);
+  button.hidden = true;
+  assert.equal(draw(failed).state, 'identity');
+  button.hidden = false;
+  button.description = '5 小时用量：剩余 0%。每周用量：剩余 82%。';
+  assert.deepEqual(percentages(draw(failed)), [0, 82]);
+  buttons.push(usageButton('每周用量：剩余 12%'));
+  assert.equal(draw(failed).state, 'identity');
+  buttons.pop();
+  button.inMessage = true;
+  assert.equal(draw(failed).state, 'identity');
+  button.inMessage = false;
+  emit(switched);
+  assert.equal(draw(failed).state, 'identity');
+  assert.equal(draw({ state: 'loading' }).state, 'loading');
+  bridge.dispose();
+});
+
+test('healthy app server snapshots preserve the owner, real disconnects and reconnects invalidate it', () => {
+  const { sample, bridge, emit } = fixture();
+  const connection = { type: 'codex-app-server-connection-changed', state: 'connected', isSnapshot: true };
+  emit(connection);
+  emit({ type: 'codex-app-server-initialized', isSnapshot: true });
+  assert.equal(sample().quotaEpoch, 0);
+  emit({ ...connection, state: 'disconnected' });
+  emit({ ...connection, isSnapshot: false });
+  emit({ type: 'codex-app-server-initialized' });
+  assert.equal(sample().quotaEpoch, 3);
+  bridge.dispose();
+});
+
+test('a request card editor is separate from the chat composer, two chat editors remain ambiguous', () => {
+  const { sample, bridge, addEditor } = fixture();
+  const before = sample();
+  assert.equal(before.threadId, threadA);
+  addEditor(true);
+  assert.deepEqual(sample(), before);
+  addEditor(false);
+  assert.equal(sample().state, 'ambiguous-composer');
+  bridge.dispose();
+});
 
 test('offscreen roots do not change the current binding, two onscreen composers remain ambiguous', () => {
   const { sample, bridge, addRoot } = fixture();
@@ -334,13 +421,24 @@ test('local account replies identify a workspace and detect same-workspace user 
   emit(account('user-one'));
   await bridge.waitForChange();
   const a = sample();
-  assert.equal(a.quotaOwner, createHash('sha256').update('salt:private-id').digest('hex'));
+  const binding = createHash('sha256').update('salt:private-id').digest('hex');
+  const member = createHash('sha256').update('salt:' + JSON.stringify(['member', 'user-one'])).digest('hex');
+  assert.deepEqual(a.quotaOwner, { binding, member });
   assert.equal(a.quotaEpoch, 0);
   assert.doesNotMatch(JSON.stringify(a), /private|example|user-one/);
   assert.equal(sample().quotaOwner, undefined);
+  emit(response(limits));
+  await bridge.waitForChange();
+  const paired = sample().quotaSnapshot;
+  assert.equal(paired?.member, member);
+  assert.equal(paired?.binding, binding);
+  assert.doesNotMatch(JSON.stringify(paired), /private|example|user-one/);
   emit(account('user-two'));
   await bridge.waitForChange();
-  assert.equal(sample().quotaEpoch, 1);
+  const next = sample();
+  assert.equal(next.quotaEpoch, 1);
+  assert.equal(next.quotaOwner?.binding, binding);
+  assert.notEqual(next.quotaOwner?.member, member);
   emit(response({ account: null, requiresOpenaiAuth: true }));
   assert.equal(sample().quotaEpoch, 2);
   bridge.dispose();
@@ -386,7 +484,7 @@ test('a same-workspace A/B/A switch cannot be lost when account and quota digest
   await finish(2, 9); await finish(3, 2);
   const back = sample();
   assert.ok(back.quotaEpoch);
-  assert.equal(back.quotaOwner, '09'.repeat(32));
+  assert.deepEqual(back.quotaOwner, { binding: '09'.repeat(32), member: '01'.repeat(32) });
   assert.equal(back.quotaSnapshot, undefined);
   bridge.dispose();
 });
@@ -418,4 +516,30 @@ test('later quota, identity change or disposal supersedes pending digests', asyn
   emit(response(limits));
   assert.equal(jobs.length, 5);
   assert.equal(sample().quotaSnapshot, undefined);
+});
+
+test('a pending account digest clears the footer synchronously and fences late replies even at epoch zero', async () => {
+  const job = Promise.withResolvers<ArrayBuffer>();
+  const { bridge, updates, emit, sample } = fixture({ subtle: { digest: () => job.promise } });
+  const first = sample();
+  const frame: Presentation = { revision: first.revision, threadId: threadA, label: 'test', quotaEpoch: 0,
+    ownerRevision: first.ownerRevision, quotaGeneration: 0, quota: verified() };
+  bridge.present(frame);
+  assert.equal(updates.at(-1)?.[1], frame.quota);
+  emit(response({ account: { type: 'chatgpt' }, requiresOpenaiAuth: true, userId: 'B',
+    workspaceRouting: { chatgptAccountId: 'team' } }));
+  assert.equal(sample().checkingOwner, true);
+  assert.equal(JSON.stringify(updates.at(-1)?.[1]), '{"state":"loading"}');
+  bridge.present(frame);
+  assert.equal(JSON.stringify(updates.at(-1)?.[1]), '{"state":"loading"}');
+  job.resolve(new Uint8Array(32).fill(1).buffer); await flush();
+  const next = sample();
+  assert.equal(next.quotaEpoch, 0);
+  assert.ok(next.quotaOwner);
+  assert.notEqual(next.ownerRevision, first.ownerRevision);
+  bridge.present(frame);
+  assert.equal(JSON.stringify(updates.at(-1)?.[1]), '{"state":"loading"}');
+  bridge.present({ ...frame, ownerRevision: next.ownerRevision });
+  assert.equal(updates.at(-1)?.[1], frame.quota);
+  bridge.dispose();
 });

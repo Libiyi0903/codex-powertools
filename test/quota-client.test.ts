@@ -153,6 +153,22 @@ test('a matching desktop reply during startup saves the quota RPC but still need
   }
 });
 
+test('a native startup pair is reused only by the confirmed workspace member, without a second limits request', () => {
+  const hash = (value: string) => createHash('sha256').update('salt:' + value).digest('hex');
+  const binding = hash(raw.accountId);
+  const member = hash(JSON.stringify(['member', 'second']));
+  for (const userId of ['first', undefined, 'second']) {
+    const account = { account: alice, userId, workspaceRouting: { chatgptAccountId: raw.accountId } };
+    const flow = run('salt', () => ({ binding, member, primary: weekly.primary }));
+    flow.reply(1, { codexHome: home });
+    flow.reply(2, account);
+    flow.reply(3, account);
+    assert.equal(flow.output[0]?.state, userId === 'second' ? 'ready' : 'identity');
+    assert.doesNotMatch(JSON.stringify(flow.sent), /rateLimits/);
+    assert.doesNotMatch(JSON.stringify(flow.output), /first|second|member|subject|binding/);
+  }
+});
+
 function ready(salt?: string) {
   const flow = run(salt);
   flow.reply(1, { codexHome: home });

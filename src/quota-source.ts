@@ -3,8 +3,9 @@ import { execFile, spawn } from 'node:child_process';
 import { statSync, watch } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { quotaProtocol } from './quota-client.ts';
-import type { QuotaResult, QuotaSource } from './quota.ts';
+import { quotaProtocol, usageProtocol } from './quota-client.ts';
+import type { QuotaRead, QuotaSource } from './quota.ts';
+import type { UsageReader, UsageView } from './usage.ts';
 
 // Use the CLI shipped with this desktop package. The fallback supports an
 // already-running P2 launcher which did not yet supply POWERTOOLS_CODEX_CLI.
@@ -24,41 +25,91 @@ async function installedCli(signal: AbortSignal): Promise<string | undefined> {
   });
 }
 
-// A connection is local to one verified login generation. Cap its lifetime
-// even if no filesystem or desktop signal is delivered.
-function openClient(cli: string, home: string, bindingSalt: string, invalidated: () => void,
-    desktop?: Parameters<QuotaSource['read']>[1]) {
+function openConnection(cli: string, home: string, receive: (value: unknown) => void,
+    failed: (state: 'unavailable' | 'failed') => void) {
   const child = spawn(cli, ['app-server', '--listen', 'stdio://'], {
     windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
     env: { ...process.env, CODEX_HOME: home },
   });
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  let closed = false;
+  child.on('error', () => failed('unavailable'));
+  child.stdin.on('error', () => failed('failed'));
+  child.stdout.on('error', () => failed('failed'));
+  lines.on('error', () => failed('failed'));
+  child.once('close', () => failed('failed'));
+  lines.on('line', line => {
+    if (closed || line.length > 1024 * 1024) return;
+    try { receive(JSON.parse(line)); }
+    catch { failed('failed'); }
+  });
+  return {
+    send(message: object) {
+      if (!closed && child.stdin.writable) child.stdin.write(JSON.stringify(message) + '\n');
+    },
+    close() {
+      closed = true;
+      lines.close();
+      child.stdin.end();
+      if (child.pid && child.exitCode === null && !child.signalCode) child.kill();
+    },
+  };
+}
+
+export function createUsageReader(home: string, isolated: boolean, bindingSalt: string): UsageReader {
+  return async ({ binding, member }, signal) => {
+    if (isolated || signal.aborted) return { state: 'unavailable' };
+    if (!binding || !member || !bindingSalt) return { state: 'identity' };
+    const cli = await installedCli(signal);
+    if (!cli || signal.aborted) return { state: 'unavailable' };
+    return new Promise<UsageView>(resolve => {
+      let closed = false;
+      const connection = openConnection(cli, home, value => protocol.receive(value), state => finish({ state }));
+      const protocol = usageProtocol(home, bindingSalt, { binding, member }, connection.send, finish);
+      const abort = () => finish({ state: 'unavailable' });
+      const timer = setTimeout(() => finish({ state: 'timeout' }), 25_000);
+      function finish(view: UsageView) {
+        if (closed) return;
+        closed = true;
+        clearTimeout(timer);
+        signal.removeEventListener('abort', abort);
+        connection.close();
+        resolve(view);
+      }
+      signal.addEventListener('abort', abort, { once: true });
+      protocol.begin();
+    });
+  };
+}
+
+// A connection is local to one verified login generation. Cap its lifetime
+// even if no filesystem or desktop signal is delivered.
+function openClient(cli: string, home: string, bindingSalt: string, invalidated: () => void,
+    desktop?: Parameters<QuotaSource['read']>[1]) {
+  const connection = openConnection(cli, home, value => protocol.receive(value), state => close({ state }));
   const started = Date.now();
   let closed = false;
   let verified = false;
   let binding: string | undefined;
   let idle: NodeJS.Timeout | undefined;
-  let pending: ((result: QuotaResult) => void) | undefined;
+  let pending: ((result: QuotaRead) => void) | undefined;
 
-  function close(result: QuotaResult = { state: 'unavailable' }) {
+  function close(result: QuotaRead = { state: 'unavailable' }) {
     if (closed) return;
     closed = true;
     clearTimeout(idle);
-    lines.close();
-    child.stdin.end();
-    if (child.pid && child.exitCode === null && !child.signalCode) child.kill();
+    connection.close();
     pending?.(result);
   }
-  const protocol = quotaProtocol(home, message => {
-    if (!closed && child.stdin.writable) child.stdin.write(JSON.stringify(message) + '\n');
-  }, (result, key) => {
+  const protocol = quotaProtocol(home, connection.send, (result, key, account) => {
     if (closed || !pending) return;
-    if (result.state !== 'ready') return close(result);
     binding = key;
+    const reply = account ? { ...result, verified: account } : result;
+    if (result.state !== 'ready') return close(reply);
     verified = true;
     idle = setTimeout(close, 150_000);
     idle.unref();
-    pending(result);
+    pending(reply);
   }, {
     bindingSalt, desktop,
     invalidated() {
@@ -69,20 +120,11 @@ function openClient(cli: string, home: string, bindingSalt: string, invalidated:
       invalidated();
     },
   });
-  child.on('error', () => close());
-  child.stdin.on('error', () => close({ state: 'failed' }));
-  child.stdout.on('error', () => close({ state: 'failed' }));
-  child.once('close', () => close({ state: 'failed' }));
-  lines.on('line', line => {
-    if (closed || line.length > 1024 * 1024) return;
-    try { protocol.receive(JSON.parse(line)); }
-    catch { close({ state: 'failed' }); }
-  });
   return {
     close,
     binding: () => binding,
     reusable: () => !closed && verified && !!binding && Date.now() >= started && Date.now() - started < 300_000,
-    read(signal: AbortSignal): Promise<QuotaResult> {
+    read(signal: AbortSignal, detailed: boolean): Promise<QuotaRead> {
       if (closed || pending || signal.aborted) return Promise.resolve({ state: 'unavailable' });
       clearTimeout(idle);
       return new Promise(resolve => {
@@ -95,8 +137,8 @@ function openClient(cli: string, home: string, bindingSalt: string, invalidated:
           resolve(result);
         };
         signal.addEventListener('abort', abort, { once: true });
-        if (verified) protocol.repeat();
-        else protocol.begin();
+        if (verified) protocol.repeat(detailed);
+        else protocol.begin(detailed);
       });
     },
   };
@@ -141,7 +183,7 @@ export function createQuotaSource(home: string, isolated = false, bindingSalt: s
         watcher.close();
       };
     },
-    async read(signal, desktop) {
+    async read(signal, desktop, detailed = false) {
       // A test profile never communicates with a real account.
       if (isolated || signal.aborted) return { state: 'unavailable' };
       if (!watching || !hasAuthFile || !client?.reusable()) {
@@ -151,7 +193,7 @@ export function createQuotaSource(home: string, isolated = false, bindingSalt: s
         client = openClient(cli, home, bindingSalt, () => onChange?.(true), desktop);
       }
       const active = client;
-      const result = await active.read(signal);
+      const result = await active.read(signal, detailed);
       if (!watching || !hasAuthFile || !active.reusable()) active.close();
       return result;
     },

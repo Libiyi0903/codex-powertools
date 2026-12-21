@@ -77,6 +77,90 @@ test('Unix seconds drive local reset clocks and exact seven-day pacing, no inven
   assert.deepEqual(readWindows(keyed({ ...short, resetsAt: now / 1000 }), now), { state: 'expired' });
 });
 
+const hour = 3_600_000;
+function weeklyPace(usedPercent: number, elapsed: number) {
+  const window = { ...week, usedPercent, resetsAt: (now + 7 * 24 * hour) / 1000 };
+  return model(window, undefined, now + elapsed).pace;
+}
+
+test('weekly pace separates actual remaining quota, daily budget and projected duration', () => {
+  const pace = weeklyPace(26, 18 * hour);
+  assert.ok(pace);
+  assert.equal(pace.quotaLabel, '74%');
+  assert.equal(pace.timeLabel, '89.3%');
+  assert.equal(pace.dayIndex, 1);
+  assert.equal(pace.status, 'fast');
+  assert.equal(pace.delta, -15.3);
+  assert.equal(pace.dailyBudget, 74 / 6.25);
+  assert.equal(pace.dailyUsed?.toFixed(2), '34.67');
+  assert.equal(pace.durationLabel, '2.1 天');
+  assert.equal(pace.projectedDaysLeft?.toFixed(1), '2.1');
+  assert.equal(pace.willLastUntilReset, false);
+  assert.equal(weeklyPace(26, 24 * hour)?.dayIndex, 2);
+});
+
+test('weekly estimates distinguish hours, minutes and a depleted secondary window', () => {
+  assert.equal(weeklyPace(75, 12 * hour)?.durationLabel, '4 小时');
+  assert.equal(weeklyPace(96, 12 * hour)?.durationLabel, '30 分钟');
+  assert.equal(weeklyPace(99.99, 12 * hour)?.durationLabel, '不足 1 分钟');
+  const empty = { ...short, usedPercent: 100 };
+  assert.equal(model(week, empty).pace?.otherDepleted, true);
+  assert.equal(model(week, empty, now + 3599000).pace?.otherDepleted, false);
+  assert.equal(model(week).pace?.otherDepleted, false);
+});
+
+test('balances and native rounded readings do not cross display or projection thresholds', () => {
+  assert.equal(model({ ...week, usedPercent: 80.01 }).items[0]?.percent, '<20%');
+  assert.equal(model({ ...week, usedPercent: 50.01 }).items[0]?.percent, '<50%');
+  assert.equal(model({ ...week, usedPercent: 1.99 }).items[0]?.percent, '>98%');
+  assert.equal(model({ ...week, usedPercent: 99.9 }).items[0]?.percent, '0.1%');
+  assert.equal(weeklyPace(1.9999999, 18 * hour)?.dailyUsed, null);
+  assert.notEqual(weeklyPace(99.9999999, 18 * hour)?.status, 'depleted');
+  assert.notEqual(weeklyPace(.0000004, 18 * hour)?.status, 'untouched');
+  const pace = (remaining: number) => describeQuota({ state: 'ready', checkedAt: now, mirrored: true,
+    windows: [{ minutes: 10080, remaining, rounded: true, resetsAt: week.resetsAt }] }, now).pace;
+  assert.equal(pace(98)?.uncertain, true);
+  assert.equal(pace(98)?.projectedDaysLeft, null);
+  assert.equal(pace(97)?.willLastUntilReset, true);
+});
+
+test('a projection needs six elapsed hours and at least 2% used, independent of display rounding', () => {
+  assert.equal(weeklyPace(0, 0)?.status, 'untouched');
+  assert.equal(weeklyPace(0, 36 * hour)?.projectedDaysLeft, null);
+  const early = weeklyPace(30, 6 * hour - 1);
+  assert.equal(early?.status, 'early');
+  assert.equal(early?.projectedDaysLeft, null);
+  assert.equal(weeklyPace(30, 6 * hour)?.status, 'fast');
+  assert.equal(weeklyPace(1.999, 6 * hour)?.projectedDaysLeft, null);
+  assert.equal(weeklyPace(2, 6 * hour)?.projectedDaysLeft, 12.25);
+  assert.equal(weeklyPace(2, 6 * hour)?.willLastUntilReset, true);
+});
+
+test('pace thresholds use percentage points before rounding and include an exact reset match', () => {
+  const midweek = 84 * hour;
+  assert.equal(weeklyPace(60, midweek)?.status, 'fast');
+  assert.equal(weeklyPace(59.99, midweek)?.status, 'steady');
+  assert.equal(weeklyPace(45, midweek)?.status, 'surplus');
+  assert.equal(weeklyPace(45.01, midweek)?.status, 'steady');
+  assert.equal(weeklyPace(50, midweek)?.willLastUntilReset, true);
+  assert.equal(weeklyPace(50.01, midweek)?.willLastUntilReset, false);
+});
+
+test('the final day uses the remaining balance, and exhausted or expired quota cannot last until reset', () => {
+  assert.equal(weeklyPace(90, 144 * hour)?.isFinalDay, false);
+  const final = weeklyPace(90, 156 * hour);
+  assert.equal(final?.isFinalDay, true);
+  assert.equal(final?.dayIndex, 7);
+  assert.equal(final?.dailyBudget, 10);
+  assert.equal(final?.willLastUntilReset, true);
+  const zero = weeklyPace(100, 168 * hour - 1);
+  assert.equal(zero?.status, 'depleted');
+  assert.equal(zero?.dailyBudget, 0);
+  assert.equal(zero?.projectedDaysLeft, 0);
+  assert.equal(zero?.willLastUntilReset, false);
+  assert.equal(weeklyPace(100, 168 * hour), null);
+});
+
 test('manual refresh keeps recent windows visible, coalesces and clears on an empty reply', async () => {
   const jobs: ReturnType<typeof Promise.withResolvers<QuotaResult>>[] = [];
   let clock = now;
@@ -151,7 +235,7 @@ test('a second login signal cannot erase the new desktop account while a manual 
   }, () => now);
   service.sample(); await flush();
   assert.deepEqual(service.sample(true), { ...ready(92), checkedAt: now, refreshing: true });
-  service.observe(true, undefined, 'B');
+  service.observe(true, undefined, { binding: 'B' });
   stamp = 'B';
   assert.deepEqual(service.sample(), { state: 'loading' });
   await flush();
@@ -333,6 +417,25 @@ test('unreadable identity invalidates retained data and a late success after shu
   service.clear();
 });
 
+test('a fresh desktop account and weekly reply recover the footer after independent identity failure', async () => {
+  const service = new QuotaService({
+    stamp: () => 'same',
+    async read() { return { state: 'identity' }; },
+  }, () => now);
+  service.sample(); await flush();
+  const owner = { binding: 'workspace', member: 'member' };
+  service.observe(false, { ...owner, pairedAt: now, primary: { ...week, usedPercent: 16 } }, owner);
+  const display = describeQuota(service.sample(), now);
+  assert.equal(display.items[0]?.remaining, 84, display.message);
+  assert.equal(service.tracker().personal.availableCount, null);
+  service.observe(false, { ...owner, pairedAt: now, primary: { ...week, usedPercent: 17 } });
+  assert.equal(describeQuota(service.sample(), now).items[0]?.remaining, 83);
+  service.observe(false, { ...owner, pairedAt: now, primary: { ...week, usedPercent: 10 } });
+  assert.equal(describeQuota(service.sample(), now).items[0]?.remaining, 83);
+  assert.equal(service.canMirror(), false);
+  service.clear();
+});
+
 test('complete desktop replies suppress independent reads until the feed goes silent', async () => {
   let clock = now, calls = 0;
   const service = new QuotaService({
@@ -378,7 +481,7 @@ test('a verified startup reply also suppresses early turn reads without a visibl
       return reply ? readWindows({ rateLimits: reply }, clock) : ready(34);
     },
   }, () => clock);
-  service.observe(false, { binding: 'A', primary: week, pairedAt: now }, 'A');
+  service.observe(false, { binding: 'A', primary: week, pairedAt: now }, { binding: 'A' });
   service.sample();
   await flush();
   clock += 31_000;
@@ -475,14 +578,14 @@ test('a fresh native pair can render during cold startup only, never across a lo
   }, () => now);
   const snapshot = { binding: 'A', primary: short, secondary: week, pairedAt: now };
   assert.equal(service.sample().state, 'loading');
-  service.observe(false, { ...snapshot, pairedAt: now - 20_000 }, 'A');
+  service.observe(false, { ...snapshot, pairedAt: now - 20_000 }, { binding: 'A' });
   assert.equal(service.sample().state, 'loading');
   service.observe(false, snapshot);
   assert.deepEqual(service.sample(), { ...readWindows(keyed(week, short), now), checkedAt: now, refreshing: true });
   assert.equal(snapshots[0]?.(), snapshot);
   service.observe(true);
   assert.equal(service.sample().state, 'loading');
-  service.observe(false, snapshot, 'A');
+  service.observe(false, snapshot, { binding: 'A' });
   assert.equal(service.sample().state, 'loading');
   assert.equal(snapshots[0]?.(), undefined);
   jobs[0]!.resolve(ready(96));
@@ -494,6 +597,40 @@ test('a fresh native pair can render during cold startup only, never across a lo
   service.clear();
 });
 
+test('a shared workspace never reuses a previous member’s balance, forecast or reset information', async () => {
+  const binding = 'team';
+  let member: string | undefined = 'first';
+  let clock = now, reads = 0;
+  const service = new QuotaService({
+    stamp: () => 'same', binding: () => binding,
+    async read() {
+      reads++;
+      return { ...readWindows(keyed(week), now), verified: { member, subject: 'subject-' + member } };
+    },
+  }, () => clock);
+  service.sample(); await flush();
+  assert.ok(describeQuota(service.current(), now).pace);
+  // A new window can be the first to report a different member, without
+  // having seen a local logout event or a credential file replacement.
+  service.observe(false, undefined, { binding, member: 'second' });
+  assert.equal(service.sample().state, 'loading');
+  await flush();
+  assert.deepEqual(service.current(), { state: 'identity' });
+  assert.equal(describeQuota(service.current(), now).pace, null);
+  assert.equal(service.tracker().personal.availableCount, null);
+  assert.equal(reads, 2);
+  member = undefined;
+  service.sample(true); await flush();
+  assert.equal(service.current().state, 'identity');
+  member = 'second';
+  clock += 3000;
+  service.sample(true); await flush();
+  assert.equal(service.current().state, 'ready');
+  assert.ok(describeQuota(service.current(), now).pace);
+  assert.equal(reads, 4);
+  service.clear();
+});
+
 test('a workspace conflict revokes the old connection and blocks mismatched fallback results', async () => {
   let binding = 'A';
   const service = new QuotaService({
@@ -501,7 +638,7 @@ test('a workspace conflict revokes the old connection and blocks mismatched fall
     async read() { return ready(84); },
   }, () => now);
   service.sample(); await flush();
-  service.observe(false, undefined, 'B');
+  service.observe(false, undefined, { binding: 'B' });
   assert.equal(service.sample().state, 'loading');
   await flush();
   assert.deepEqual(service.sample(), { state: 'identity' });
