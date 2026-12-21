@@ -36,7 +36,9 @@ async function run() {
   const radarTab = panel.getByRole('tab', { name: '重置雷达' });
   const openOverview = async () => {
     await entry.click();
-    assert.equal(await panel.getByRole('tab', { name:'概览' }).getAttribute('aria-selected'), 'true');
+    const overviewTab = panel.getByRole('tab', { name:'概览' });
+    assert.equal(await overviewTab.getAttribute('aria-selected'), 'true');
+    assert.equal(await overviewTab.evaluate(tab => getComputedStyle(tab).outlineStyle), 'none', 'pointer opening must not outline the selected tab');
     assert.equal(await panel.locator('.overview .cycle').isVisible(), true);
     assert.equal(await panel.locator('.radar').isVisible(), false);
   };

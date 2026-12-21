@@ -13,7 +13,7 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
   root.tabIndex = -1;
   root.setAttribute('role', 'region');
   root.setAttribute('aria-label', 'Powertools');
-  root.style.cssText = 'width:100%;height:100%;overscroll-behavior:contain';
+  root.style.cssText = 'width:100%;height:100%;overscroll-behavior:contain;outline:none';
   shadow.append(root);
 
   const button = document.createElement('button');
@@ -308,7 +308,9 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     host.hidden = false;
     host.style.display = 'block';
     onToggle(true);
-    (root.querySelector<HTMLElement>('[role=tab][aria-selected=true]') ?? root).focus({ preventScroll: true });
+    // 鼠标打开时聚焦页面容器，避免把选中的标签绘制成键盘焦点。
+    const selectedTab = event.detail === 0 ? root.querySelector<HTMLElement>('[role=tab][aria-selected=true]') : null;
+    (selectedTab ?? root).focus({ preventScroll: true });
     resize.observe(pane);
   }
 

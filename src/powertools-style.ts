@@ -71,11 +71,29 @@ a svg{width:13px;height:13px}
 .tile svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .brand .tile{width:34px;height:34px;border-radius:9px}
 .brand svg{width:19px;height:19px}
-.pill{display:inline-flex;align-items:center;border-radius:50px;background:var(--fill);border:1px solid var(--line);padding:2px;gap:2px}
+.pill{--pill-gap:2px;--pill-selection-shadow:0 1px 4px #10244818;--pill-motion:180ms cubic-bezier(.22,.61,.36,1);
+  display:inline-flex;align-items:center;
+  border-radius:50px;background:var(--fill);border:1px solid var(--line);padding:2px;gap:var(--pill-gap)}
 .pill button{height:27px;padding:0 11px;font-size:13px;border-radius:50px}
 .pill button:hover:not(:disabled){background:var(--line)}
-.pill button:is([aria-pressed=true],[aria-selected=true]){background:var(--paper);color:var(--accent);font-weight:500;box-shadow:0 1px 4px #10244818}
+.pill button:is([aria-pressed=true],[aria-selected=true]){background:var(--paper);color:var(--accent);font-weight:500;box-shadow:var(--pill-selection-shadow)}
 .tabs button{height:29px;padding-inline:15px;font-size:14px}
+@supports (anchor-scope:--overview-tab) and (left:anchor(--overview-tab left)){
+  .tabs{position:relative;isolation:isolate;anchor-scope:--overview-tab,--radar-tab}
+  .tabs button:first-child{anchor-name:--overview-tab}
+  .tabs button:last-child{anchor-name:--radar-tab}
+  /* 两个标签宽度不同，底片的左右边缘分别对齐目标按钮。 */
+  .tabs::after{content:"";position:absolute;inset-block:2px;z-index:-1;pointer-events:none;
+    border-radius:inherit;background:var(--paper);box-shadow:var(--pill-selection-shadow);
+    left:anchor(--overview-tab left);right:anchor(--overview-tab right)}
+  .tabs:has(>button:last-child[aria-selected=true])::after{
+    left:anchor(--radar-tab left);right:anchor(--radar-tab right)
+  }
+  .pill.tabs button[aria-selected=true]{background:transparent;box-shadow:none}
+  @media (prefers-reduced-motion:no-preference){
+    .tabs::after{transition:left var(--pill-motion),right var(--pill-motion)}
+  }
+}
 .round{border-radius:50%;width:31px;height:31px;color:var(--muted);padding:0;background:none}
 .scroll{flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:9px 36px 44px}
 .overview,.radar,.stats,.metrics{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
@@ -179,9 +197,17 @@ a svg{width:13px;height:13px}
 .daily-grid .day-cell:hover:not(:disabled){outline:1.5px solid var(--accent)}
 .usage-heat{padding:16px 20px 18px;border-radius:14px}
 .usage-heat h2{font:500 16px/1.4 var(--face)}
-.usage-heat .pill{background:color-mix(in srgb,var(--ink) 2%,var(--paper))}
+.usage-heat .pill{display:inline-grid;grid-template-columns:repeat(3,1fr);position:relative;isolation:isolate}
+.usage-heat .pill::before{content:"";position:absolute;grid-area:1/1/2/2;inset:0;z-index:-1;pointer-events:none;
+  border-radius:inherit;background:var(--paper);box-shadow:var(--pill-selection-shadow);
+  translate:calc(var(--selection-index,0) * (100% + var(--pill-gap))) 0}
+.usage-heat .pill:has(>button:nth-child(2)[aria-pressed=true]){--selection-index:1}
+.usage-heat .pill:has(>button:nth-child(3)[aria-pressed=true]){--selection-index:2}
 .usage-heat .pill button{height:29px;font-size:14px}
-.usage-heat .pill button[aria-pressed=true]{background:var(--line);box-shadow:none;color:var(--ink)}
+.usage-heat .pill button[aria-pressed=true]{background:transparent;box-shadow:none}
+@media (prefers-reduced-motion:no-preference){
+  .usage-heat .pill::before{transition:translate var(--pill-motion)}
+}
 .heat-body{position:relative}
 .local-heat{display:grid;grid-template-rows:repeat(7,1fr);grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);
   gap:clamp(1px,calc(.48cqw - .75px),4px);aspect-ratio:53/7;width:100%;
@@ -380,5 +406,9 @@ button.cell[data-kind]:hover{background:var(--ink)}
   .card h2.fill{flex-basis:100%}
   .brand{font-size:16px}
 }
-@media (forced-colors:active){.dot{fill:CanvasText}.pill button[aria-selected=true]{outline:2px solid}}
+@media (forced-colors:active){
+  .dot{fill:CanvasText}
+  .pill button[aria-selected=true]{outline:2px solid}
+  .usage-heat .pill::before{outline:1px solid Highlight;outline-offset:-1px}
+}
 `;
