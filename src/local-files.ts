@@ -1,0 +1,188 @@
+import { closeSync, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
+import { createZstdDecompress } from 'node:zlib';
+import { pipeline } from 'node:stream/promises';
+import type { LocalResponse } from './local-types.ts';
+
+export type Creator = { account: string; user: string };
+type RecordLocation = { id: string; at: number; endByte: number };
+export type UsageRow = Omit<LocalResponse, 'guardian' | 'compaction'> & RecordLocation & { turn: string };
+type Terminal = { at: number; endByte: number; status: 'completed' | 'failed' | 'interrupted' };
+type FileRows = {
+  started: Set<string>;
+  ended: Map<string, Terminal | null>;
+  invalidUsage: RecordLocation[];
+  rows: UsageRow[]; guardians: Set<string>; compactions: Set<string>; partial: boolean; bytes: number;
+};
+type Parsed = FileRows & { stamp: string; thread: string; account: string; user: string };
+
+const lineLimit = 16 * 1024 * 1024;
+const chunkSize = 256 * 1024;
+function id(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 192 && !/\s/.test(value);
+}
+function natural(n: unknown): n is number {
+  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+}
+function object(x: unknown) {
+  return x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : undefined;
+}
+
+// These are model identifiers, never an agent name, command or configuration dump.
+function modelName(x: unknown) {
+  return typeof x === 'string' && /^(?:gpt-|o[1-9]|codex-)[a-z0-9.-]{0,60}$/i.test(x) ? x : null;
+}
+
+function parser(thread: string, creator: Creator) {
+  const data: FileRows = { rows: [], invalidUsage: [], started: new Set(), ended: new Map(), guardians: new Set(),
+    compactions: new Set(), partial: false, bytes: 0 };
+  let first = true, child = false;
+  function line(bytes: Buffer, endByte: number) {
+    // Avoid materializing messages, commands and embedded images in the common wire format.
+    if (!first) {
+      const prefix = bytes.toString('utf8', 0, 220);
+      const type = /"type"\s*:\s*"([^"]+)"/.exec(prefix)?.[1];
+      if (type && !['token_usage_record', 'event_msg', 'compacted'].includes(type)) return;
+      if (type === 'event_msg') {
+        const event = /"payload"\s*:\s*\{\s*"type"\s*:\s*"([^"]+)"/.exec(prefix)?.[1];
+        if (event && !['raw_response_completed', 'task_started', 'task_complete', 'turn_aborted'].includes(event)) return;
+      }
+    }
+    let row;
+    try { row = object(JSON.parse(bytes.toString('utf8'))); }
+    catch {
+      if (first) throw new Error('Invalid header');
+      data.partial = true;
+      return;
+    }
+    const p = object(row?.payload);
+    if (first) {
+      if (row?.type !== 'session_meta' || p?.id !== thread ||
+          p.creator_user_id !== creator.user || p.creator_account_id !== creator.account) {
+        throw new Error('Unverified creator');
+      }
+      if (p.account_scoped !== true) throw new UnscopedFile();
+      first = false;
+      child = !!p.parent_thread_id || !!object(p.source)?.subagent;
+      return;
+    }
+    if (!p) return;
+    if (row?.type === 'compacted') {
+      if (id(p.compaction_response_id)) data.compactions.add(p.compaction_response_id);
+      return; // latest_token_usage_record repeats an earlier row.
+    }
+    if (row?.type === 'event_msg' && p.type === 'raw_response_completed' && object(p.guardian) && id(p.response_id)) {
+      data.guardians.add(p.response_id);
+      return;
+    }
+    if (row?.type === 'event_msg' && p.type === 'task_started' && id(p.turn_id)) {
+      data.started.add(p.turn_id);
+      return;
+    }
+    const at = typeof row?.timestamp === 'string' ? Date.parse(row.timestamp) : NaN;
+    if (row?.type === 'event_msg' && (p.type === 'task_complete' || p.type === 'turn_aborted')) {
+      if (!id(p.turn_id) || !Number.isFinite(at)) { data.partial = true; return; }
+      const status = p.type === 'turn_aborted' ? 'interrupted' : p.error == null ? 'completed' : 'failed';
+      const previous = data.ended.get(p.turn_id);
+      if (previous === undefined) data.ended.set(p.turn_id, { status, at, endByte });
+      else if (previous?.status !== status || previous.at !== at) data.ended.set(p.turn_id, null);
+      return;
+    }
+    if (row?.type !== 'token_usage_record') return;
+    if (p.thread_id !== thread || !id(p.response_id) || !Number.isFinite(at)) {
+      data.partial = true;
+      return;
+    }
+    const u = object(p.usage);
+    if (!id(p.turn_id) || !u ||
+        !natural(u.input_tokens) || !natural(u.output_tokens) || !natural(u.cached_input_tokens) ||
+        u.cached_input_tokens > u.input_tokens || !Number.isSafeInteger(u.input_tokens + u.output_tokens) ||
+        (u.total_tokens != null && u.total_tokens !== u.input_tokens + u.output_tokens)) {
+      data.invalidUsage.push({ id: p.response_id, at, endByte });
+      return;
+    }
+    data.rows.push({ id: p.response_id, turn: p.turn_id, at, endByte, model: modelName(p.model), child,
+      input: u.input_tokens, cache: u.cached_input_tokens, output: u.output_tokens,
+      writes: natural(u.cache_write_input_tokens) ? u.cache_write_input_tokens : null });
+  }
+  let pieces: Buffer[] = [], length = 0;
+  function consume(chunk: Buffer) {
+    data.bytes += chunk.length;
+    for (let pos = 0; pos < chunk.length;) {
+      const end = chunk.indexOf(10, pos);
+      const bytes = chunk.subarray(pos, end === -1 ? chunk.length : end);
+      length += bytes.length;
+      if (length > lineLimit) {
+        if (first) throw new Error('Oversized metadata');
+        data.partial = true;
+      } else if (end === -1) pieces.push(Buffer.from(bytes));
+      else if (length) line(pieces.length ? Buffer.concat([...pieces, bytes], length) : bytes,
+        data.bytes - chunk.length + end + 1);
+      if (end === -1) break;
+      pos = end + 1;
+      length = 0;
+      pieces = [];
+    }
+  }
+  return { consume, finish() {
+    if (first) throw new Error('Missing metadata');
+    data.partial ||= length !== 0;
+    return data;
+  } };
+}
+
+export class UnscopedFile extends Error {}
+
+// An unchanged file contributes its own rows exactly once. Replace the entire
+// contribution on append, rewrite, inode change or truncation. No on-disk cache.
+export class RolloutCache {
+  readonly #files = new Map<string, Parsed>();
+  readonly #buffer = Buffer.allocUnsafe(chunkSize);
+
+  retain(keep: Set<string>) {
+    for (const key of this.#files.keys()) if (!keep.has(key)) this.#files.delete(key);
+  }
+
+  async read(path: string, thread: string, creator: Creator): Promise<FileRows> {
+    const stat = statSync(path, { bigint: true });
+    if (!stat.isFile() || !stat.size || !Number.isSafeInteger(Number(stat.size))) throw new Error('Invalid file');
+    const stamp = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/');
+    const cached = this.#files.get(path);
+    if (cached?.stamp === stamp && cached.thread === thread && cached.user === creator.user &&
+        cached.account === creator.account) return cached;
+    this.#files.delete(path);
+    if (realpathSync.native(path) !== path) throw new Error('Unexpected rollout path');
+    const fd = openSync(path, 'r');
+    try {
+      const before = fstatSync(fd, { bigint: true });
+      if (before.dev !== stat.dev || before.ino !== stat.ino || before.size !== stat.size) throw new Error('File replaced');
+      const reader = parser(thread, creator);
+      const size = Number(stat.size);
+      function* chunks(buffer?: Buffer) {
+        for (let pos = 0; pos < size;) {
+          // zstd can retain the chunk asynchronously. Only synchronous parsing
+          // can share a reusable read buffer.
+          const bytes = buffer ?? Buffer.allocUnsafe(chunkSize);
+          const n = readSync(fd, bytes, 0, Math.min(chunkSize, size - pos), pos);
+          if (!n) throw new Error('Rollout truncated');
+          yield bytes.subarray(0, n);
+          pos += n;
+        }
+      }
+      if (path.endsWith('.zst')) {
+        await pipeline(chunks(), createZstdDecompress({ chunkSize }), async stream => {
+          for await (const bytes of stream) reader.consume(bytes);
+        });
+      } else {
+        for (const chunk of chunks(this.#buffer)) reader.consume(chunk);
+      }
+      const result = reader.finish();
+      const after = fstatSync(fd, { bigint: true });
+      if (after.size < stat.size || (after.size === stat.size && after.mtimeNs !== stat.mtimeNs)) {
+        throw new Error('Rollout changed');
+      }
+      if (after.size === stat.size) this.#files.set(path, { ...result, stamp, thread, ...creator });
+      else result.partial = true;
+      return result;
+    } finally { closeSync(fd); }
+  }
+}
