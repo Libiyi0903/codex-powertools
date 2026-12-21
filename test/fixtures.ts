@@ -24,25 +24,51 @@ export function exampleRows() {
     event('item_completed', { turn_id, item: { type: 'UserMessage', id: 'u' + i }, completed_at_ms: time });
     if (i === 4) {
       content('message', { role: 'developer', content: 'a'.repeat(4 * 18240) });
+      content('message', { role: 'developer', content: '<tools>\n' + 't'.repeat(1800) +
+        '\n- mcp__example: ' + 'm'.repeat(760) + '\n</tools>' });
+      content('additional_tools', { tools: [
+        { name: 'functions', tools: [{ name: 'sample', description: 'f'.repeat(14600) }] },
+        { name: 'collaboration', tools: [{ name: 'example', description: 's'.repeat(2200) }] },
+        { name: 'mcp__example', tools: [{ name: 'lookup', description: 'm'.repeat(1900) }] },
+      ] });
+      content('message', { role: 'developer', content: '<skills_instructions>\n- Local: (file: /local/SKILL.md)\n' +
+        '- Example: ' + 'p'.repeat(1400) + ' (file: /plugins/cache/example/SKILL.md)\n</skills_instructions>' });
+      content('message', { role: 'user', content: '# AGENTS.md instructions\n<INSTRUCTIONS>\n' +
+        'r'.repeat(1200) + '\n</INSTRUCTIONS>' });
+      content('message', { role: 'user', content: '<environment_context>' + 'e'.repeat(740) + '</environment_context>' });
+      content('agent_message', { content: [{ type: 'input_text', text: 's'.repeat(3200) }] });
       content('message', { role: 'user', content: 'b'.repeat(4 * 32400) });
       content('message', { role: 'user', content: '<skill>' + 'e'.repeat(4 * 6400) + '</skill>' });
-      content('function_call', { arguments: 'c'.repeat(4 * 9650) });
-      content('function_call_output', { output: 'd'.repeat(4 * 48320) });
+      content('message', { role: 'assistant', content: 'a'.repeat(4 * 3200) });
+      content('function_call', { call_id: 'call-1', arguments: 'c'.repeat(4 * 9650) });
+      content('custom_tool_call', { call_id: 'call-2', input: '' });
     }
     event('item_completed', { turn_id, item: { type: 'AgentMessage', id: 'a' + i },
       started_at_ms: time + 1650, completed_at_ms: time + 5650, content_token_count: speed * 4 });
-    const input = 6400 + i * 8750;
+    const input = i === speeds.length - 1 ? 138244 : 6400 + i * 8750;
     const hit = Math.floor(input * ratios[i]! / 100);
     const output = i === speeds.length - 1 ? 594 : speed * 9;
     inputs += input;
     cached += hit;
     outputs += output;
-    event('token_count', { info: {
-      model_context_window: 258400,
-      last_token_usage: { input_tokens: input, output_tokens: output, cached_input_tokens: hit, total_tokens: input + output },
-      total_token_usage: { input_tokens: inputs, output_tokens: outputs, cached_input_tokens: cached, total_tokens: inputs + outputs },
-    } });
-    event('task_complete', { turn_id, time_to_first_token_ms: 831 });
+    const usage = { input_tokens: input, output_tokens: output, cached_input_tokens: hit, total_tokens: input + output };
+    const total = { input_tokens: inputs, output_tokens: outputs, cached_input_tokens: cached, total_tokens: inputs + outputs };
+    const record = { type: 'token_usage_record', payload: {
+      turn_id, response_id: 'response-' + i, model: 'gpt-6', usage, thread_token_usage: total,
+    } };
+    rows.push(record);
+    if (i === 4) rows.push(record); // A repeated response and its desktop counter still describe one response.
+    event('token_count', { info: { model_context_window: 258400, last_token_usage: usage, total_token_usage: total } });
+    if (i === 4) {
+      // The two commands overlap for one second. Together they occupy 3.5 seconds.
+      event('item_completed', { turn_id, item: { type: 'CommandExecution', id: 'call-1' },
+        started_at_ms: time + 6000, completed_at_ms: time + 8500 });
+      event('item_completed', { turn_id, item: { type: 'CommandExecution', id: 'call-2' },
+        started_at_ms: time + 7500, completed_at_ms: time + 9500 });
+      content('function_call_output', { call_id: 'call-1', output: 'd'.repeat(4 * 48320) });
+      content('custom_tool_call_output', { call_id: 'call-2', output: '' });
+    }
+    event('task_complete', { turn_id, time_to_first_token_ms: 531 + i * 20 });
   }
   return rows;
 }

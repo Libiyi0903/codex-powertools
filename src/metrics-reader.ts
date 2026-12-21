@@ -44,6 +44,10 @@ export class MetricsReader {
     return { ...state, generation: this.#generation };
   }
 
+  matchesTurn(id: string) {
+    return this.#readSize === this.#offset && !this.#draining && this.#accumulator.matchesTurn(id);
+  }
+
   async isCurrent() {
     const path = this.workspace.rollout;
     try {

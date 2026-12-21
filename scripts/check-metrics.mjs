@@ -31,10 +31,11 @@ async function verify() {
     const stable = JSON.stringify(await reader.read()) === JSON.stringify(m);
     const after = await stat(workspace.rollout);
     if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ino !== after.ino) continue;
-    if (ref.last?.total_tokens == null || !ref.total || !ref.windowTokens) throw new Error('No native usage');
+    if (ref.last?.input_tokens == null || !ref.total || !ref.windowTokens) throw new Error('No native usage');
+    const parts = Object.values(m.breakdown ?? {});
     const checks = {
       window: m.window === ref.windowTokens,
-      used: m.used === Math.min(ref.last.total_tokens, ref.windowTokens),
+      used: m.used === Math.min(ref.last.input_tokens, ref.windowTokens),
       input: m.last?.input === ref.last.input_tokens,
       cached: m.last?.cached === ref.last.cached_input_tokens,
       output: m.last?.output === ref.last.output_tokens,
@@ -46,7 +47,8 @@ async function verify() {
       turns: m.turns === ref.finishedTurns,
       firstToken: m.firstTokenMs === ref.latestCompletedTurnTtftMs,
       speed: (m.speed === null ? null : Math.round(m.speed * 100) / 100) === ref.latestTimedMessageApproxTps,
-      breakdown: !m.breakdown || Object.values(m.breakdown).reduce((a, b) => a + b, 0) === m.used,
+      breakdown: parts.reduce((a, b) => a + b, 0) === m.used,
+      categories: parts.length === (m.used ? 9 : 0) && parts.every(v => Number.isSafeInteger(v) && v >= 0),
       stable,
     };
     const failed = Object.keys(checks).filter(name => !checks[name]);

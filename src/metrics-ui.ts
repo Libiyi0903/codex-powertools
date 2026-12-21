@@ -30,34 +30,56 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
   }
   const icon = () => svg('svg', { viewBox: '0 0 18 18', width: 16, height: 16, fill: 'none',
     stroke: 'currentColor', 'stroke-width': 1.65, 'stroke-linecap': 'round', 'aria-hidden': 'true' });
-  const dot = (color: string) => {
-    const d = html('i', 'dot');
-    d.style.color = 'var(--' + color + ')';
-    return d;
+  const dot = (color: string, width: number, height: number, rx: number) => {
+    const mark = svg('svg', { class: 'dot', width, height, viewBox: `0 0 ${width} ${height}`, 'aria-hidden': 'true' });
+    mark.append(svg('rect', { width, height, rx, fill: 'var(--' + color + ')' }));
+    return mark;
   };
   const field = (name: string) => html('span', 'field', name);
   const row = (name: string, value: string) => box('row', field(name), html('b', 'number', value));
-  const tile = (name: string, value: string) => box('tile', field(name), html('b', '', value));
   const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 });
+  const compactTokens = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSignificantDigits: 3 });
   const fmt = (n?: number | null) => n == null ? '—' : number.format(n);
+  function tokenAmount(tag: 'span' | 'b', cls: string, tokens?: number | null) {
+    const amount = html(tag, cls, tokens == null ? '—' : compactTokens.format(tokens));
+    if (tokens != null) amount.title = fmt(tokens) + ' Token';
+    return amount;
+  }
+  type TokenField = [cls: string, tokens: number | null | undefined];
+  function tokenPair(label: string, left: TokenField, right: TokenField) {
+    const values = html('b', 'number');
+    values.append(tokenAmount('span', ...left), ' / ', tokenAmount('span', ...right));
+    return box('row', field(label), values);
+  }
   const pct = (n?: number | null) => n == null ? '—' : n > 0 && n < 0.1 ? '<0.1%' :
     n < 100 && n > 99.9 ? '>99.9%' : Number(n.toFixed(1)) + '%';
   const speedValue = (n: number) => n < 0.1 ? '<0.1' : n.toFixed(1);
   const rate = (n?: number | null) => n == null ? '—' : '≈' + speedValue(n);
+  const tps = (n: number | null) => n === null ? '—' : rate(n) + ' tok/s';
   const ms = (n: number | null) => n === null ? '—' : n < 1000 ? n + ' ms' : (n / 1000).toFixed(2) + ' 秒';
+  function duration(n: number | null) {
+    if (n === null || n < 60000) return ms(n);
+    const seconds = Math.round(n / 1000);
+    return fmt(Math.floor(seconds / 60)) + ' 分 ' + (seconds % 60) + ' 秒';
+  }
   const ratio = (usage: Metrics['last']) => usage?.input && usage.cached !== null ? usage.cached * 100 / usage.input : null;
   const percent = (m: Metrics | null) => m?.window && m.used !== null ? m.used * 100 / m.window : null;
-  const ringColor = (p: number | null) => p === null ? 'dim' : p >= 90 ? 'low' : p >= 75 ? 'ochre' : 'blue';
+  const contextTone = (p: number) => p >= 95 ? 'critical' : p >= 80 ? 'warning' : 'neutral';
 
   const ring = icon();
-  const arc = svg('circle', { cx: 9, cy: 9, r: 6.8, pathLength: 100, transform: 'rotate(-90 9 9)', 'stroke-width': 2.3 });
-  ring.append(svg('circle', { cx: 9, cy: 9, r: 6.8, opacity: 0.26, 'stroke-width': 2.3 }), arc);
-  const gauge = icon();
-  gauge.append(svg('circle', { cx: 9, cy: 9, r: 7.1 }),
-    svg('path', { d: 'M3.9 8a5.2 5.2 0 0 1 8.5-2.8', opacity: .35 }),
-    svg('path', { d: 'M9 9.5l4.1-3.2' }), svg('circle', { cx: 9, cy: 9.5, r: .7, fill: 'currentColor' }));
+  const circle = { cx: 9, cy: 9, r: 6.5, 'stroke-width': 2 };
+  const arc = svg('circle', { ...circle, pathLength: 100, transform: 'rotate(-90 9 9)', 'stroke-linecap': 'butt' });
+  ring.append(svg('circle', { ...circle, opacity: .2 }), arc);
+  const gauge = svg('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none',
+    stroke: 'currentColor', 'stroke-linecap': 'round', 'aria-hidden': 'true' });
+  const needle = svg('line', { x1: 12, y1: 12.2, x2: 12, y2: 6.4, 'stroke-width': 2 });
+  gauge.append(svg('circle', { cx: 12, cy: 12, r: 9.1, 'stroke-width': 2.15 }),
+    svg('path', { d: 'M7.7 16.3a6.1 6.1 0 1 1 8.6 0', 'stroke-width': 1.55, opacity: .35 }),
+    needle, svg('circle', { cx: 12, cy: 12.2, r: 1.5, fill: 'currentColor', stroke: 'none' }));
   const context = html('button', 'chip'), speed = html('button', 'chip');
   const contextText = html('span'), speedText = html('span');
+  // Speed is identified by its green dial. Only the needle tracks the rate.
+  speed.dataset.tone = 'healthy';
   context.append(ring, contextText);
   speed.append(gauge, speedText);
   const quota = createQuota(describe, refreshQuota);
@@ -81,7 +103,7 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
   cross.append(svg('path', { d: 'M5 5l8 8M13 5l-8 8' }));
   close.append(cross);
   const main = box('main');
-  panel.append(box('header', title, badge, close), main);
+  panel.append(box('header', title, badge, quota.refresh, close), main);
   shadow.append(html('style', '', css), bar, panel);
   let active: HTMLButtonElement | null = null;
   let value: MetricsView = 'loading';
@@ -90,46 +112,65 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
   function details(body: string) {
     const how = html('details');
     how.open = expanded;
-    how.append(html('summary', '', '统计口径'), box('note', body));
+    const summary = html('summary', '', '统计口径');
+    const arrow = svg('svg', { width: 7, height: 8, viewBox: '0 0 7 8', 'aria-hidden': 'true' });
+    arrow.append(svg('path', { d: 'M0 0.4 6.3 4 0 7.6Z', fill: 'currentColor' }));
+    summary.prepend(arrow);
+    how.append(summary, box('note', body));
     how.addEventListener('toggle', () => { if (how.isConnected) { expanded = how.open; locate(); } });
     return how;
   }
 
-  function chart(points: Trend[]) {
-    const block = box('section');
-    block.append(box('barhead', html('b', '', points.length ? '最近 ' + points.length + ' 个回复片段' : '近期趋势'),
-      box('legend', box('pair', dot('blue'), '速度'), box('pair', dot('mint'), '缓存'))));
-    if (!points.some(p => p.speed !== null || p.cache !== null)) {
-      block.append(box('empty', '等待带计时或用量的回复片段'));
-      return block;
-    }
-    const top = Math.max(10, Math.ceil(Math.max(...points.map(p => p.speed ?? 0)) / 10) * 10);
+  function chart(points: Trend[], average: number | null) {
+    const caption = html('span');
+    const block = box('spark', box('spark-line', caption, html('span', '', '均值 ' + tps(average))));
+    if (!points.length) return box('empty', '暂无计时片段');
+    const speeds = points.map(p => p.speed);
+    const top = Math.max(...speeds) * 1.08;
+    const base = Math.min(...speeds) * .72;
     const area = box('chart');
-    const plot = svg('svg', { viewBox: '0 0 300 80', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
-    const x = (i: number) => points.length === 1 ? 150 : 4 + i * 292 / (points.length - 1);
-    for (const y of [5, 40, 75]) plot.append(svg('path', { d: 'M4 ' + y + 'h292',
-      stroke: 'var(--line)', 'stroke-dasharray': y === 40 ? '3 4' : 'none' }));
-    const guide = svg('line', { y1: 3, y2: 77, stroke: 'var(--dim)', 'stroke-dasharray': '2 2' });
+    const plot = svg('svg', { viewBox: '0 0 256 60', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+    const x = (i: number) => points.length === 1 ? 128 : 5 + i * 246 / (points.length - 1);
+    const speedY = (v: number) => 55 - 50 * (v - base) / (top - base);
+    const gradient = svg('linearGradient', { id: 'speed-fill', x2: 0, y2: 1 });
+    for (const offset of [0, 1]) gradient.append(svg('stop', {
+      offset, 'stop-color': 'var(--speed-line)', 'stop-opacity': offset ? 0 : .19,
+    }));
+    plot.append(gradient);
+    if (average !== null) plot.append(svg('path', { d: 'M5 ' + speedY(average) + 'h246',
+      stroke: 'var(--dim)', 'stroke-dasharray': '3 3' }));
+    const guide = svg('line', { y1: 3, y2: 57, stroke: 'var(--dim)', 'stroke-dasharray': '2 2' });
     plot.append(guide);
     const marks: SVGCircleElement[] = [];
-    for (const key of ['cache', 'speed'] as const) {
-      const color = key === 'speed' ? 'var(--blue)' : 'var(--mint)';
-      const scale = key === 'speed' ? top : 100;
-      let data = '', gap = true;
+    for (const key of ['speed', 'cache'] as const) {
+      const color = key === 'speed' ? 'var(--speed-line)' : 'var(--cache-line)';
+      let data = '', previous: number | null = null;
       points.forEach((p, i) => {
         const sample = p[key];
-        if (sample === null) { gap = true; return; }
-        const y = 75 - 70 * sample / scale;
-        data += (gap ? 'M' : 'L') + x(i) + ' ' + y;
-        gap = false;
-        const point = svg('circle', { cx: x(i), cy: y, fill: color, r: 1.8, 'data-idx': i });
+        if (sample === null) { previous = null; return; }
+        const y = key === 'speed' ? speedY(sample) : 55 - sample / 2;
+        // Horizontal control points keep the curve within each pair of readings.
+        const mid = (x(i - 1) + x(i)) / 2;
+        data += (previous === null ? 'M' : 'C' + mid + ' ' + previous + ' ' + mid + ' ' + y + ' ') + x(i) + ' ' + y;
+        previous = y;
+        const point = svg('circle', { cx: x(i), cy: y, fill: color, 'data-idx': i });
+        if (key === 'cache' && points[i - 1]?.cache == null && points[i + 1]?.cache == null) {
+          point.setAttribute('data-isolated', '');
+        }
         marks.push(point);
       });
-      plot.append(svg('path', { d: data, stroke: color, 'stroke-width': 1.9, 'stroke-linejoin': 'round',
+      if (key === 'speed' && points.length > 1) plot.append(svg('path', {
+        d: data + 'V59H5Z', fill: 'url(#speed-fill)',
+      }));
+      plot.append(svg('path', { d: data, stroke: color, 'stroke-width': key === 'speed' ? 2 : 1.6,
         'stroke-linecap': 'round', fill: 'none', 'vector-effect': 'non-scaling-stroke' }));
     }
     plot.append(...marks);
-    const output = box('chart-value');
+    const speedLabel = html('span'), hitLabel = html('span'), count = html('span'), latency = html('span');
+    const output = box('chart-value',
+      box('spark-line legend', box('pair', dot('speed-line', 10, 3, 1.5), speedLabel),
+        box('pair', dot('cache-line', 10, 3, 1.5), hitLabel)),
+      box('spark-line spark-foot', count, latency));
     area.tabIndex = 0;
     area.setAttribute('role', 'slider');
     area.setAttribute('aria-label', '回复片段，左右方向键查看');
@@ -142,16 +183,20 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
       selected = i;
       guide.setAttribute('x1', String(x(i)));
       guide.setAttribute('x2', String(x(i)));
-      marks.forEach(p => p.setAttribute('r', Number(p.dataset.idx) === i ? '3.3' : '1.8'));
+      guide.setAttribute('visibility', i === points.length - 1 ? 'hidden' : 'visible');
+      marks.forEach(p => p.setAttribute('r', Number(p.dataset.idx) === i ? '3.2' : p.hasAttribute('data-isolated') ? '2' : '0'));
       const p = points[i]!;
-      output.textContent = (i === points.length - 1 ? '最近' : '第 ' + (i + 1) + ' 段') +
-        '　' + rate(p.speed) + ' tok/s　·　缓存 ' + pct(p.cache);
+      caption.textContent = i === points.length - 1 ? '近 ' + points.length + ' 段' : '第 ' + (i + 1) + ' 段';
+      speedLabel.textContent = '速度 ' + tps(p.speed);
+      hitLabel.textContent = '缓存 ' + pct(p.cache);
+      count.textContent = '输出 ' + fmt(p.output);
+      latency.textContent = '本轮首 Token ' + ms(p.turnFirstTokenMs);
       area.setAttribute('aria-valuenow', String(i + 1));
-      area.setAttribute('aria-valuetext', output.textContent);
+      area.setAttribute('aria-valuetext', [speedLabel, hitLabel, count, latency].map(el => el.textContent).join('，'));
     }
     area.addEventListener('pointermove', event => {
       const b = plot.getBoundingClientRect();
-      if (b.width) show(Math.round(((event.clientX - b.left) / b.width * 300 - 4) / 292 * (points.length - 1)));
+      if (b.width) show(Math.round(((event.clientX - b.left) / b.width * 256 - 5) / 246 * (points.length - 1)));
     });
     area.addEventListener('pointerleave', () => show(points.length - 1));
     area.addEventListener('keydown', e => {
@@ -160,86 +205,119 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
       e.stopPropagation();
       show(e.key === 'Home' ? 0 : e.key === 'End' ? points.length - 1 : selected + (e.key === 'ArrowLeft' ? -1 : 1));
     });
-    area.append(box('axis', html('span', '', top + ' tok/s'), html('span', '', '100%')), plot,
-      box('axis', html('span', '', '0'), html('span', '', '0%')));
+    area.append(plot);
     show(points.length - 1);
     block.append(area, output);
     return block;
   }
 
+  const groups: [keyof NonNullable<Metrics['breakdown']>, string][] = [
+    ['messages', '消息'], ['prompt', '系统提示'], ['tools', '系统工具'],
+    ['agents', '子智能体'], ['skills', '技能'], ['plugins', '插件'],
+    ['unknown', '其他及未分类'], ['mcp', 'MCP 工具'], ['rules', '规则'],
+  ];
   function showContext(m: Metrics) {
-    const usagePercent = percent(m), used = m.used;
-    const meter = box('track meter');
-    if (usagePercent !== null) {
-      const fill = html('i');
-      fill.style.cssText = 'background:var(--' + ringColor(usagePercent) + ');width:' + usagePercent + '%';
-      if (usagePercent > 0) meter.append(fill);
-    }
-    main.append(box('hero', box('', box('major', pct(usagePercent)), field('上下文已用')),
-      box('align', html('strong', '', fmt(used) + ' / ' + fmt(m.window) + ' tokens'),
-        box('muted', '剩余 ' + fmt(used !== null && m.window ? m.window - used : null)))), meter);
-    if (m.breakdown && used) {
-      const track = box('track'), rows = box('rows');
-      for (const [key, name, color] of [
-        ['dialogue', '对话', 'blue'], ['instructions', '指令与工具定义', 'sky'], ['skills', '技能说明', 'purple'],
-        ['calls', '工具调用', 'ochre'], ['results', '工具结果', 'mint'], ['unknown', '未分类', 'dim'],
-      ] as const) {
-        const tokens = m.breakdown[key];
-        const portion = tokens / used * 100;
-        if (tokens) {
-          const piece = html('i');
-          piece.style.cssText = 'flex:' + tokens + ' 1 0%;background:var(--' + color + ')';
-          track.append(piece);
+    const { used, window: capacity, breakdown: parts, last: u } = m;
+    if (!capacity || used === null) return;
+    const track = box('ctx-track'), rows = box('ctx-rows');
+    const totals = html('span', 'ctx-totals', compactTokens.format(used) + ' / ' + compactTokens.format(capacity));
+    totals.title = fmt(used) + ' / ' + fmt(capacity) + ' Token';
+    main.append(box('ctx-heading', html('strong', '', '已使用 ' + pct(percent(m))), totals), track, rows);
+
+    function addLine(parent: HTMLElement, name: string, tokens: number | null, total: number,
+        key: string, bar: HTMLElement) {
+      const line = box('ctx-row');
+      line.dataset.group = key;
+      const label = html('span', 'ctx-label');
+      const color = 'ctx-' + key;
+      label.append(dot(color, 8, 8, parent === cache ? 4 : 3), name);
+      if (tokens && total) {
+        const piece = html('i');
+        piece.style.background = 'var(--' + color + ')';
+        piece.style.width = tokens / total * 100 + '%';
+        bar.append(piece);
+        function highlight(on: boolean) {
+          piece.classList.toggle('highlight', on);
+          line.classList.toggle('highlight', on);
         }
-        rows.append(box('row', box('field', dot(color), name), html('span', 'number', '≈' + fmt(tokens)),
-          html('span', 'share', pct(portion))));
+        for (const target of [line, piece]) {
+          target.addEventListener('mouseenter', () => highlight(true));
+          target.addEventListener('mouseleave', () => highlight(false));
+        }
       }
-      main.append(box('section', box('barhead', html('b', '', '上下文构成'), field('估算 · tokens')), track, rows));
-    } else {
-      main.append(box('notice', used == null ? '等待下一次有效的上下文用量。' : '本次用量没有足够的分类信息。'));
+      line.append(label, tokenAmount('span', 'ctx-amount', tokens),
+        html('span', 'ctx-share', pct(tokens !== null && total ? tokens / total * 100 : null)));
+      parent.append(line);
     }
-    const u = m.last;
-    const fresh = u?.input != null && u.cached != null ? u.input - u.cached : null;
-    main.append(box('section', box('barhead', html('b', '', '最近一次请求'), field('已压缩 ' + m.compactions + ' 次')),
-      row('输入 / 输出', fmt(u?.input) + ' / ' + fmt(u?.output)),
-      row('复用缓存 / 新增输入', fmt(u?.cached) + ' / ' + fmt(fresh)),
-      row('缓存命中率', pct(ratio(u)))),
-      details('占用取最近一次请求总量，最多计到模型窗口上限。分类按可见文本的 UTF-8 字节数粗估，每 4 字节约 1 token。超出总量时按比例缩减，余量计入未分类。压缩后根据保留内容重新估算。缓存已包含在输入中。'));
+
+    const cache = box('ctx-cache'), hits = box('ctx-track');
+    if (parts) {
+      for (const [key, label] of groups) {
+        if (parts[key]) addLine(rows, label, parts[key], capacity, key, track);
+      }
+    } else if (used) {
+      addLine(rows, '未分类输入', used, capacity, 'unknown', track);
+    }
+    addLine(rows, '剩余空间', capacity - used, capacity, 'free', track);
+
+    const input = u?.input ?? 0, cached = u?.cached ?? null;
+    if (input && cached !== null) cache.append(hits);
+    addLine(cache, '缓存复用上下文', cached, input, 'cached', hits);
+    addLine(cache, '本步新增输入', cached === null ? null : input - cached, input, 'fresh', hits);
+    const how = details('1K = 1,000 Token，1M = 1,000,000 Token。悬停数字可查看原值。占用取最近一次请求的输入量，最多计到窗口上限，不含本次输出。分类占比以整个窗口为准，缓存复用和新增输入的占比以本次输入为准。' +
+      '各类仅按本地会话已有内容估算，插件只计入可识别的技能说明。每 4 个 UTF-8 字节约 1 Token，超出输入量时等比缩减，差额归入未分类。压缩后按保留内容重新估算。');
+    how.append(row('模型', m.model ?? '—'),
+      tokenPair('已用 / 上限', ['ctx-used', used], ['ctx-capacity', capacity]),
+      tokenPair('输入 / 输出', ['ctx-input', u?.input], ['ctx-output', u?.output]));
+    main.append(cache, box('ctx-foot', html('span', '', '最近一次请求输入 · Token'),
+      html('span', '', '已压缩 ' + fmt(m.compactions) + ' 次')), how);
   }
 
   function showSession(m: Metrics) {
-    main.append(box('barhead', html('b', '', '生成速度'), field('估算 · tok/s')),
-      box('split tinted', tile('最近有效', rate(m.speed)), tile('会话平均', rate(m.mean)), tile('峰值', rate(m.peak))),
-      chart(m.trend),
-      box('section', box('barhead', html('b', '', '最近完成的一轮')),
-        box('split', tile('首字等待', m.firstTextMs == null ? '—' : '≈' + ms(m.firstTextMs)),
-          tile('首 Token 耗时', ms(m.firstTokenMs)))),
-      box('section', box('barhead', html('b', '', '会话累计'), field('已完成 ' + m.turns + ' 轮')),
-        row('总用量', fmt(m.total?.total) + ' tokens'),
-        row('输入 / 输出', fmt(m.total?.input) + ' / ' + fmt(m.total?.output)),
-        row('缓存输入 / 命中率', fmt(m.total?.cached) + ' / ' + pct(ratio(m.total)))),
-      details('每段速度按该段文本的 token 数和生成时长估算。平均速度按时长加权，排除工具执行与等待。曲线左轴为速度，右轴为对应请求的缓存输入占比。首字等待从用户消息记录到首段回复开始，首 Token 耗时取客户端完成事件。缺失数据以 — 表示。'));
+    const how = details('轮次只计已完成任务。本地步数按已完成条目的类型和 ID 去重，含用户消息、回复、工具和压缩等。响应数按用量记录中的响应 ID 去重。工具调用按函数和自定义工具的调用 ID 去重。');
+    how.append(row('模型来源', m.modelSource === 'usage' ? '用量记录' : m.modelSource === 'context' ? '轮次配置' : '—'),
+      tokenPair('累计输入 / 输出', ['session-input', m.total?.input], ['session-output', m.total?.output]),
+      box('row', field('累计缓存输入'), tokenAmount('b', 'number session-cached', m.total?.cached)),
+      box('note', '每段速度为输出 Token 数除以片段时长，两者均为正才计入。最近速度取最新有效片段，峰值取最快片段。会话平均和图中虚线均按各自范围内的总输出除以总时长计算。'),
+      box('note', '蓝线按片段速度自动缩放，绿线范围为 0–100%。缓存命中率为缓存输入占总输入的比例。图中按同轮随后的用量记录配对，多个片段可能共用一条记录。缺值处断线。'),
+      row('最近完成轮首字等待', m.firstTextMs == null ? '—' : '≈' + ms(m.firstTextMs)),
+      row('最近完成轮首 Token', ms(m.firstTokenMs)),
+      box('note', '首字等待从用户消息记录到首段回复开始。首 Token 延迟取已完成轮次的客户端记录，按有值的 ' +
+        fmt(m.firstTokenSamples) + ' 轮求平均。图中显示片段所属轮次的延迟。命令用时只合并有起止时间的命令执行区间，并行部分只计一次。'),
+      row('模型总用时', '—'), row('流式状态', '—'), row('API 参考费用', '—'),
+      box('note', '记录模型未核实实际路由。回复片段用时只累计有效片段时长。缺少可靠依据时显示 —，费用未知不代表免费。'));
+    main.append(row('完成轮次 / 本地步数', fmt(m.turns) + ' / ' + fmt(m.steps)),
+      row('记录模型', m.model ?? '—'),
+      box('row', field('累计 Token'), tokenAmount('b', 'number session-total', m.total?.total)),
+      row('平均速度', tps(m.mean)), row('峰值速度', tps(m.peak)), row('最近速度', tps(m.speed)),
+      chart(m.trend, m.recentMean), row('累计缓存命中率', pct(ratio(m.total))),
+      box('session-times', row('响应数 / 工具调用', fmt(m.responses) + ' / ' + fmt(m.toolCalls)), row('回复片段用时', duration(m.replyMs)),
+        row('命令用时', duration(m.commandMs)), row('平均首 Token 延迟', ms(m.meanFirstTokenMs))), how);
   }
 
   function render() {
     if (!active) return;
     const scroll = panel.scrollTop;
     const focus = shadow.activeElement;
-    const restore = focus?.matches('.chart') ? '.chart' : focus?.matches('summary') ? 'summary' :
-      focus?.matches('.quota-refresh') ? '.quota-refresh' : '';
+    const restore = focus?.matches('.chart') ? '.chart' : focus?.matches('summary') ? 'summary' : '';
     quota.detach();
     main.replaceChildren();
-    title.textContent = active === context ? '上下文用量' : active === speed ? '会话统计' : '剩余额度';
-    const model = active === quota.chip ? 'Codex' : typeof value === 'object' ? value.model : null;
-    badge.hidden = !model;
-    badge.title = badge.textContent = model ?? '';
+    panel.classList.toggle('ctx-panel', active === context);
+    panel.classList.toggle('session-panel', active === speed);
+    panel.classList.toggle('quota-panel', active === quota.chip);
+    quota.refresh.hidden = active !== quota.chip;
+    title.textContent = active === context ? '上下文窗口' : active === speed ? '会话统计' : '账号额度';
+    const tag = active === context ? '会话快照 · 分项估算' :
+      active === quota.chip ? '' : '回复片段 · 速度估算';
+    badge.hidden = !tag;
+    badge.title = badge.textContent = tag ?? '';
     if (active === quota.chip) quota.show(main);
     else if (typeof value === 'string') {
       main.append(box('notice', value === 'loading' ? '正在读取当前会话…' : '当前会话暂时无法读取，正在重试。'));
     } else {
       if (active === context) showContext(value);
       else showSession(value);
-      if (value.partial) main.append(box('notice', '已跳过损坏或超大的记录，部分统计可能不完整。'));
+      if (value.partial) main.append(box('notice', '部分记录无法完整统计，结果可能有偏差。'));
     }
     if (restore) main.querySelector<HTMLElement>(restore)?.focus({ preventScroll: true });
     panel.scrollTop = scroll;
@@ -258,9 +336,15 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
     const room = up ? above : below;
     if (room < 90 || innerWidth < 175 || host.style.visibility === 'hidden') { hide(); return; }
     panel.style.maxHeight = Math.floor(room) + 'px';
-    const left = Math.max(10, Math.min(anchor.right - panel.offsetWidth, innerWidth - panel.offsetWidth - 10));
-    panel.style.left = Math.round(left) + 'px';
-    panel.style.top = Math.round(up ? top - gap - panel.offsetHeight : bottom + gap) + 'px';
+    // Center each card on its own chip, constrained to the visible composer.
+    const left = Math.max(10, Math.ceil(composer?.left ?? 0));
+    const right = Math.min(innerWidth - 10, Math.floor(composer?.right ?? innerWidth));
+    panel.style.maxWidth = (right - left) + 'px';
+    const card = panel.getBoundingClientRect();
+    const trigger = active.getBoundingClientRect();
+    const target = (trigger.left + trigger.right - card.width) / 2;
+    panel.style.left = Math.max(left, Math.min(Math.round(target), right - card.width)) + 'px';
+    panel.style.top = Math.round(up ? top - gap - card.height : bottom + gap) + 'px';
   }
   function hide() {
     if (!active) return;
@@ -348,14 +432,19 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
     speed.hidden = m?.speed == null;
     if (active?.hidden) hide();
     if (!m) return;
-    arc.setAttribute('stroke-dasharray', (p ?? 0) + ' 100');
-    arc.setAttribute('stroke', p !== null && p >= 75 ? 'var(--' + ringColor(p) + ')' : 'currentColor');
-    arc.setAttribute('opacity', p ? '1' : '0');
+    if (p !== null) {
+      arc.setAttribute('stroke-dasharray', p + ' 100');
+      context.dataset.tone = contextTone(p);
+    }
     contextText.textContent = pct(p);
-    speedText.textContent = m?.speed == null ? '—' : speedValue(m.speed) + ' tok/s';
-    speed.toggleAttribute('data-ready', m?.speed != null);
+    if (m.speed != null) {
+      // AGY's logarithmic dial spans 0–240 tok/s, with ~47 tok/s at twelve o'clock.
+      const fraction = Math.log1p(Math.min(m.speed, 240) / 15) / Math.log1p(240 / 15);
+      needle.style.transform = 'rotate(' + Math.round(210 * fraction - 105) + 'deg)';
+    }
+    speedText.textContent = m.speed == null ? '—' : speedValue(m.speed) + ' tok/s';
     context.title = '上下文已用 ' + pct(p) + ' · 查看构成';
-    speed.title = '最近有效速度 ' + rate(m?.speed) + ' tok/s · 查看会话统计';
+    speed.title = '最近有效速度 ' + rate(m.speed) + ' tok/s · 查看会话统计';
     for (const button of [context, speed]) button.setAttribute('aria-label', button.title);
     if (active !== quota.chip) render();
   }
@@ -370,7 +459,8 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
     });
   }
   return {
-    update, locate, clickable,
+    update, locate, clickable, hide,
+    readings: () => ({ context: !context.hidden, speed: !speed.hidden }),
     dispose() { controller.abort(); watch.disconnect(); hide(); },
   };
 }

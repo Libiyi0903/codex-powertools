@@ -24,29 +24,71 @@ export function describeQuota(view: QuotaView, now: number) {
     if (minutes % 60 === 0) return { title: minutes / 60 + ' 小时额度', short: minutes / 60 + 'h' };
     return { title: minutes + ' 分钟额度', short: minutes + '分' };
   }
-  function pct(value: number) {
-    if (value > 0 && value < .1) return '<0.1%';
+  function pct(value: number, balance = false) {
+    if (value > 0 && value < .1 - 1e-12) return '<0.1%';
     if (value < 100 && value > 99.9) return '>99.9%';
-    return Number(value.toFixed(1)) + '%';
+    const rounded = Number(value.toFixed(1));
+    // Rounding must not contradict the warning colors or the 2% sample gate.
+    if (balance && (rounded === 20 || rounded === 50) && value < rounded) return '<' + rounded + '%';
+    if (balance && rounded === 98 && value > rounded) return '>98%';
+    return rounded + '%';
+  }
+  function forecastDuration(days: number) {
+    if (days >= 1) return days.toFixed(1) + ' 天';
+    const minutes = days * 1440;
+    if (minutes < 1) return '不足 1 分钟';
+    if (minutes < 60) return Math.floor(minutes) + ' 分钟';
+    return Number((days * 24).toFixed(1)) + ' 小时';
   }
   const items = (view.state === 'ready' ? view.windows : [])
     .filter(w => w.resetsAt === null || w.resetsAt * 1000 > now)
     .map(w => {
       const until = w.resetsAt === null ? null : w.resetsAt * 1000 - now;
       return {
-        ...w, ...label(w.minutes), percent: pct(w.remaining),
+        ...w, ...label(w.minutes), percent: pct(w.remaining, true),
         reset: w.resetsAt === null ? '未提供重置时间' : dateTime(w.resetsAt),
         countdown: until === null ? null : duration(Math.ceil(until / 1000)),
       };
     });
   const weekly = items.find(w => w.minutes === 10080);
-  const weekMs = 7 * 24 * 60 * 60 * 1000;
+  const dayMs = 86_400_000;
+  const weekMs = 7 * dayMs;
+  const epsilon = 1e-9;
+  type PaceStatus = 'depleted' | 'untouched' | 'early' | 'fast' | 'surplus' | 'steady';
+  function paceStatus(remaining: number, early: boolean, difference: number): PaceStatus {
+    if (remaining === 0) return 'depleted';
+    if (remaining === 100) return 'untouched';
+    if (early) return 'early';
+    if (difference <= -10 + epsilon) return 'fast';
+    if (difference >= 5 - epsilon) return 'surplus';
+    return 'steady';
+  }
   const leftMs = weekly?.resetsAt == null ? 0 : weekly.resetsAt * 1000 - now;
   let pace = null;
   if (weekly && leftMs > 0 && leftMs <= weekMs) {
+    const elapsedDays = (weekMs - leftMs) / dayMs;
+    const remainingDays = leftMs / dayMs;
+    const early = elapsedDays < 6 / 24;
+    const used = 100 - weekly.remaining;
     const timeLeft = leftMs / weekMs * 100;
-    const delta = Number((weekly.remaining - timeLeft).toFixed(1));
+    const difference = weekly.remaining - timeLeft;
+    const delta = Number(difference.toFixed(1));
+    // Budget spreads the balance over the time left. The projection assumes
+    // consumption continues at this cycle's average rate, including idle time.
+    // A native ring showing 98% can still represent less than 2% used.
+    const uncertain = weekly.rounded === true && weekly.remaining === 98;
+    const dailyUsed = !early && used >= 2 && !uncertain ? used / elapsedDays : null;
+    const projectedDaysLeft = dailyUsed === null ? null : weekly.remaining / dailyUsed;
     pace = {
+      dayIndex: Math.floor(elapsedDays) + 1,
+      status: paceStatus(weekly.remaining, early, difference),
+      isFinalDay: remainingDays < 1,
+      dailyBudget: weekly.remaining / Math.max(1, remainingDays),
+      dailyUsed, uncertain, projectedDaysLeft,
+      durationLabel: projectedDaysLeft === null ? null : forecastDuration(projectedDaysLeft),
+      otherDepleted: items.some(w => w.minutes !== weekly.minutes && w.remaining === 0),
+      rounded: weekly.rounded === true,
+      willLastUntilReset: projectedDaysLeft !== null && projectedDaysLeft >= remainingDays - epsilon,
       timeLeft, timeLabel: pct(timeLeft), remaining: weekly.remaining, quotaLabel: weekly.percent, delta,
       text: !delta ? '与匀速参考持平' : '剩余额度比匀速参考' + (delta > 0 ? '多 ' : '少 ') +
         Math.abs(delta) + ' 个百分点',
