@@ -1098,9 +1098,14 @@ function createQuotaUI(describe                      , request            ) {
     refresh.disabled = busy || coolingDown();
     if (items.length) {
       const group = html('quota-line quota-group');
+      const nativeOnly = data.state === 'ready' && data.nativeOnly;
+      const cached = data.state === 'ready' && data.fromCache;
       const synced = data.state === 'ready' && data.mirrored;
-      const held = !synced && items.some(item => item.rounded);
-      const stamp = span('muted', (synced ? '跟随客户端 · 核验 ' : held ? '上次圆环读数 · 核验 ' : '上次更新 ') + model.checked);
+      const held = !nativeOnly && !synced && items.some(item => item.rounded);
+      const stamp = span('muted', cached ? '官方用量缓存 · ' + model.checked : nativeOnly ? '跟随客户端用量' :
+        (synced ? '跟随客户端 · 核验 ' : held ? '上次圆环读数 · 核验 ' : '上次更新 ') + model.checked);
+      if (nativeOnly) stamp.title = '仅显示当前窗口官方用量的百分比，暂时无法核验重置时间。';
+      if (cached) stamp.title = '客户端最近一次写入用量缓存的时间。收起侧栏后仍可接收更新。';
       if (synced) stamp.title = '剩余比例跟随侧栏用量圆环，重置时间来自最近核验的账号额度。';
       if (held) stamp.title = '圆环跟随已暂停，保留同一账号和周期的最近可见读数。可手动刷新额度。';
       const source = span('quota-source', 'Codex');
