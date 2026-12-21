@@ -89,7 +89,8 @@ test('background watch defaults on and keeps an explicit off across host connect
 
 test('default background watch catches pending edits, retries after test repair and stops with its host', async t => {
   const root = await tempdir(t);
-  for (const dir of ['scripts', 'tests/unit', 'tests/integration', 'src/bootstrap', 'src/frontend/shell', 'node_modules/typescript/bin', '.runtime/p5']) {
+  for (const dir of ['scripts', 'tests/unit', 'tests/integration', 'src/bootstrap', 'src/adapters/desktop',
+    'src/frontend/shell', 'node_modules/typescript/bin', '.runtime/p5']) {
     await mkdir(join(root, dir), { recursive: true });
   }
   for (const name of ['watch-local-updates.ts', 'publish-local-update.ts', 'local-release-store.ts']) {
@@ -97,8 +98,6 @@ test('default background watch catches pending edits, retries after test repair 
   }
   const worker = join(root, 'src/bootstrap/desktop-plugin-worker.ts'), check = join(root, 'tests/unit/smoke.test.ts');
   const builds = releases(root), control = watchControl(root);
-  const record = (phase: string, run = 'test') => writeFile(join(root, '.runtime/p5/state.json'),
-    JSON.stringify({ run, phase, heartbeat: Date.now(), summary: bound }));
   await writeFile(join(root, 'package.json'), '{"type":"module"}');
   await writeFile(join(root, 'tsconfig.json'), '{"compilerOptions":{"types":[],"skipLibCheck":true},"include":["src"]}');
   await writeFile(join(root, 'node_modules/typescript/bin/tsc'),
@@ -107,7 +106,10 @@ test('default background watch catches pending edits, retries after test repair 
   await writeFile(join(root, 'tests/integration/smoke.test.ts'), 'export {}');
   await writeFile(check, 'throw Error("test fixture")');
   await writeFile(worker, 'export const value = 1');
+  await writeFile(join(root, 'src/adapters/desktop/worker-pipe-client.ts'), 'export {}');
   const first = await builds.publish(await builds.fingerprint());
+  const record = (phase: string, run = 'test') => writeFile(join(root, '.runtime/p5/state.json'),
+    JSON.stringify({ run, phase, release: first.slice(0, 10), heartbeat: Date.now(), summary: bound }));
   await writeFile(worker, 'export const value = 2');
   const token = 'test';
   assert.equal((await control.inspect()).enabled, true);
@@ -136,6 +138,11 @@ test('default background watch catches pending edits, retries after test repair 
     await writeFile(worker, 'export const value = 3');
     const latest = await builds.fingerprint();
     await until(async () => !!(await builds.request())?.startsWith(latest));
+    await until(async () => (await control.inspect()).phase === 'watching');
+    const published = await builds.initial(true);
+    assert.equal(published.request, await builds.request());
+    assert.ok(published.entry.pathname.endsWith('/bootstrap/desktop-plugin-worker.ts'));
+    assert.equal(await readFile(published.entry, 'utf8'), 'export const value = 3');
     await record('connected', 'new-run');
     await until(async () => child.exitCode !== null);
     assert.equal(child.exitCode, 0);
