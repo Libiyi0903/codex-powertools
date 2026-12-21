@@ -102,9 +102,20 @@ test('private launcher never falls back to a port-only build, raw source or modi
   await assert.rejects(builds.initial(true));
 });
 
+test('upgrades share the old host control directory until a desktop-host directory exists', async t => {
+  const root = await tempdir(t);
+  const legacy = join(root, '.runtime', 'p5');
+  await mkdir(legacy, { recursive: true });
+  assert.equal(controls(root).command, join(legacy, 'command.json'));
+  const current = join(root, '.runtime', 'desktop-host');
+  await mkdir(current);
+  assert.equal(controls(root).command, join(current, 'command.json'));
+});
+
 test('control requests are scoped, single-use and restricted to pause/resume/stop', async t => {
   const root = await tempdir(t);
   const io = controls(root);
+  assert.equal(io.state, join(root, '.runtime', 'desktop-host', 'state.json'));
   await io.initialize();
   await io.record({ phase: 'paused' });
   const status = JSON.parse(await readFile(io.state, 'utf8'));

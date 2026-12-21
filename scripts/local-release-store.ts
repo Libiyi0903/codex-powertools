@@ -5,6 +5,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const project = fileURLToPath(new URL('../', import.meta.url));
+
+// Match control-desktop-plugin.ps1 so an upgrade can still talk to a running host.
+export function desktopStateDir(root: string) {
+  const current = join(root, '.runtime', 'desktop-host');
+  const legacy = join(root, '.runtime', 'p5');
+  return !existsSync(current) && existsSync(legacy) ? legacy : current;
+}
+
 const releasePattern = /^[a-f0-9]{64}-[a-f0-9]{8}$/;
 
 const workerEntry = 'bootstrap/desktop-plugin-worker.ts';

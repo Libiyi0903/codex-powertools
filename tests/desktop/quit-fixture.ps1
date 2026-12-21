@@ -9,6 +9,7 @@ if ((Split-Path -Parent $root) -ne $parent.TrimEnd('\') -or
     (Split-Path -Leaf $root) -notmatch '^codex-powertools-pipe-test-[0-9a-f]{32}$' -or
     (Get-Item -LiteralPath $root).LinkType) { throw 'Not a test directory' }
 $profileDir=Join-Path $root 'profile'
+$desktopStateDir=Join-Path $root '.runtime\desktop-host'
 $profileSwitch=[regex]::Escape('--user-data-dir='+$profileDir)
 $fixturePrefix='\A(?<program>"[^"]+"|\S+)[ \t]+(?:"'+$profileSwitch+'"|'+$profileSwitch+')(?=[ \t]|\z)'
 $exe=Join-Path (Get-AppxPackage OpenAI.Codex).InstallLocation 'app\ChatGPT.exe'

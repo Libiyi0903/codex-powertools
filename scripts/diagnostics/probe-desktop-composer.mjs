@@ -38,7 +38,7 @@ export function checkComposer(root = document, live = false) {
     if (!host || !visible(host)) break;
     stats.toolbarAnchor = !!best.length;
     const marker = document.createElement('span');
-    marker.dataset.powertoolsP0 = '';
+    marker.dataset.powertoolsMountProbe = '';
     marker.style.cssText = 'display:inline-block;pointer-events:none;font:600 12px sans-serif;color:white;background:#00765e;padding:3px 7px;border-radius:8px';
     marker.textContent = '挂载检查';
     marker.setAttribute('aria-hidden', 'true');

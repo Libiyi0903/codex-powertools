@@ -158,12 +158,12 @@ async function check() {
     checks.push(stage);
     stage = 'no-tcp-listener';
     const query = '$ErrorActionPreference="Stop";$p=Get-CimInstance Win32_Process -Filter "ProcessId=' + child.pid +
-      '";if(!$p.CommandLine.Contains("--remote-debugging-pipe") -or !$p.CommandLine.Contains($env:P5_EMPTY_PROFILE)' +
+      '";if(!$p.CommandLine.Contains("--remote-debugging-pipe") -or !$p.CommandLine.Contains($env:POWERTOOLS_TEST_PROFILE)' +
       ' -or $p.CommandLine.Contains("--remote-debugging-port")){exit 3};' +
       '$listeners=@(Get-NetTCPConnection -State Listen | Where-Object OwningProcess -EQ $p.ProcessId);' +
       'if($listeners.Count){exit 4};if((Get-Process -Id $p.ProcessId).MainWindowHandle -eq 0){Write-Output "hidden"}else{Write-Output "visible"}';
     const listeners = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', query], {
-      windowsHide: true, encoding: 'utf8', timeout: 15000, env: { ...process.env, P5_EMPTY_PROFILE: profile },
+      windowsHide: true, encoding: 'utf8', timeout: 15000, env: { ...process.env, POWERTOOLS_TEST_PROFILE: profile },
     });
     assert.equal(listeners.trim(), 'visible');
     checks.push(stage);
@@ -212,7 +212,7 @@ async function check() {
       checks.push(stage);
     }
     const visible = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', query], {
-      windowsHide: true, encoding: 'utf8', timeout: 15000, env: { ...process.env, P5_EMPTY_PROFILE: profile },
+      windowsHide: true, encoding: 'utf8', timeout: 15000, env: { ...process.env, POWERTOOLS_TEST_PROFILE: profile },
     });
     assert.equal(visible.trim(), 'visible');
     checks.push('activated-window-' + visible.trim());

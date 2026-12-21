@@ -99,7 +99,7 @@ footer{color:var(--muted);font-size:12px;padding:16px clamp(16px,4vw,58px)}
 </header>
 <main>
   <aside>
-    <div class="example-tag"><svg width="7" height="7" viewBox="0 0 7 7" aria-hidden="true"><circle cx="3.5" cy="3.5" r="3.5" fill="currentColor"/></svg> P8 · 本地交互预览</div>
+    <div class="example-tag"><svg width="7" height="7" viewBox="0 0 7 7" aria-hidden="true"><circle cx="3.5" cy="3.5" r="3.5" fill="currentColor"/></svg> 输入框工具栏 · 本地交互预览</div>
     <h1>输入框内统计</h1>
     <p id="help">点输入框上方的分支名，查看本地分支和工作树占用情况。选中可用分支后，核对仓库路径和切换方向。</p>
     <button class="choice" data-card="git">
@@ -146,7 +146,6 @@ owner.append(host);
 const widget = mountMetrics(host,css,createQuotaUI,describeQuota,simulateRefresh,metricsTemplate);
 const buttons = [...document.querySelectorAll('.choice')];
 const state = new URLSearchParams(location.search);
-if (location.pathname.endsWith('/p8-preview.html') && !state.has('card')) state.set('card','quota');
 const has = key => document.getElementById(key).getAttribute('aria-pressed') === 'true';
 const mode = document.getElementById('mode');
 const limits = document.getElementById('limits');

@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { project, releases } from './local-release-store.ts';
+import { desktopStateDir, project, releases } from './local-release-store.ts';
 
 // 监听默认随客户端连接开启，关闭状态只保存在本项目。
 export function watchControl(root = project) {
@@ -12,7 +12,7 @@ export function watchControl(root = project) {
   const read = (path: string) => readFile(path, 'utf8').catch(() => '');
   async function host() {
     try {
-      const state = JSON.parse(await read(join(runtime, 'p5', 'state.json')));
+      const state = JSON.parse(await read(join(desktopStateDir(root), 'state.json')));
       if (typeof state.run === 'string' && Math.abs(Date.now() - state.heartbeat) < 45_000 &&
           ['connected', 'paused'].includes(state.phase)) return state;
     } catch { /* No live host. */ }

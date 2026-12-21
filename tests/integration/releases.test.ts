@@ -60,7 +60,7 @@ test('rejects tampered snapshots and paths and remembers last good build after a
 const bound: Summary = { windows: 1, counts: { bound: 1 } };
 const empty: Summary = { windows: 1, counts: { 'no-thread': 1 } };
 
-test('background watch defaults on and keeps an explicit off across host connections', async t => {
+test('background watch respects an explicit off across legacy host connections', async t => {
   const root = await tempdir(t);
   await mkdir(join(root, 'src'));
   await writeFile(join(root, 'src/worker.ts'), 'export {}');
@@ -90,7 +90,7 @@ test('background watch defaults on and keeps an explicit off across host connect
 test('default background watch catches pending edits, retries after test repair and stops with its host', async t => {
   const root = await tempdir(t);
   for (const dir of ['scripts', 'tests/unit', 'tests/integration', 'src/bootstrap', 'src/adapters/desktop',
-    'src/frontend/shell', 'node_modules/typescript/bin', '.runtime/p5']) {
+    'src/frontend/shell', 'node_modules/typescript/bin', '.runtime/desktop-host']) {
     await mkdir(join(root, dir), { recursive: true });
   }
   for (const name of ['watch-local-updates.ts', 'publish-local-update.ts', 'local-release-store.ts']) {
@@ -108,7 +108,7 @@ test('default background watch catches pending edits, retries after test repair 
   await writeFile(worker, 'export const value = 1');
   await writeFile(join(root, 'src/adapters/desktop/worker-pipe-client.ts'), 'export {}');
   const first = await builds.publish(await builds.fingerprint());
-  const record = (phase: string, run = 'test') => writeFile(join(root, '.runtime/p5/state.json'),
+  const record = (phase: string, run = 'test') => writeFile(join(root, '.runtime/desktop-host/state.json'),
     JSON.stringify({ run, phase, release: first.slice(0, 10), heartbeat: Date.now(), summary: bound }));
   await writeFile(worker, 'export const value = 2');
   const token = 'test';

@@ -66,7 +66,7 @@ test('automatic sync coalesces reads, sends no account data and drops conditiona
     if (url === historyURL) return Response.json(page());
     if (!first) return new Response(null, { status: 304 });
     first = false;
-    return Response.json(status(now), { headers: { ETag: '"p1"', 'Cache-Control': 'max-age=14400, s-maxage=90' } });
+    return Response.json(status(now), { headers: { ETag: '"status-v1"', 'Cache-Control': 'max-age=14400, s-maxage=90' } });
   });
   const { radar } = f;
   const initialRevision = radar.view().revision;
@@ -87,7 +87,7 @@ test('automatic sync coalesces reads, sends no account data and drops conditiona
   assert.equal(cached.updatedAt, start + 90_000);
   assert.deepEqual(cached.scheduled, initial.scheduled);
   assert.deepEqual(cached.history, initial.history);
-  assert.equal(new Headers(f.calls.at(-1)?.init?.headers).get('If-None-Match'), '"p1"');
+  assert.equal(new Headers(f.calls.at(-1)?.init?.headers).get('If-None-Match'), '"status-v1"');
   assert.equal(f.count(forecastURL), 0);
   assert.ok(f.changes() > 0);
   for (const { init } of f.calls) {

@@ -2,9 +2,8 @@
 # not query page content, read a conversation or start ChatGPT on its own.
 function Set-PowertoolsFollowResult([string]$Result) {
     if ($script:followResult -eq $Result) { return }
-    $folder=Join-Path $root '.runtime\p5'
-    $null=[IO.Directory]::CreateDirectory($folder)
-    $file=Join-Path $folder 'follow.json'
+    $null=[IO.Directory]::CreateDirectory($desktopStateDir)
+    $file=Join-Path $desktopStateDir 'follow.json'
     $info=@{ result=$Result; time=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
     [IO.File]::WriteAllText($file,($info | ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
     $script:followResult=$Result

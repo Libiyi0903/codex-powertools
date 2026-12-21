@@ -418,7 +418,7 @@ test('late records and repeated desktop snapshots cannot take the new turn’s i
   assert.equal(m.responses, 1);
 });
 
-test('distinct response IDs can carry identical token counts without freezing P6 proportions', () => {
+test('distinct response IDs with identical token counts still update the message breakdown', () => {
   const stats = new MetricAccumulator(threadA);
   stats.add(start);
   for (const id of ['first', 'second']) {

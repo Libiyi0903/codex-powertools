@@ -8,7 +8,7 @@ import type { QuotaRead, QuotaSource } from '../../backend/quota/quota-controlle
 import type { UsageReader, UsageView } from '../../contracts/account-usage.ts';
 
 // Use the CLI shipped with this desktop package. The fallback supports an
-// already-running P2 launcher which did not yet supply POWERTOOLS_CODEX_CLI.
+// older launcher that does not supply POWERTOOLS_CODEX_CLI.
 async function installedCli(signal: AbortSignal): Promise<string | undefined> {
   if (process.platform !== 'win32' || signal.aborted) return;
   const configured = process.env.POWERTOOLS_CODEX_CLI;

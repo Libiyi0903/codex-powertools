@@ -13,9 +13,14 @@ if ($Action -eq 'AutoOff') {
     Disable-PowertoolsFollow
     return
 }
-# .runtime\p5 与互斥体名沿用旧版兼容标识，使已安装的自动跟随入口和旧快照继续共用运行状态。
-$statePath=Join-Path $root '.runtime\p5\state.json'
-$commandPath=Join-Path $root '.runtime\p5\command.json'
+# 与 local-release-store.ts 保持一致，升级时继续使用旧宿主的状态和命令目录。
+$desktopStateDir=Join-Path $root '.runtime\desktop-host'
+$legacyStateDir=Join-Path $root '.runtime\p5'
+if (!(Test-Path -LiteralPath $desktopStateDir) -and (Test-Path -LiteralPath $legacyStateDir)) {
+    $desktopStateDir=$legacyStateDir
+}
+$statePath=Join-Path $desktopStateDir 'state.json'
+$commandPath=Join-Path $desktopStateDir 'command.json'
 $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
 $package=@(Get-AppxPackage -Name OpenAI.Codex)
 if ($package.Count -ne 1 -or $package[0].PackageFamilyName -ne 'OpenAI.Codex_2p2nqsd0c76g0') { throw '未找到唯一的当前用户 Codex 安装包。' }
@@ -26,6 +31,7 @@ $hostEntry=Join-Path $PSScriptRoot 'desktop-plugin-host.ts'
 $node=(Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 $version=if ($node) { & $node --version }
 $nodeReady=$version -match '^v(\d+)\.' -and [int]$Matches[1] -ge 24
+# 与旧版共用互斥体，避免两个宿主同时启动。
 $lockName='Local\CodexPowertoolsP1'
 
 function Get-PowertoolsClients {
@@ -136,6 +142,7 @@ if ($Action -in 'Status','Check') {
     $follow=Get-PowertoolsFollowStatus
     $status | Add-Member -NotePropertyMembers @{
         followConfigured=$follow.configured; followRunning=$follow.running; followResult=$follow.last
+        followMigrationRequired=$follow.legacy
     }
     if ($Action -eq 'Status') { $status | ConvertTo-Json -Compress; return }
     $labels=@{
@@ -179,6 +186,7 @@ if ($Action -in 'Status','Check') {
     }
     if ($status.phase -eq 'ordinary' -and !$follow.running) { Write-Host '需要插件时，可在任务完成并保存草稿后双击 scripts/launchers/Repair-DesktopConnection.cmd。' }
     if ($status.update) { Write-Host ('最近更新结果 '+$status.update) }
+    if ($follow.legacy) { Write-Host '检测到旧版登录项。请双击 scripts/launchers/Enable-DesktopAutoFollow.cmd 更新启动路径。' }
     if ($follow.configured) { Write-Host '自动挂载登录项已安装。' }
     if ($follow.running) {
         Write-Host '自动挂载已开启。点原图标或 Windows 通知即可，首次连接时可能自动重开一次。'

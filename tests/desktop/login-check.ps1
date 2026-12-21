@@ -18,8 +18,20 @@ try {
     $shell=New-Object -ComObject WScript.Shell
     $link=$shell.CreateShortcut($spec.file)
     $root=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-    if ($link.Arguments -notmatch ' -Action Follow$' -or $link.TargetPath -ne $spec.target -or
+    if ($link.Arguments -notlike '*\control-desktop-plugin.ps1" -Action Follow' -or $link.TargetPath -ne $spec.target -or
         $link.WorkingDirectory -ne $root) { throw 'Unexpected link target' }
+    $legacy=$link.Arguments.Replace('\control-desktop-plugin.ps1"', '\p5.ps1"')
+    $link.Arguments=$legacy
+    $link.Save()
+    if ((Get-PowertoolsLoginKind $spec) -ne 'legacy' -or (Add-PowertoolsLoginLink $spec) -ne 'migrated' -or
+        (Add-PowertoolsLoginLink $spec) -ne 'unchanged') { throw 'Legacy migration failed' }
+    $link=$shell.CreateShortcut($spec.file)
+    if ($link.Arguments -cne $spec.arguments -or $link.WindowStyle -ne 7) { throw 'Migration readback failed' }
+    if ((Remove-PowertoolsLoginLink $spec) -ne 'removed' -or (Add-PowertoolsLoginLink $spec) -ne 'installed') {
+        throw 'Remove and reinstall failed'
+    }
+    $link=$shell.CreateShortcut($spec.file)
+    $link.Arguments=$legacy
     $link.Description='Separate program'
     $link.Save()
     $guarded=0
@@ -30,7 +42,7 @@ try {
     $link.Save()
     if ((Remove-PowertoolsLoginLink $spec) -ne 'removed' -or
         (Remove-PowertoolsLoginLink $spec) -ne 'unchanged' -or @(Get-ChildItem $temp -Force).Count) { throw 'Remove failed' }
-    Write-Output 'passed=install,readback,duplicate,protect-write,protect-remove,remove,repeat-remove'
+    Write-Output 'passed=install,readback,duplicate,migrate,repeat-migrate,remove,reinstall,protect-write,protect-remove,legacy-remove,repeat-remove'
 } finally {
     $target=(Resolve-Path -LiteralPath $temp).ProviderPath
     if ($target -eq $temp -and (Split-Path -Parent $target) -eq $parent.TrimEnd('\') -and

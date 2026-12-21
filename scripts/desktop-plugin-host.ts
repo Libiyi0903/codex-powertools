@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { project, releases } from './local-release-store.ts';
+import { desktopStateDir, project, releases } from './local-release-store.ts';
 import { createAssistant } from './desktop-plugin-runtime.ts';
 import { openDesktop, waitForDesktop } from './private-pipe-launcher.ts';
 import type { DesktopPipe } from './desktop-pipe.ts';
@@ -15,7 +15,7 @@ type Control = 'pause' | 'resume' | 'stop';
 // The state file never contains a port, pipe handle, app arguments, directory,
 // quota, branch or conversation ID. The random instance ID rejects stale clicks.
 export function controls(root = project) {
-  const folder = join(root, '.runtime', 'p5');
+  const folder = desktopStateDir(root);
   const command = join(folder, 'command.json');
   const state = join(folder, 'state.json');
   const run = randomUUID();
