@@ -58,7 +58,34 @@ test('rejects tampered snapshots and paths and remembers last good build after a
 const bound: Summary = { windows: 1, counts: { bound: 1 } };
 const empty: Summary = { windows: 1, counts: { 'no-thread': 1 } };
 
-test('background watch catches pending edits, retries after test repair and stops with its host', async t => {
+test('background watch defaults on and keeps an explicit off across host connections', async t => {
+  const root = await tempdir(t);
+  await mkdir(join(root, 'src'));
+  await writeFile(join(root, 'src/worker.ts'), 'export {}');
+  await mkdir(join(root, '.runtime/p5'), { recursive: true });
+  const record = (run: string) => writeFile(join(root, '.runtime/p5/state.json'),
+    JSON.stringify({ run, phase: 'connected', heartbeat: Date.now(), summary: bound }));
+  const control = watchControl(root);
+  const initial = await control.inspect();
+  assert.equal(initial.enabled, true);
+  assert.equal(initial.watching, false);
+  await record('first');
+  assert.equal(await control.gate('first', 'first'), 'active');
+
+  await control.disable();
+  assert.equal(await control.gate('first', 'first'), 'stop');
+  await record('next');
+  const reconnected = watchControl(root);
+  assert.equal((await reconnected.inspect()).enabled, false);
+  assert.equal(await reconnected.gate('next', 'next'), 'stop');
+
+  const token = await reconnected.enable();
+  assert.equal((await reconnected.inspect()).enabled, true);
+  assert.equal(await reconnected.gate('next', 'next'), 'stop');
+  assert.equal(await reconnected.gate('next', token), 'active');
+});
+
+test('default background watch catches pending edits, retries after test repair and stops with its host', async t => {
   const root = await tempdir(t);
   for (const dir of ['scripts', 'p0', 'test', 'src', 'node_modules/typescript/bin', '.runtime/p5']) {
     await mkdir(join(root, dir), { recursive: true });
@@ -78,7 +105,8 @@ test('background watch catches pending edits, retries after test repair and stop
   await writeFile(worker, 'export const value = 1');
   const first = await builds.publish(await builds.fingerprint());
   await writeFile(worker, 'export const value = 2');
-  const token = await control.enable();
+  const token = 'test';
+  assert.equal((await control.inspect()).enabled, true);
   await record('paused');
   assert.equal(await control.gate('test', token), 'wait');
   assert.equal(await control.gate('other', token), 'stop');

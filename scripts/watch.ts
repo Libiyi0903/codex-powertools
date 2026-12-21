@@ -4,10 +4,10 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { project, releases } from './releases.ts';
 
-// Opt-in applies to this checkout. A background watcher belongs to one P5 run.
+// 监听默认随客户端连接开启，关闭状态只保存在本项目。
 export function watchControl(root = project) {
   const runtime = join(root, '.runtime');
-  const enabled = join(runtime, 'watch.enabled');
+  const setting = join(runtime, 'watch.enabled');
   const status = join(runtime, 'watch.json');
   const read = (path: string) => readFile(path, 'utf8').catch(() => '');
   async function host() {
@@ -17,15 +17,39 @@ export function watchControl(root = project) {
           ['connected', 'paused'].includes(state.phase)) return state;
     } catch { /* No live host. */ }
   }
-  async function enable() {
+  async function preference() {
+    try {
+      const value = await readFile(setting, 'utf8');
+      return /^[a-f0-9-]{36}$/.test(value) ? value : null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      return undefined;
+    }
+  }
+  // 没有设置时用本次宿主的运行标识，显式开启会换发标识，让旧监听退出。
+  async function watcherToken(run: string) {
+    const value = await preference();
+    return value === undefined ? run : value;
+  }
+  async function setPreference(value: string) {
     await mkdir(runtime, { recursive: true });
+    const temporary = setting + '.' + randomUUID() + '.tmp';
+    await writeFile(temporary, value, { flag: 'wx' });
+    try {
+      await rename(temporary, setting);
+    } catch (error) {
+      await unlink(temporary).catch(() => {});
+      throw error;
+    }
+  }
+  async function enable() {
     const token = randomUUID();
-    await writeFile(enabled, token);
+    await setPreference(token);
     return token;
   }
   async function start(run: string) {
-    const token = await read(enabled);
-    if (!/^[a-f0-9-]{36}$/.test(token)) return;
+    const token = await watcherToken(run);
+    if (!token) return;
     const child = spawn(process.execPath, [join(root, 'scripts', 'update.ts'), '--watch-connected', run, token],
       { cwd: root, windowsHide: true, detached: true, stdio: 'ignore' });
     await new Promise<void>((resolve, reject) => {
@@ -35,7 +59,7 @@ export function watchControl(root = project) {
     child.unref();
   }
   async function gate(run: string, token: string) {
-    if (!token || await read(enabled) !== token) return 'stop';
+    if (!token || await watcherToken(run) !== token) return 'stop';
     const current = await host();
     if (!current || current.run !== run) return 'stop';
     return current.phase === 'connected' && current.summary?.windows > 0 ? 'active' : 'wait';
@@ -46,16 +70,15 @@ export function watchControl(root = project) {
     await rename(tmp, status);
   }
   async function inspect() {
-    const token = await read(enabled), current = await host();
+    const value = await preference(), current = await host();
+    const token = value === undefined ? current?.run : value;
     const state = JSON.parse(await read(status) || '{}');
     const live = !!token && !!current && state.token === token && state.run === current.run &&
       Math.abs(Date.now() - state.heartbeat) < 45_000;
-    return { enabled: !!token, watching: live, phase: live ? state.phase : null,
+    return { enabled: value !== null, watching: live, phase: live ? state.phase : null,
       source: (await releases(root).fingerprint()).slice(0, 10), release: current?.release, update: current?.update };
   }
-  return { enable, start, host, gate, report, inspect, disable: () => unlink(enabled).catch(error => {
-    if (error.code !== 'ENOENT') throw error;
-  }) };
+  return { enable, start, host, gate, report, inspect, disable: () => setPreference('off') };
 }
 
 if (import.meta.main) {

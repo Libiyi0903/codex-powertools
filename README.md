@@ -191,13 +191,13 @@ npm.cmd run update
 
 `git pull` 下载新代码。`npm.cmd run update` 和双击 `P1-Update.cmd` 都只检查并发布本地代码。概览、热力图、雷达和聊天底栏都支持热更新，可用 `P5-Status.cmd` 核对插件版本和更新结果。
 
-**开发时自动热更新**　在可信的项目目录运行一次 `npm.cmd run watch:on`。已连接的助手会在后台监听本项目 `src` 顶层的 TypeScript 文件。首次监听也会检查是否有尚未发布的改动。关闭客户端后监听退出，下次通过 Powertools 连接时自动恢复。只在项目的 `.runtime` 中保存开关，不增加系统启动项。
+**默认自动热更新**　客户端通过 Powertools 成功连接后，助手会在后台监听本项目 `src` 顶层的 TypeScript 文件，并检查尚未发布的改动。只在可信目录安装和运行 Powertools，因为更新会执行该项目的检查和测试。关闭客户端后监听退出，下次连接时自动恢复。开关只保存在项目的 `.runtime` 中。
 
 保存后会自动执行类型检查和项目测试，通过后整体切换插件，客户端保持运行。检查失败时继续使用原版本。修正源码或相关测试后会重试。发布包含当时全部符合条件的源文件，包括其他窗口尚未提交的修改。启动器、管道宿主及其他 `scripts` 脚本不在插件包内，宿主改动需要下次正常启动才加载。
 
-用 `npm.cmd run watch:status` 查看后台监听。检查中显示 `checking`，失败显示 `check-failed`，此时可运行 `npm.cmd run check` 查看错误。核对 `source` 和 `release` 是否一致即可判断当前源码是否已切换。用 `npm.cmd run watch:off` 关闭后台监听，现有插件继续运行。
+用 `npm.cmd run watch:status` 查看后台监听。检查中显示 `checking`，失败显示 `check-failed`，此时可运行 `npm.cmd run check` 查看错误。核对 `source` 和 `release` 是否一致即可判断当前源码是否已切换。用 `npm.cmd run watch:off` 关闭后台监听，关闭状态在下次连接后仍然有效。用 `npm.cmd run watch:on` 恢复监听。
 
-**移动或卸载**　先运行 `P5-Auto-Off.cmd` 移除登录项，再运行 `P5-Stop.cmd` 断开当前连接。若启用了后台监听，运行 `npm.cmd run watch:off`。若启用了 `npm.cmd run watch`，请按 Ctrl+C 停止前台监听。
+**移动或卸载**　先运行 `P5-Auto-Off.cmd` 移除登录项，再运行 `P5-Stop.cmd` 断开当前连接。运行 `npm.cmd run watch:off` 保存关闭状态。若启用了 `npm.cmd run watch`，请按 Ctrl+C 停止前台监听。
 
 - 移动项目后，如需自动跟随，在新位置重新运行 `P5-Auto-On.cmd`。
 - 卸载时，确认已备份自己的改动，再删除项目文件夹。
@@ -236,7 +236,7 @@ P5 通过 `--remote-debugging-pipe` 和继承管道访问桌面页面，不为�
 | `node test/git-menu-check.mjs` | 生成预览后，用 Playwright 和本机 Chrome 离线检查仓库选择、分支列表、键盘导航、翻页和切换确认。 |
 | `node test/tracker-check.mjs` | 生成预览后，用 Playwright 和本机 Chrome 离线检查同帧挂载、页面交互和布局，截图与帧记录写入 `output/tracker`。Chrome 路径可用 `CHROME_PATH` 指定。 |
 | `npm.cmd run watch` | 在前台临时监听 `src`，检查通过后发布本地版本。按 Ctrl+C 停止。已开启后台监听时无需重复运行。 |
-| `npm.cmd run watch:on` / `watch:status` / `watch:off` | 开启、查看或关闭跟随本项目 Powertools 连接的后台监听。 |
+| `npm.cmd run watch:on` / `watch:status` / `watch:off` | 恢复、查看或关闭默认随 Powertools 连接开启的后台监听。 |
 | `npm.cmd run status` | 输出 JSON。查看连接状态 `phase`、已绑定窗口数 `bound`、等待匹配的额度窗口数 `quotaOnly` 和更新结果 `update`。`contextVisible` 和 `speedVisible` 分别统计可见的上下文和速度按钮，未取得显示状态时为 `null`。 |
 | `npm.cmd run check:metrics` / `npm.cmd run check:git` | 在含有 `CODEX_THREAD_ID` 的 Codex 会话终端中核对统计或 Git 状态。 |
 | `npm.cmd run check:quota` | 联网查询当前账号的额度周期和剩余比例，输出省略账号与原始响应。 |
