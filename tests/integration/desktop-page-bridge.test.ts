@@ -23,5 +23,6 @@ test('opening a folder omits the task epoch while branch checks retain it, inclu
   await page.validGit('thread', 1, 2, undefined);
   await page.validGit('thread', 1, 3, 0);
   await page.validGit('thread', 1, 4, 9);
-  assert.deepEqual(calls, [['thread', 1, 2], ['thread', 1, 3, 0], ['thread', 1, 4, 9]]);
+  await page.validGit('thread', 1, 5, 10, true);
+  assert.deepEqual(calls, [['thread', 1, 2], ['thread', 1, 3, 0], ['thread', 1, 4, 9], ['thread', 1, 5, 10, true]]);
 });

@@ -64,6 +64,7 @@ export class GitController {
   }
 
   get root() { return this.#listing?.selected?.root; }
+  get menuOpen() { return this.#menu; }
 
   view(): GitView | undefined {
     if (!this.#listing || !this.#state || this.#closed) return;

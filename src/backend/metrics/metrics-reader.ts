@@ -44,6 +44,11 @@ export class MetricsReader {
     return { ...state, generation: this.#generation };
   }
 
+  idleEnd() {
+    const turn = this.#activity.idleTurn;
+    if (turn && this.#readSize === this.#offset && !this.#draining) return { turn, bytes: this.#offset };
+  }
+
   matchesTurn(id: string) {
     return this.#readSize === this.#offset && !this.#draining && this.#accumulator.matchesTurn(id);
   }

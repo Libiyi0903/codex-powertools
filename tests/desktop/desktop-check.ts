@@ -1232,9 +1232,7 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await count(), 1);
     await clickGit(gitKey('branches'));
     const main = gitUI('[data-git=branch][aria-label="main"]');
-    // Remounting increments the page revision, invalidating the previous task signal.
-    await untilGit(main + '?.disabled === true');
-    await nativeTask('idle');
+    // The same thread remains idle across a remount even without another notification.
     await untilGit(main + '?.disabled === false');
     await clickGit(main);
     await untilGit(review);

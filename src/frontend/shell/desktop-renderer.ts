@@ -20,7 +20,7 @@ type Bridge = {
   sample: () => Reading;
   waitForChange: () => Promise<boolean>;
   taskStatus: (threadId: string, revision: number) => TaskReading | null;
-  validGit: (threadId: string, revision: number, seq: number, taskEpoch?: number) => boolean;
+  validGit: (threadId: string, revision: number, seq: number, taskEpoch?: number, historyVerified?: boolean) => boolean;
   present: (next: Presentation) => RenderResult;
   dispose: () => void;
 };
@@ -477,10 +477,11 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
       return !stopped && !navigation?.isOpen() && reading.threadId === threadId && reading.revision === revision ?
         task?.read() ?? null : null;
     },
-    validGit(threadId, revision, seq, taskEpoch) {
+    validGit(threadId, revision, seq, taskEpoch, historyVerified) {
       const status = this.taskStatus(threadId, revision);
       return !stopped && !navigation?.isOpen() && !!git && seq === gitSeq && reading.threadId === threadId && reading.revision === revision &&
-        git.active(taskEpoch !== undefined) && (taskEpoch === undefined || (status?.task === 'idle' && status.epoch === taskEpoch));
+        git.active(taskEpoch !== undefined) && (taskEpoch === undefined || (status?.epoch === taskEpoch &&
+          (status.task === 'idle' || (historyVerified === true && status.task === 'unknown' && status.historyTurn !== undefined))));
     },
     present,
     dispose,

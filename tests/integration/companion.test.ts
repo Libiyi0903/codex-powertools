@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Companion } from '../../src/backend/session/session-binding-controller.ts';
 import type { Page, Presentation, Reading } from '../../src/contracts/desktop-bridge.ts';
-import { resolveThread } from '../../src/adapters/local-session/thread-index.ts';
+import { resolveThread, verifyCompletedTurn, verifyWorkspaceIndex } from '../../src/adapters/local-session/thread-index.ts';
 import type { Resolution } from '../../src/adapters/local-session/thread-index.ts';
 import { localEndpoint } from '../../src/adapters/desktop/desktop-debug-transport.ts';
 import { makeSession, tempdir, threadA, threadB } from '../fixtures/metrics-fixtures.ts';
-import { appendFile } from 'node:fs/promises';
+import { appendFile, stat } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { makeRepo } from '../fixtures/git-fixtures.ts';
 import type { GitAction } from '../../src/contracts/git.ts';
@@ -198,11 +200,89 @@ class GitPage extends FakePage {
   async taskStatus(id: string, revision: number) {
     return id === this.reading.threadId && revision === this.reading.revision ? this.desktopTask : null;
   }
-  async validGit(id: string, revision: number, seq: number, taskEpoch?: number) {
+  async validGit(id: string, revision: number, seq: number, taskEpoch?: number, historyVerified?: boolean) {
     const status = await this.taskStatus(id, revision);
-    return !!status && this.seq === seq && (taskEpoch === undefined || (status.task === 'idle' && status.epoch === taskEpoch));
+    return !!status && this.seq === seq && (taskEpoch === undefined || (status.epoch === taskEpoch &&
+      (status.task === 'idle' || (historyVerified === true && status.task === 'unknown' && status.historyTurn !== undefined))));
   }
 }
+
+test('without an idle notification only an indexed, current completion can unlock a branch switch', async t => {
+  const home = await tempdir(t);
+  const { file, cwd } = await makeSession(home, threadA, 'recovery');
+  const git = await makeRepo(cwd);
+  const row = (type: string, turn_id: string) => JSON.stringify({ type: 'event_msg', payload: { type, turn_id } }) + '\n';
+  await appendFile(file, row('task_started', 'one') + row('task_complete', 'one'));
+  const size = (await stat(file)).size;
+  const index = new DatabaseSync(join(home, 'state_5.sqlite'));
+  index.exec('CREATE TABLE threads(id TEXT PRIMARY KEY, rollout_path TEXT, archived INTEGER)');
+  index.prepare('INSERT INTO threads VALUES (?, ?, 0)').run(threadA, file);
+  index.close();
+  function history(write: (db: DatabaseSync) => void) {
+    const db = new DatabaseSync(join(home, 'thread_history_1.sqlite'));
+    try { write(db); } finally { db.close(); }
+  }
+  history(db => {
+    db.exec('CREATE TABLE thread_turns(thread_id, turn_id, status, completed_at, rollout_end_byte_offset, rollout_ordinal);' +
+      'CREATE TABLE thread_history_projection_state(thread_id TEXT PRIMARY KEY, next_rollout_byte_offset)');
+    db.prepare("INSERT INTO thread_turns VALUES (?, 'one', 'completed', 1, ?, 1)").run(threadA, size);
+    db.prepare('INSERT INTO thread_history_projection_state VALUES (?, ?)').run(threadA, size - 1);
+  });
+  const page = new GitPage();
+  page.desktopTask = { task: 'unknown', epoch: 1, historyTurn: null };
+  let checks = 0;
+  const app = new Companion({ list: async () => ['p'], attach: async () => page }, id => resolveThread(id, home),
+    undefined, undefined, undefined, undefined, w => verifyWorkspaceIndex(w, home), (w, turn, bytes) => {
+      checks++;
+      return verifyCompletedTurn(w, turn, bytes, home);
+    });
+  t.after(() => app.stop());
+  async function sync() {
+    for (let i = 0; i < 40; i++) {
+      await app.tick();
+      if (page.git?.seq === page.seq && !page.git.waiting) return page.git;
+      await wait(50);
+    }
+    return assert.fail('No Git response');
+  }
+  await sync();
+  assert.equal(checks, 0);
+  page.action('list');
+  assert.match((await sync()).blocked!, /无法确认/);
+  history(db => db.prepare('UPDATE thread_history_projection_state SET next_rollout_byte_offset=?').run(size));
+  assert.equal((await sync()).blocked, undefined);
+  page.desktopTask = { task: 'unknown', epoch: 2 };
+  assert.match((await sync()).blocked!, /无法确认/);
+  page.desktopTask = { task: 'unknown', epoch: 3, historyTurn: 'other' };
+  assert.match((await sync()).blocked!, /无法确认/);
+  page.desktopTask = { task: 'unknown', epoch: 4, historyTurn: 'one' };
+  const item = (await sync()).branches?.find(b => b.name === 'feature/search');
+  assert.ok(item);
+  page.action('prepare', item.id);
+  const review = (await sync()).review;
+  assert.ok(review);
+  history(db => db.prepare("INSERT INTO thread_turns VALUES (?, 'two', 'inProgress', NULL, NULL, 2)").run(threadA));
+  page.action('confirm', review.id);
+  assert.match((await sync()).blocked!, /无法确认/);
+  assert.equal(git('branch', '--show-current'), 'main');
+  history(db => db.exec('DELETE FROM thread_turns WHERE rollout_ordinal=2'));
+  page.action('prepare', item.id);
+  const next = (await sync()).review;
+  assert.ok(next);
+  page.desktopTask = { task: 'busy', epoch: 5 };
+  page.action('confirm', next.id);
+  assert.match((await sync()).blocked!, /执行中/);
+  assert.equal(git('branch', '--show-current'), 'main');
+  page.desktopTask = { task: 'unknown', epoch: 6, historyTurn: null };
+  page.action('prepare', item.id);
+  const fresh = (await sync()).review;
+  assert.ok(fresh);
+  page.action('confirm', fresh.id);
+  await sync();
+  assert.equal(git('branch', '--show-current'), 'feature/search');
+  await appendFile(file, row('task_started', 'two'));
+  assert.match((await sync()).blocked!, /执行中/);
+});
 
 test('a cold draft can refresh account quota without resolving a session or mounting Git', async t => {
   const page = new GitPage();

@@ -24,6 +24,10 @@ export class SessionActivity {
 
   constructor(cwd: string) { this.#cwd = localPath(cwd) ?? ''; }
 
+  get idleTurn() {
+    return this.#task === 'idle' && this.#latestTask === 'idle' ? this.#latestTurn : undefined;
+  }
+
   snapshot(complete: boolean): Activity {
     return { cwd: this.#cwd, roots: [...this.#roots], task: complete ? this.#task : 'unknown',
       latestTask: complete ? this.#latestTask : 'unknown', epoch: this.#epoch };

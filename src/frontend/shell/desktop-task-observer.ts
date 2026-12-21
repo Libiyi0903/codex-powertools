@@ -6,14 +6,18 @@ export function watchDesktopTask(notify: () => void) {
   let revision = -1;
   let epoch = 0;
   let task: Task = 'unknown';
+  let activeTurn: string | undefined;
+  let historyTurn: string | null | undefined;
   let bindingTime = 0;
   let changedByNotification = false;
   let disconnected = false;
   const status = (value: unknown): Task => value === 'active' ? 'busy' : value === 'idle' ? 'idle' : 'unknown';
 
-  function change(next: Task) {
-    if (task === next) return;
+  function change(next: Task, candidate?: string | null) {
+    if (next !== 'busy') activeTurn = undefined;
+    if (task === next && historyTurn === candidate) return;
     task = next;
+    historyTurn = candidate;
     epoch++;
     notify();
   }
@@ -40,8 +44,19 @@ export function watchDesktopTask(notify: () => void) {
         change(status(data.params?.status?.type));
       } else if (data.method === 'turn/started' || data.method === 'turn/completed' || data.method === 'thread/closed') {
         changedByNotification = true;
-        // 完成可以晚于空闲通知。等待明确的线程空闲状态再恢复切换。
-        if (data.method !== 'turn/completed' || task !== 'idle') change(data.method === 'turn/started' ? 'busy' : 'unknown');
+        const turn = data.params.turn;
+        const id = typeof turn?.id === 'string' && turn.id ? turn.id : undefined;
+        if (data.method === 'turn/started') {
+          activeTurn = id;
+          change('busy');
+        } else if (data.method === 'thread/closed') {
+          change('unknown');
+        } else if (task !== 'idle' && (!activeTurn || activeTurn === id)) {
+          // A late completion must never clear a newer turn or grant idle by itself.
+          if (!id || activeTurn === id || historyTurn === null || historyTurn === id) {
+            change('unknown', turn?.status === 'completed' ? id : undefined);
+          }
+        }
       }
       return;
     }
@@ -56,14 +71,18 @@ export function watchDesktopTask(notify: () => void) {
   return {
     bind(id: string | null, version: number) {
       if (threadId === id && revision === version) return;
-      threadId = id;
       revision = version;
+      epoch++;
+      // The listener stays attached when only the editor DOM was replaced.
+      if (threadId === id) return;
+      threadId = id;
       bindingTime = Date.now();
       changedByNotification = false;
+      activeTurn = undefined;
+      historyTurn = id && !disconnected ? null : undefined;
       task = 'unknown';
-      epoch++;
     },
-    read(): TaskReading { return { task, epoch }; },
+    read(): TaskReading { return historyTurn === undefined ? { task, epoch } : { task, epoch, historyTurn }; },
     dispose() { window.removeEventListener('message', receive); },
   };
 }

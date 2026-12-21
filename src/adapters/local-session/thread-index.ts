@@ -79,6 +79,29 @@ export async function verifyWorkspaceIndex(workspace: Workspace, home = codexHom
   } catch { return false; }
 }
 
+// Only unversioned, active rollouts resolved below are eligible. The projection
+// and its last completed turn must both end exactly at the reader's EOF.
+export async function verifyCompletedTurn(workspace: Workspace, turn: string, bytes: number, home = codexHome()) {
+  if (!threadPattern.test(workspace.threadId) || !turn || !Number.isSafeInteger(bytes) || bytes <= 0) return false;
+  try {
+    const path = join(await realpath(home), 'thread_history_1.sqlite');
+    if (await realpath(path) !== path) return false;
+    const db = new DatabaseSync(path, { readOnly: true, allowExtension: false, timeout: 100 });
+    try {
+      db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF');
+      const row = db.prepare(`
+        SELECT t.turn_id, t.status, t.completed_at, t.rollout_end_byte_offset, p.next_rollout_byte_offset
+        FROM thread_turns t JOIN thread_history_projection_state p ON p.thread_id = t.thread_id
+        WHERE t.thread_id = ? AND NOT EXISTS (
+          SELECT 1 FROM thread_turns a WHERE a.thread_id = t.thread_id
+          AND (a.status = 'inProgress' OR a.completed_at IS NULL))
+        ORDER BY t.rollout_ordinal DESC LIMIT 1`).get(workspace.threadId);
+      return row?.turn_id === turn && row.status === 'completed' && typeof row.completed_at === 'number' &&
+        row.rollout_end_byte_offset === bytes && row.next_rollout_byte_offset === bytes;
+    } finally { db.close(); }
+  } catch { return false; }
+}
+
 export async function resolveThread(rawId: string, home = codexHome()): Promise<Resolution> {
   if (!threadPattern.test(rawId)) return { state: 'unsupported-id' };
   const threadId = rawId.toLowerCase();

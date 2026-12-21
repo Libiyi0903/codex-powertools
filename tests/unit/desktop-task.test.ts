@@ -57,4 +57,30 @@ test('only current local structured task status can authorize idle', t => {
   emit(status(threadB, 'idle'));
   assert.equal(watcher.read().task, 'idle');
   assert.equal(bumps, 7);
+
+  // A recreated composer invalidates reviews, but the listener never stopped.
+  const previous = watcher.read().epoch;
+  watcher.bind(threadB, 3);
+  assert.deepEqual(watcher.read(), { task: 'idle', epoch: previous + 1 });
+  const turn = (method: string, id: string) => emit({ type: 'mcp-notification', method,
+    params: { threadId: threadB, turn: { id, status: method === 'turn/started' ? 'inProgress' : 'completed' } } });
+  turn('turn/started', 'new');
+  watcher.bind(threadB, 4);
+  turn('turn/completed', 'old');
+  assert.equal(watcher.read().task, 'busy');
+  turn('turn/completed', 'new');
+  assert.equal(watcher.read().task, 'unknown');
+  assert.equal(watcher.read().historyTurn, 'new');
+  emit(status(threadB, 'active'));
+  turn('turn/completed', 'new');
+  assert.equal(watcher.read().task, 'busy');
+  assert.equal(watcher.read().historyTurn, undefined);
+  emit({ type: 'mcp-notification', method: 'thread/closed', params: { threadId: threadB } });
+  turn('turn/completed', 'new');
+  assert.equal(watcher.read().historyTurn, undefined);
+  watcher.bind(threadA, 5);
+  assert.equal(watcher.read().historyTurn, null);
+  emit({ type: 'codex-app-server-connection-changed', state: 'disconnected' });
+  watcher.bind(threadA, 6);
+  assert.equal(watcher.read().historyTurn, undefined);
 });

@@ -1,4 +1,5 @@
 import type { Desktop, Page } from '../../contracts/desktop-bridge.ts';
+import type { TaskReading } from '../../contracts/desktop-task.ts';
 import type { Reading, RenderResult } from '../../contracts/desktop-bridge.ts';
 import type { Resolution } from '../../adapters/local-session/thread-index.ts';
 import { MetricsReader } from '../metrics/metrics-reader.ts';
@@ -45,6 +46,7 @@ export class Companion {
   readonly #desktop: Desktop;
   readonly #resolve: Resolver;
   readonly #verifyWorkspace?: (workspace: MetricsReader['workspace']) => Promise<boolean>;
+  readonly #verifyTurn?: (workspace: MetricsReader['workspace'], turn: string, bytes: number) => Promise<boolean>;
   readonly #quota?: QuotaMonitor;
   readonly #radar?: TrackerRadar;
   readonly #usage?: UsageSession;
@@ -64,10 +66,12 @@ export class Companion {
 
   constructor(desktop: Desktop, resolve: Resolver, quota?: QuotaMonitor,
       radar?: TrackerRadar, usage?: UsageReader, local?: LocalSource,
-      verifyWorkspace?: (workspace: MetricsReader['workspace']) => Promise<boolean>) {
+      verifyWorkspace?: (workspace: MetricsReader['workspace']) => Promise<boolean>,
+      verifyTurn?: (workspace: MetricsReader['workspace'], turn: string, bytes: number) => Promise<boolean>) {
     this.#desktop = desktop;
     this.#resolve = resolve;
     this.#verifyWorkspace = verifyWorkspace;
+    this.#verifyTurn = verifyTurn;
     this.#quota = quota;
     this.#radar = radar;
     if (usage) this.#usage = new UsageSession(usage, () => this.requestTick());
@@ -222,6 +226,14 @@ export class Companion {
     await git?.stop();
   }
 
+  async #confirmedEnd(reader: MetricsReader, status?: TaskReading | null) {
+    if (status?.task !== 'unknown' || status.historyTurn === undefined || !this.#verifyWorkspace || !this.#verifyTurn) return false;
+    const end = reader.idleEnd();
+    if (!end || (status.historyTurn !== null && status.historyTurn !== end.turn)) return false;
+    return await this.#verifyWorkspace(reader.workspace) &&
+      await this.#verifyTurn(reader.workspace, end.turn, end.bytes) && await reader.isCurrent();
+  }
+
   #controller(slot: Slot, reader: MetricsReader, revision: number) {
     const { threadId, rollout, cwd } = reader.workspace;
     return new GitController(async (seq, root, taskEpoch) => {
@@ -230,23 +242,34 @@ export class Companion {
       const match = await this.#resolve(threadId);
       if (match.state !== 'bound' || match.workspace.rollout !== rollout || match.workspace.cwd !== cwd ||
           match.workspace.threadId !== threadId || !current()) return false;
+      let historyVerified = false;
       if (root) {
-        if (this.#verifyWorkspace && !await this.#verifyWorkspace(reader.workspace)) return '无法核对当前会话索引';
         for (const other of this.#slots.values()) {
           if (other === slot) continue;
           const activity = other.reader?.activity();
           const cwd = activity?.cwd ?? other.suspended?.cwd;
           if ((other.git?.root ?? other.suspended?.root) !== root && (!cwd || !inside(root, cwd))) continue;
           const otherReader = other.reader, otherRevision = other.cached?.revision;
-          if (!otherReader || otherRevision === undefined || activity?.latestTask !== 'idle' ||
-              (await other.page.taskStatus?.(otherReader.workspace.threadId, otherRevision))?.task !== 'idle' ||
+          const status = otherReader && otherRevision !== undefined ?
+            await other.page.taskStatus?.(otherReader.workspace.threadId, otherRevision) : null;
+          if (!otherReader || activity?.latestTask !== 'idle' ||
+              (status?.task !== 'idle' && !await this.#confirmedEnd(otherReader, status)) ||
               !await otherReader.isCurrent() || other.reader !== otherReader) {
             return '另一窗口正在使用该工作区，或无法确认它是否空闲';
           }
         }
+        if (taskEpoch === undefined || reader.activity().latestTask !== 'idle') return false;
+        const status = await slot.page.taskStatus?.(threadId, revision);
+        if (status?.epoch !== taskEpoch) return false;
+        if (status.task === 'idle') {
+          if (this.#verifyWorkspace && !await this.#verifyWorkspace(reader.workspace)) return '无法核对当前会话索引';
+          if (!await reader.isCurrent()) return false;
+        } else {
+          historyVerified = await this.#confirmedEnd(reader, status);
+          if (!historyVerified) return false;
+        }
       }
-      if (root && (taskEpoch === undefined || reader.activity().latestTask !== 'idle' || !await reader.isCurrent())) return false;
-      return await slot.page.validGit(threadId, revision, seq, taskEpoch) && current();
+      return await slot.page.validGit(threadId, revision, seq, taskEpoch, historyVerified) && current();
     });
   }
 
@@ -457,7 +480,11 @@ export class Companion {
         const first = !slot.git;
         slot.git ??= this.#controller(slot, slot.reader, revision);
         const { latestTask, cwd, roots, generation, epoch } = slot.reader.activity();
-        const task = desktopTask?.task === 'idle' && latestTask !== 'idle' ? 'unknown' : desktopTask?.task ?? 'unknown';
+        const checking = gitAction ? gitAction.kind !== 'open' && gitAction.kind !== 'close' : slot.git.menuOpen;
+        const task = latestTask === 'busy' || desktopTask?.task === 'busy' ? 'busy' :
+          latestTask === 'idle' && (desktopTask?.task === 'idle' ||
+            (checking && await this.#confirmedEnd(slot.reader, desktopTask))) ? 'idle' : 'unknown';
+        if (!current()) return 'switching';
         slot.git.sample({ cwd, roots, generation, epoch, task, desktopEpoch: desktopTask?.epoch ?? -1 }, gitAction);
         // Publish metrics without waiting for Git discovery on navigation.
         if (first || gitAction) {

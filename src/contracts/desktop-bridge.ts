@@ -48,7 +48,7 @@ export type RenderResult = {
 export type Page = {
   sample: () => Promise<Reading>;
   taskStatus?: (threadId: string, revision: number) => Promise<TaskReading | null>;
-  validGit?: (threadId: string, revision: number, seq: number, taskEpoch?: number) => Promise<boolean>;
+  validGit?: (threadId: string, revision: number, seq: number, taskEpoch?: number, historyVerified?: boolean) => Promise<boolean>;
   present: (next: Presentation) => Promise<RenderResult>;
   dispose: () => Promise<void>;
 };
