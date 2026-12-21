@@ -72,7 +72,8 @@ export function workerRuntime(entry: URL, connection: Connection): Runtime {
 function healthy(before: Summary, after: Summary): boolean {
   if (after.counts.reconnecting || after.counts.switching) return false;
   if (before.windows && !after.windows) return false;
-  if ((before.counts.bound ?? 0) > (after.counts.bound ?? 0)) return false;
+  const bound = (s: Summary) => (s.counts.bound ?? 0) + (s.counts['bound-covered'] ?? 0);
+  if (bound(before) > bound(after)) return false;
   return true;
 }
 

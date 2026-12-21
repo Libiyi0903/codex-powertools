@@ -136,6 +136,8 @@ async function isolatedCheck() {
   const fixtureNow = Math.floor(Date.now() / 1000);
   const releaseQuota = join(root, 'complete-initial-lookup');
   const releaseOldAccount = join(root, 'release-old-account-response');
+  const manualQuota = join(root, 'manual-quota');
+  const quotaReads = join(root, 'quota-reads');
   // The empty app can finish connecting while a mouse test is in progress.
   // Give the disposable quota listener its own event name so startup events
   // cannot advance the scripted responses between a click and its assertion.
@@ -144,17 +146,28 @@ async function isolatedCheck() {
   const isolatedListener = listenerSource.replaceAll("'message', receive", "'fixture-account-message', receive");
   assert.notEqual(isolatedListener, listenerSource);
   await writeFile(quotaListener, isolatedListener);
+  // Point only this temporary worker at a synthetic provider. Leave the
+  // installed app's React root and QueryClient completely untouched.
+  const cacheModule = join(root, 'src', 'usage-cache.ts');
+  const cacheSource = await readFile(cacheModule, 'utf8');
+  const isolatedCache = cacheSource.replaceAll('__codexRoot', '__fixtureRoot');
+  assert.notEqual(isolatedCache, cacheSource);
+  await writeFile(cacheModule, isolatedCache);
   await writeFile(worker, originalWorker.replace("from './quota-source.ts'", "from './quota-fixture.ts'"));
   await writeFile(join(root, 'src', 'quota-fixture.ts'), `
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { createQuotaSource as original } from './quota-source.ts';
+import { readResetSummary } from './personal-reset.ts';
+export { createUsageReader } from './quota-source.ts';
 import type { QuotaSource, QuotaResult } from './quota.ts';
 export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?: string): QuotaSource {
   let index = 0;
   const now = ${fixtureNow};
   const week = { minutes: 10080, remaining: 76, resetsAt: now + 302400 };
+  const fastWeek = { ...week, remaining: 74 };
+  const newMemberWeek = { ...week, remaining: 63 };
   const responses: QuotaResult[] = [
     { state: 'ready', windows: [{ minutes: 300, remaining: 61, resetsAt: now + 3600 }, { ...week, remaining: 35 }] },
     { state: 'ready', windows: [week] },
@@ -162,11 +175,23 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     { state: 'ready', windows: [week] }, // new account, same displayed percentage as the old ring
     { state: 'signed-out' }, { state: 'network' },
     { state: 'ready', windows: [{ minutes: 15, remaining: 0, resetsAt: null }] },
+    { state: 'ready', windows: [{ minutes: 300, remaining: 88, resetsAt: now + 10680 }, fastWeek] },
+    { state: 'ready', windows: [{ ...week, remaining: 92, resetsAt: now + 594000 }] },
+    { state: 'ready', windows: [{ ...week, remaining: 99 }] },
+    { state: 'ready', windows: [{ ...week, remaining: 12, resetsAt: now + 43200 }] },
+    { state: 'ready', windows: [{ ...week, remaining: 0 }] },
+    { state: 'ready', windows: [{ ...week, resetsAt: null }] },
+    { state: 'ready', windows: [{ ...week, remaining: 42 }] }, // current member
+    { state: 'ready', windows: [{ ...week, remaining: 41 }] }, // CLI still sees the old member
+    { state: 'ready', windows: [newMemberWeek] },
   ];
   const gate = ${JSON.stringify(releaseOldAccount)};
   const binding = () => createHash('sha256').update(bindingSalt + (index >= 4 ? ':fixture-second' : ':fixture-only')).digest('hex');
   return { ...original(home, true), binding, async read() {
-    const i = index++;
+    appendFileSync(${JSON.stringify(quotaReads)}, '.');
+    // Losing the only composer on ambiguity can require fresh verification
+    // of the same account. Do not consume the next scripted manual reply.
+    const i = index === 1 && !existsSync(${JSON.stringify(manualQuota)}) ? 0 : index++;
     for (let n = 0; !i && n < 160 && !existsSync(${JSON.stringify(releaseQuota)}); n++)
       await new Promise(resolve => setTimeout(resolve, 25));
     if (i === 2) {
@@ -175,7 +200,13 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
       for (let n = 0; n < 240 && !existsSync(gate); n++) await new Promise(resolve => setTimeout(resolve, 25));
       await writeFile(gate + '.returned', 'ok');
     } else if (i > 0) await new Promise(resolve => setTimeout(resolve, 150));
-    return responses[i] ?? { state: 'no-limits' };
+    const result = responses[i] ?? { state: 'no-limits' };
+    if (result.state !== 'ready') return result;
+    // Anchor the 18-hour consumption sample to delivery, not to app startup.
+    if (result.windows.includes(fastWeek)) fastWeek.resetsAt = Math.ceil(Date.now() / 1000) + 540000;
+    const user = result.windows.includes(newMemberWeek) ? 'synthetic-next' : 'synthetic';
+    const member = createHash('sha256').update(bindingSalt + ':' + JSON.stringify(['member', user])).digest('hex');
+    return { ...result, verified: { subject: 'fixture-' + user, member, personal: readResetSummary({}) } };
   } };
 }
 `);
@@ -204,9 +235,9 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     const world = await link.rpc<{ executionContextId: number }>('Page.createIsolatedWorld', {
       frameId: frameTree.frame.id, worldName: 'PowertoolsSyntheticTest',
     }, sessionId);
-    async function evaluate(expression: string) {
+    async function evaluate(expression: string, mainWorld = false) {
       const reply = await link.rpc<{ result: { value: unknown }; exceptionDetails?: unknown }>('Runtime.evaluate', {
-        expression, returnByValue: true, contextId: world.executionContextId,
+        expression, returnByValue: true, contextId: mainWorld ? undefined : world.executionContextId,
       }, sessionId);
       assert.ok(!reply.exceptionDetails);
       return reply.result.value;
@@ -242,6 +273,48 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
       results.push(stage);
     }
 
+    // The cache is in the document's main world. The composer fixture and
+    // Powertools run in two different isolated worlds in the same document.
+    const cache = (expression: string) => evaluate(expression, true);
+    assert.equal(await cache(`(() => {
+      const listeners = new Set();
+      let active = false, mounted = true;
+      const query = { queryKey: ['rate-limit-status', 'synthetic', 'fixture-only'], getObserversCount: () => +mounted };
+      const login = { getObserversCount: () => 1, state: { status: 'success', data: {
+        authenticatedUserId: 'synthetic', accountId: 'fixture-only', hasChatGptToken: true } } };
+      const store = {
+        findAll({ queryKey }) { return active && queryKey[0] === query.queryKey[0] ? [query] : []; },
+        find({ queryKey, exact }) {
+          return active && exact && queryKey.join('/') === 'vscode/account-info' ? login : undefined;
+        },
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      };
+      const client = { getQueryCache: () => store };
+      window.__fixtureRoot = {
+        _internalRoot: { current: { child: { memoizedProps: { client } } } },
+        subscribers: () => listeners.size,
+        unmount() {
+          mounted = false;
+          query.state.isInvalidated = true;
+          for (const listener of [...listeners]) listener({ type: 'observerRemoved', query });
+        },
+        publish(used) {
+          active = used !== null;
+          if (active) query.state = {
+            status: 'success', dataUpdatedAt: Date.now(), isInvalidated: false,
+            data: { user_id: 'synthetic', account_id: 'fixture-only', plan_type: 'pro',
+              rate_limit: { allowed: true, primary_window: {
+                limit_window_seconds: 604800, used_percent: used, reset_at: ${fixtureNow + 302400},
+              }, secondary_window: null } },
+          };
+          for (const listener of [...listeners]) listener({ type: active ? 'updated' : 'removed', query });
+        },
+      };
+      return true;
+    })()`), true);
     stage = 'cold-draft';
     await evaluate('fixture.root.dataset.composerPlacement = "home"');
     assistant = await createAssistant(connection, root);
@@ -266,6 +339,12 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     const quotaText = () => evaluate('Array.from(' + quota + '.querySelectorAll(".quota-chip-label,.quota-divider"),s=>s.textContent).join("")');
     const localMessage = (data: object) => evaluate('window.dispatchEvent(new MessageEvent("fixture-account-message", ' +
       '{origin:location.origin,source:window,data:' + JSON.stringify({ hostId: 'local', ...data }) + '}))');
+    const nativeAccount = (chatgptAccountId: string, userId: string) => localMessage({
+      type: 'mcp-response', requestMethod: 'account/read', message: {
+        id: 'fixture-account', result: { account: { type: 'chatgpt' }, userId, requiresOpenaiAuth: true,
+          workspaceRouting: { chatgptAccountId } },
+      },
+    });
     const nativeLimits = (shortUsed: number, weekUsed: number) => ({
       type: 'mcp-response', requestMethod: 'account/rateLimits/read',
       message: { id: 'fixture-only', result: { accountId: 'fixture-only', rateLimits: {
@@ -274,13 +353,32 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
         secondary: { windowDurationMins: 10080, usedPercent: weekUsed, resetsAt: fixtureNow + 302400 },
       } } },
     });
-    stage = 'quota-cold-desktop-pair';
+    stage = 'quota-cold-native-week';
     assert.equal(await evaluate(quota + '.dataset.state'), 'loading');
+    await localMessage({ type: 'codex-app-server-connection-changed', state: 'connected', isSnapshot: true });
+    await localMessage({ type: 'codex-app-server-initialized', isSnapshot: true });
+    await evaluate(`{
+      const button = fixture.coldUsage = document.createElement('button');
+      button.style.cssText = 'position:fixed;left:9px;top:9px;width:30px;height:30px';
+      button.setAttribute('aria-label', '用量');
+      button.setAttribute('aria-description', '每周用量：剩余 84%');
+      const ring = document.createElement('span');
+      ring.dataset.transitionPhase = 'settled';
+      button.append(ring);
+      document.documentElement.append(button);
+    }`);
+    await assistant.tick();
+    assert.equal(await quotaText(), '84%');
+    await evaluate('fixture.coldUsage.setAttribute("aria-description","每周用量：剩余 83%")');
+    for (let i = 0; i < 50 && await quotaText() !== '83%'; i++) await wait(15);
+    assert.equal(await quotaText(), '83%');
+    await evaluate('fixture.coldUsage.remove()');
+    await assistant.tick();
+    assert.equal(await quotaText(), '');
+    results.push(stage);
+    stage = 'quota-cold-desktop-pair';
     const nativeStart = performance.now();
-    await localMessage({ type: 'mcp-response', requestMethod: 'account/read', message: {
-      id: 'fixture-account', result: { account: { type: 'chatgpt' }, userId: 'synthetic', requiresOpenaiAuth: true,
-        workspaceRouting: { chatgptAccountId: 'fixture-only' } },
-    } });
+    await nativeAccount('fixture-only', 'synthetic');
     await localMessage(nativeLimits(38, 64));
     for (let i = 0; i < 65 && await quotaText() !== '62%/36%'; i++) await wait(15);
     assert.equal(await quotaText(), '62%/36%');
@@ -304,9 +402,40 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
       }
     }
     const within = (selector: string) => evaluate('((b) => b.top >= 0 && b.bottom <= innerHeight && b.left >= 0 && b.right <= innerWidth && b.width > 0)(' + selector + '.getBoundingClientRect())');
+    const fitsComposer = (selector = '.ctx-panel') => evaluate(`(() => {
+      const p = ${ui(selector)}, card = p.getBoundingClientRect(), root = fixture.root.getBoundingClientRect();
+      return card.width > 0 && card.left >= root.left - .5 && card.right <= root.right + .5 &&
+        card.width <= 304.5 && card.bottom <= root.top && p.scrollWidth <= p.clientWidth &&
+        (!p.matches('.ctx-panel') || root.top < 475 || (card.height <= 455 && p.scrollHeight <= p.clientHeight));
+    })()`);
     stage = 'draft-quota-details-and-first-binding';
-    await clickFixture(quota);
-    assert.equal(await within(panel), true);
+    // Check the first trusted click separately from later toggles. If this
+    // fails, distinguish a missing click or remount from a misplaced card.
+    await evaluate(`{
+      fixture.firstChip = ${quota};
+      fixture.firstClicks = 0;
+      fixture.firstChip.addEventListener('click', e => { if (e.isTrusted) fixture.firstClicks++; });
+    }`);
+    for (const width of [null, '260px', 'min(540px,95vw)']) {
+      if (width) {
+        await clickFixture(quota);
+        assert.equal(await evaluate(panel + '.hidden'), true);
+        await evaluate('fixture.root.style.width=' + JSON.stringify(width));
+        await checkDraft();
+      }
+      await clickFixture(quota);
+      const open = await evaluate(`!${panel}.hidden && ${quota}.getAttribute('aria-expanded') === 'true'`);
+      if (!open || !await within(panel) || !await fitsComposer('.quota-panel')) {
+        console.error('Draft quota click', await evaluate(`({
+          clicks:fixture.firstClicks, sameChip:fixture.firstChip===${quota}, expanded:${quota}.getAttribute('aria-expanded'),
+          hidden:${panel}.hidden, host:fixture.host().style.visibility, viewport:[innerWidth,innerHeight],
+          card:${panel}.getBoundingClientRect().toJSON(), composer:fixture.root.getBoundingClientRect().toJSON()
+        })`));
+        assert.fail('Draft quota panel must open inside the visible composer width');
+      }
+      assert.equal(await evaluate('fixture.inline() && fixture.nativeIntact()'), true);
+    }
+    assert.equal(await evaluate('fixture.firstClicks'), 5);
     assert.equal(await evaluate(panel + '.querySelectorAll(".quota-period").length'), 2);
     assert.equal(await draftOkay(), true);
     await evaluate('fixture.root.dataset.composerPlacement = "thread"');
@@ -320,14 +449,46 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await evaluate(context + '.textContent'), '53.5%');
     assert.equal(await evaluate(session + '.textContent'), '48.0 tok/s');
     assert.equal(await evaluate(session + '.title.includes("≈48.0 tok/s")'), true);
+    assert.equal(await evaluate(session + '.querySelector("line").style.transform'), 'rotate(1deg)');
+    const speedColors = () => evaluate(`(() => {
+      const chip = ${session};
+      return [getComputedStyle(chip.querySelector('span')).color,
+        getComputedStyle(chip.querySelector('circle')).stroke, getComputedStyle(chip.querySelector('line')).stroke];
+    })()`);
+    assert.deepEqual(await speedColors(), Array(3).fill('rgb(80, 147, 53)'));
     assert.equal(await evaluate('fixture.inline() && fixture.nativeIntact()'), true);
     const gaps = await evaluate(`(() => {
       const row = [fixture.rail.children[1], ...fixture.ui('.bar').children].map(el => el.getBoundingClientRect());
-      return row.slice(1).map((b, i) => b.left - row[i].right);
-    })()`) as number[];
-    // Fractional display scaling can turn a 6px gap into 6.000008 CSS pixels.
-    assert.equal(gaps.length, 3);
-    for (const gap of gaps) assert.ok(Math.abs(gap - 6) < 0.05, `Expected a 6px gap, measured ${gap}px`);
+      // Measure the actual label, including any space reserved after the digits.
+      const labels = [${context}, ${session}].map(chip => {
+        const text = document.createRange();
+        text.selectNodeContents(chip.querySelector('span'));
+        return chip.nextElementSibling.querySelector('svg').getBoundingClientRect().left - text.getBoundingClientRect().right;
+      });
+      return { buttons: row.slice(1).map((b, i) => b.left - row[i].right), labels };
+    })()`) as { buttons: number[]; labels: number[] };
+    assert.equal(gaps.buttons.length, 3);
+    for (const gap of gaps.buttons) assert.ok(Math.abs(gap - 2) < 0.05, `Expected a 2px gap, measured ${gap}px`);
+    for (const gap of gaps.labels) assert.ok(Math.abs(gap - 12) < 0.1, `Expected 12px before the next icon, measured ${gap}px`);
+    results.push(stage);
+    stage = 'request-card-with-a-second-rich-text-editor';
+    await evaluate(`{
+      const f = fixture, card = f.question = document.createElement('div');
+      f.beforeQuestion = f.host();
+      card.dataset.composerRequestCard = '';
+      const answer = document.createElement('div');
+      answer.className = 'ProseMirror';
+      answer.contentEditable = 'true';
+      answer.textContent = 'other answer';
+      card.append(answer);
+      f.editor.before(card);
+    }`);
+    assert.equal((await assistant.tick()).counts.bound, 1);
+    assert.equal(await visibleMetrics(), 'context,session,quota');
+    assert.equal(await evaluate('fixture.host() === fixture.beforeQuestion && fixture.inline()'), true);
+    assert.equal(await draftOkay(), true);
+    await evaluate('fixture.question.remove()');
+    assert.equal((await assistant.tick()).counts.bound, 1);
     results.push(stage);
     stage = 'offscreen-composer-does-not-evict-footer';
     await evaluate(`{
@@ -476,9 +637,38 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     stage = 'context-card';
     await clickFixture(context);
     assert.equal(await within(panel), true);
-    assert.equal(await evaluate(panel + '.textContent.includes("138,244 / 258,400")'), true);
+    assert.equal(await fitsComposer(), true);
+    const totals = ui('.ctx-totals');
+    assert.equal(await evaluate(totals + '.textContent'), '138K / 258K');
+    assert.equal(await evaluate(totals + '.title'), '138,244 / 258,400 Token');
+    const contextTokens = () => evaluate('Array.from(' + panel +
+      '.querySelectorAll("details .number span"), el => [el.textContent, el.getAttribute("title")])');
+    assert.deepEqual(await contextTokens(), [
+      ['138K', '138,244 Token'], ['258K', '258,400 Token'], ['138K', '138,244 Token'], ['594', '594 Token'],
+    ]);
     assert.equal(await evaluate(panel + '.textContent.includes("已压缩 1 次")'), true);
-    assert.equal(await evaluate('fixture.host().shadowRoot.querySelectorAll(".share").length'), 6);
+    const messages = ui('[data-group=messages]');
+    const contextValue = (key: string, field: 'amount' | 'share') =>
+      evaluate(ui('[data-group=' + key + '] .ctx-' + field) + '.textContent');
+    assert.equal(await evaluate(panel + '.querySelectorAll(".ctx-rows > .ctx-row").length'), 10);
+    const flatList = () => evaluate(ui('.ctx-rows') +
+      '.querySelector("button, [role=button], [aria-expanded], details, .ctx-sub") === null');
+    assert.equal(await flatList(), true);
+    assert.equal(await evaluate(ui('[data-group=plugins] .ctx-label') + '.textContent'), '插件');
+    assert.equal(await contextValue('messages', 'share'), '36.2%');
+    assert.equal(await contextValue('messages', 'amount'), '93.6K');
+    assert.equal(await contextValue('plugins', 'amount'), '363');
+    assert.equal(await contextValue('free', 'amount'), '120K');
+    assert.equal(await evaluate(ui('[data-group=free] .ctx-amount') + '.title'), '120,156 Token');
+    assert.equal(await contextValue('free', 'share'), '46.5%');
+    assert.equal(await contextValue('cached', 'amount'), '122K');
+    assert.equal(await contextValue('fresh', 'amount'), '16.6K');
+    assert.equal(await contextValue('cached', 'share'), '88%');
+    const contents = await evaluate(ui('.ctx-rows') + '.innerText');
+    await clickFixture(messages);
+    assert.equal(await evaluate(ui('.ctx-rows') + '.innerText'), contents);
+    assert.equal(await flatList(), true);
+    assert.equal(await draftOkay(), true);
     assert.equal(await evaluate(panel + '.scrollWidth <= ' + panel + '.clientWidth'), true);
     results.push(stage);
     stage = 'in-place-data-refresh';
@@ -490,7 +680,14 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     await appendFile(alpha.file, JSON.stringify(fresh) + '\n');
     await assistant.tick();
     assert.equal(await evaluate(context + '.textContent'), '80.5%');
-    assert.equal(await evaluate(panel + '.textContent.includes("208,000 / 258,400")'), true);
+    assert.equal(await evaluate(totals + '.textContent'), '208K / 258K');
+    assert.equal(await evaluate(totals + '.title'), '207,900 / 258,400 Token');
+    assert.deepEqual(await contextTokens(), [
+      ['208K', '207,900 Token'], ['258K', '258,400 Token'], ['208K', '207,900 Token'], ['100', '100 Token'],
+    ]);
+    assert.equal(await contextValue('fresh', 'amount'), '37.9K');
+    assert.equal(await flatList(), true);
+    assert.equal(await contextValue('messages', 'share'), '36.2%');
     assert.equal(await evaluate(panel + '.hidden'), false);
     assert.equal(await draftOkay(), true);
     results.push(stage);
@@ -519,11 +716,21 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await evaluate('fixture.inline()'), true);
     await clickFixture(quota);
     assert.equal(await within(panel), true);
-    assert.equal(await evaluate('Array.from(' + quota + '.querySelectorAll("circle[data-minutes]"),e=>e.dataset.minutes).join(",")'), '300,10080');
+    const arcs = await evaluate('Array.from(' + quota + '.querySelectorAll("circle[data-minutes]"),' +
+      'e=>({minutes:e.dataset.minutes, radius:e.r.baseVal.value, color:getComputedStyle(e).stroke}))') as
+      { minutes: string; radius: number; color: string }[];
+    assert.deepEqual(arcs.map(a => a.minutes), ['300', '10080']);
+    assert.ok(arcs[0]!.radius > arcs[1]!.radius);
+    assert.notEqual(arcs[0]!.color, arcs[1]!.color);
+    assert.deepEqual(arcs.map(a => a.color), await evaluate('Array.from(' + quota +
+      '.querySelectorAll(".quota-chip-label"),e=>getComputedStyle(e).color)'));
     assert.equal(await evaluate('Array.from(' + panel + '.querySelectorAll(".quota-period [role=meter]"), e => ' +
       'e.getAttribute("aria-label")+e.getAttribute("aria-valuetext")).join(",")'), '5 小时额度剩余61%,每周额度剩余35%');
     assert.equal(await evaluate(panel + '.textContent.split("重置时间").length'), 3);
     assert.equal(await evaluate(panel + '.textContent.includes("7 天匀速参考")'), true);
+    assert.equal(await fitsComposer('.quota-panel'), true);
+    assert.equal(await evaluate(panel + '.querySelectorAll(".quota-mark").length'), 1);
+    assert.equal(await evaluate(ui('.quota-forecast') + '.innerText.includes("预计可撑 1.9 天")'), true);
     assert.equal(await evaluate(panel + '.scrollWidth <= ' + panel + '.clientWidth'), true);
     const clock = ui('.quota-clock') + '.textContent';
     const reading = await evaluate(clock);
@@ -532,17 +739,24 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await draftOkay(), true);
     results.push(stage);
     stage = 'quota-same-account-desktop-response';
-    const desktopLimits = nativeLimits(41, 66);
+    // The second visible composer retired the original pairing.
+    await nativeAccount('fixture-only', 'synthetic');
+    const desktopLimits = nativeLimits(100, 66);
     const passiveStart = performance.now();
     await localMessage(desktopLimits);
-    for (let i = 0; i < 50 && await quotaText() !== '59%/34%'; i++) await wait(15);
-    assert.equal(await quotaText(), '59%/34%');
+    for (let i = 0; i < 50 && await quotaText() !== '0%/34%'; i++) await wait(15);
+    assert.equal(await quotaText(), '0%/34%');
     latencyMs.simulatedDesktopResponse = Math.round(performance.now() - passiveStart);
+    // An exhausted five-hour window still has an outer track until reset.
+    assert.equal(await evaluate(quota + '.querySelectorAll("circle:not([data-minutes])").length'), 2);
+    assert.equal(await evaluate(quota + '.title'), '5 小时额度剩余 0% · 每周额度剩余 34%');
+    assert.match(String(await evaluate(ui('.quota-forecast') + '.innerText')), /周额度/);
     results.push(stage);
     stage = 'draft-quota-manual-single-week';
+    await writeFile(manualQuota, 'ok');
     await evaluate('fixture.root.dataset.composerPlacement = "home"');
     await checkDraft();
-    assert.equal(await quotaText(), '59%/34%');
+    assert.equal(await quotaText(), '0%/34%');
     await clickFixture(quota);
     // Record the pending frame in the page so a slow test host cannot miss
     // the 150 ms response window between mouse dispatch and the next sample.
@@ -565,22 +779,25 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     const refreshStart = performance.now();
     await clickFixture(ui('.quota-refresh'));
     // No host tick: the click and the asynchronous response must both wake the worker.
-    for (let i = 0; i < 35 && await quotaText() !== '周76%'; i++) await wait(15);
-    assert.equal(await quotaText(), '周76%');
+    for (let i = 0; i < 35 && await quotaText() !== '76%'; i++) await wait(15);
+    assert.equal(await quotaText(), '76%');
     latencyMs.simulatedRefreshWith150msSource = Math.round(performance.now() - refreshStart);
     assert.deepEqual(await evaluate('fixture.refreshFrame'), {
-      state: 'ready', text: '59%/34%', open: true, refreshing: true, disabled: true,
+      state: 'ready', text: '0%/34%', open: true, refreshing: true, disabled: true,
     });
     assert.equal(await evaluate(quota + '.getAttribute("aria-busy")'), 'false');
     assert.equal(await within(panel), true);
     assert.equal(await evaluate(ui('.quota-refresh') + '.textContent.includes("刷新中")'), false);
     assert.equal(await evaluate(quota + '.querySelectorAll("circle[data-minutes]").length'), 1);
-    assert.equal(await evaluate(ui('.quota-chip .quota-center') + '.textContent'), '周');
+    assert.equal(await evaluate(quota + '.textContent'), '76%');
+    assert.equal(await evaluate(quota + '.title'), '每周额度剩余 76%');
+    assert.equal(await evaluate(quota + '.querySelector("svg path") !== null'), true);
     assert.equal(await evaluate(panel + '.textContent.includes("5 小时")'), false);
     assert.equal(await evaluate(panel + '.textContent.includes("多 26 个百分点")'), true);
+    assert.equal(await evaluate(ui('.quota-forecast') + '.innerText.includes("预计可撑至重置")'), true);
     await evaluate('fixture.root.dataset.composerPlacement = "thread"');
     assert.equal((await assistant.tick()).counts.bound, 1);
-    assert.equal(await quotaText(), '周76%');
+    assert.equal(await quotaText(), '76%');
     await clickFixture(quota);
     results.push(stage);
     stage = 'native-usage-ring';
@@ -599,12 +816,65 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await evaluate(panel + '.textContent.includes("跟随客户端")'), true);
     const nativeChange = performance.now();
     await evaluate('fixture.usage.setAttribute("aria-description","每周用量：剩余 75%")');
-    for (let i = 0; i < 50 && await quotaText() !== '周75%'; i++) await wait(15);
-    assert.equal(await quotaText(), '周75%');
+    for (let i = 0; i < 50 && await quotaText() !== '75%'; i++) await wait(15);
+    assert.equal(await quotaText(), '75%');
     latencyMs.simulatedUsageRing = Math.round(performance.now() - nativeChange);
     assert.equal(await evaluate(panel + '.querySelector("[role=meter]").getAttribute("aria-valuenow")'), '75');
+    assert.equal(await evaluate(ui('.quota-delta') + '.textContent'), '余量多 25 个百分点');
     assert.equal(await evaluate(panel + '.textContent.includes("重置时间")'), true);
     assert.equal(await draftOkay(), true);
+    results.push(stage);
+    stage = 'quota-collapsed-sidebar';
+    await evaluate('fixture.usage.hidden = true');
+    await assistant.tick();
+    assert.equal(await quotaText(), '75%');
+    assert.equal(await evaluate(ui('.quota-group') + '.textContent.includes("上次圆环读数")'), true);
+    assert.equal(await evaluate(ui('.quota-delta') + '.textContent'), '余量多 25 个百分点');
+    await evaluate('fixture.usage.hidden = false');
+    await assistant.tick();
+    assert.equal(await evaluate(ui('.quota-group') + '.textContent.includes("跟随客户端")'), true);
+    assert.equal(await quotaText(), '75%');
+    results.push(stage);
+    stage = 'quota-main-world-cache';
+    const readsBeforeCache = await readFile(quotaReads, 'utf8');
+    assert.equal(await cache('window.__fixtureRoot.subscribers()'), 1);
+    // Let the ring's MutationObserver finish first. The next change has
+    // no assistant.tick(), host-side refresh or synthetic account event.
+    await evaluate('fixture.usage.hidden = true');
+    const heldRing = ui('.quota-group') + '.textContent.includes("上次圆环读数")';
+    for (let i = 0; i < 65 && !await evaluate(heldRing); i++) await wait(15);
+    assert.equal(await evaluate(heldRing), true);
+    assert.equal(await quotaText(), '75%');
+    for (const remaining of [74, 73]) {
+      if (remaining === 73) {
+        await evaluate('fixture.usage.remove()');
+        await cache('window.__fixtureRoot.unmount()');
+        const held = await assistant.tick();
+        assert.equal(held.cacheWait, 'invalidated');
+        assert.equal(held.cacheReceived, undefined);
+        assert.equal(await quotaText(), '74%');
+      }
+      const start = performance.now();
+      await cache('window.__fixtureRoot.publish(' + (100 - remaining) + ')');
+      for (let i = 0; i < 65 && await quotaText() !== remaining + '%'; i++) await wait(15);
+      assert.equal(await quotaText(), remaining + '%');
+      latencyMs[remaining === 74 ? 'cacheHiddenSidebar' : 'cacheRemovedButton'] = Math.round(performance.now() - start);
+      assert.equal(await evaluate(panel + '.querySelector("[role=meter]").getAttribute("aria-valuenow")'), String(remaining));
+      assert.match(String(await evaluate(panel + '.innerText')), /官方用量缓存/);
+      assert.equal(await evaluate(panel + '.querySelector(".quota-clock") !== null'), true);
+    }
+    const resumed = await assistant.tick();
+    assert.equal(resumed.cacheWait, undefined);
+    assert.equal(resumed.cacheChanges, 1);
+    assert.equal(resumed.quotaCache, 1);
+    assert.equal(await readFile(quotaReads, 'utf8'), readsBeforeCache);
+    assert.equal(await draftOkay(), true);
+    // Removing the query and restoring an older sidebar reading must not
+    // increase our last observation during the same verified period.
+    await cache('window.__fixtureRoot.publish(null)');
+    await evaluate('fixture.usage.hidden = false; document.documentElement.append(fixture.usage)');
+    await assistant.tick();
+    assert.equal(await quotaText(), '73%');
     results.push(stage);
     stage = 'manual-refresh-across-account-switch';
     await wait(Math.max(0, 2600 - (performance.now() - refreshStart)));
@@ -613,35 +883,39 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await evaluate(quota + '.getAttribute("aria-busy")'), 'true');
     await evaluate('fixture.usage.hidden = true');
     await assistant.tick();
-    assert.equal(await quotaText(), '周75%');
-    assert.equal(await evaluate(panel + '.querySelector("[role=meter]").getAttribute("aria-valuenow")'), '75');
+    assert.equal(await quotaText(), '73%');
+    assert.equal(await evaluate(panel + '.querySelector("[role=meter]").getAttribute("aria-valuenow")'), '73');
     await localMessage({ type: 'mcp-notification', method: 'account/updated', params: { authMode: 'chatgpt' } });
     assert.equal(await quotaText(), '');
     assert.equal(await evaluate(panel + '.querySelector("[role=meter]") === null'), true);
+    assert.equal(await evaluate(panel + '.querySelector(".quota-pace,.quota-mark") === null'), true);
     await evaluate(`{
       fixture.usage.setAttribute('aria-description','每周用量：剩余 76%');
       fixture.usage.hidden = false;
       fixture.stale = false;
       fixture.checkAccount = new MutationObserver(() => {
-        if (/12%|75%/.test(fixture.ui('[data-metric=quota]').textContent + fixture.ui('.panel').textContent)) fixture.stale = true;
+        if (/12%|73%|75%/.test(fixture.ui('[data-metric=quota]').textContent + fixture.ui('.panel').textContent)) fixture.stale = true;
       });
       fixture.checkAccount.observe(fixture.host().shadowRoot, { childList: true, subtree: true, characterData: true });
     }`);
-    for (let i = 0; i < 60 && await quotaText() !== '周76%'; i++) await wait(15);
-    assert.equal(await quotaText(), '周76%');
+    await nativeAccount('fixture-second', 'synthetic');
+    for (let i = 0; i < 60 && await quotaText() !== '76%'; i++) await wait(15);
+    assert.equal(await quotaText(), '76%');
     await evaluate('fixture.usage.setAttribute("aria-description","每周用量：剩余 12%")');
     await writeFile(releaseOldAccount, 'go');
     for (let i = 0; i < 60 && !await readFile(releaseOldAccount + '.returned', 'utf8').catch(() => ''); i++) await wait(15);
     assert.equal(await readFile(releaseOldAccount + '.returned', 'utf8'), 'ok');
     await assistant.tick();
-    assert.equal(await quotaText(), '周76%');
+    assert.equal(await quotaText(), '76%');
     assert.equal(await evaluate(panel + '.querySelector("[role=meter]").getAttribute("aria-valuenow")'), '76');
+    assert.equal(await evaluate(ui('.quota-delta') + '.textContent'), '余量多 26 个百分点');
     assert.equal(await evaluate('fixture.checkAccount.disconnect(); fixture.stale'), false);
     results.push(stage);
     stage = 'quota-logout-offline-and-zero';
     await setIdentity('guest');
     assert.equal(await evaluate(quota + '.dataset.state'), 'signed-out');
     assert.equal(await evaluate(panel + '.textContent.includes("未登录")'), true);
+    assert.equal(await evaluate(panel + '.querySelector(".quota-pace,.quota-mark") === null'), true);
     assert.equal(await evaluate(panel + '.textContent.includes("75%")'), false);
     await evaluate('fixture.usage.remove()');
     await setIdentity('offline');
@@ -655,10 +929,70 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await evaluate(session + '.textContent'), '48.0 tok/s');
     assert.equal(await draftOkay(), true);
     results.push(stage);
+    stage = 'quota-budget-and-projection';
+    const quotaCard = async () => String(await evaluate(ui('.quota-panel') + '.innerText'));
+    await setIdentity('weekly-fast');
+    assert.equal(await quotaText(), '88%/74%');
+    const reference = await quotaCard();
+    for (const value of ['账号额度', 'Codex', '本地估算', '第 1 / 7 天', '消耗超前 15 个百分点',
+      '后续预算 12%/天', '预计可撑 2.1 天']) assert.ok(reference.includes(value), value);
+    assert.match(String(await evaluate(ui('.quota-budget') + '.title')), /11\.84%/);
+    assert.match(String(await evaluate(ui('.quota-projection') + '.title')), /34\.67%/);
+    assert.equal(await evaluate(ui('.quota-mark') + '.closest(".quota-period").dataset.minutes'), '10080');
+    const tick = Number(await evaluate('parseFloat(' + ui('.quota-mark') + '.style.left)'));
+    assert.ok(tick > 89.2 && tick < 89.3);
+    await evaluate('fixture.root.style.width="260px";fixture.root.style.backgroundColor="rgb(24,24,26)"');
+    assert.equal((await assistant.tick()).counts.bound, 1);
+    assert.equal(await fitsComposer('.quota-panel'), true);
+    assert.equal(await evaluate('fixture.inline() && fixture.nativeIntact()'), true);
+    assert.equal(await evaluate('fixture.host().dataset.theme'), 'dark');
+    await evaluate('fixture.root.style.width="min(540px,95vw)";fixture.root.style.backgroundColor="white"');
+    results.push(stage);
+    stage = 'quota-forecast-boundaries';
+    await setIdentity('weekly-early');
+    assert.match(await quotaCard(), /周期刚开始/);
+    assert.doesNotMatch(await quotaCard(), /后续预算|预计/);
+    await setIdentity('weekly-light-use');
+    assert.match(await quotaCard(), /用量不足 2%，暂不预测/);
+    await setIdentity('weekly-final');
+    assert.match(await quotaCard(), /最后一天剩余 12%/);
+    assert.doesNotMatch(await quotaCard(), /%\/天/);
+    await setIdentity('weekly-zero');
+    assert.equal(await quotaText(), '0%');
+    assert.match(await quotaCard(), /本周额度已用完/);
+    assert.doesNotMatch(await quotaCard(), /后续预算|预计/);
+    assert.equal(await evaluate(panel + '.querySelector(".quota-meter i") === null'), true);
+    await setIdentity('weekly-no-reset');
+    assert.match(await quotaCard(), /未提供重置时间/);
+    assert.equal(await evaluate(panel + '.querySelector(".quota-pace,.quota-mark,.quota-clock") === null'), true);
+    assert.equal(await draftOkay(), true);
+    results.push(stage);
+    stage = 'quota-same-workspace-member-switch';
+    await setIdentity('shared-workspace');
+    await nativeAccount('fixture-second', 'synthetic');
+    for (let i = 0; i < 65 && await quotaText() !== '42%'; i++) await wait(15);
+    assert.equal(await quotaText(), '42%');
+    assert.match(await quotaCard(), /7 天匀速参考/);
+    // Only the member changes. An independent reply for the old user must
+    // not pass the workspace check or bring back the old weekly estimate.
+    await nativeAccount('fixture-second', 'synthetic-next');
+    for (let i = 0; i < 65 && await evaluate(quota + '.dataset.state') !== 'identity'; i++) await wait(15);
+    assert.equal(await evaluate(quota + '.dataset.state'), 'identity');
+    assert.equal(await quotaText(), '');
+    assert.doesNotMatch(await quotaCard(), /42%|41%|后续预算|预计/);
+    assert.equal(await evaluate(panel + '.querySelector(".quota-pace,.quota-mark,[role=meter]") === null'), true);
+    for (let i = 0; i < 80 && await evaluate(ui('.quota-refresh') + '.disabled'); i++) await wait(50);
+    await clickFixture(ui('.quota-refresh'));
+    for (let i = 0; i < 65 && await quotaText() !== '63%'; i++) await wait(15);
+    assert.equal(await quotaText(), '63%');
+    assert.match(await quotaCard(), /7 天匀速参考/);
+    assert.equal(await draftOkay(), true);
+    results.push(stage);
     stage = 'quota-desktop-login-and-late-response';
     await localMessage({ type: 'mcp-notification', method: 'account/updated', params: { authMode: 'chatgpt' } });
     assert.equal(await evaluate(quota + '.dataset.state'), 'loading');
     await localMessage(desktopLimits);
+    await nativeAccount('fixture-second', 'synthetic-next');
     for (let i = 0; i < 50 && await evaluate(quota + '.dataset.state') === 'loading'; i++) await wait(15);
     assert.equal(await evaluate(quota + '.dataset.state'), 'no-limits');
     assert.equal(await evaluate(context + '.textContent'), '80.5%');
@@ -667,11 +1001,48 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     stage = 'session-chart';
     await clickFixture(session);
     assert.equal(await within(panel), true);
-    assert.equal(await evaluate(panel + '.getBoundingClientRect().bottom < fixture.editor.getBoundingClientRect().top'), true);
-    assert.equal(await evaluate(panel + '.textContent.includes("≈1.65 秒") && ' + panel + '.textContent.includes("831 ms")'), true);
-    assert.equal(await evaluate('fixture.host().shadowRoot.querySelectorAll(".chart circle").length'), 32);
-    await evaluate(ui('.chart') + '.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft",bubbles:true}))');
-    assert.equal(await evaluate(ui('.chart') + '.getAttribute("aria-valuenow")'), '15');
+    assert.equal(await fitsComposer('.session-panel'), true);
+    const stats = await evaluate('Array.from(' + panel + '.querySelectorAll(".row"), row => row.textContent)') as string[];
+    for (const expected of [
+      '完成轮次 / 本地步数16 / 35', '记录模型gpt-6', '累计 Token1.16M', '响应数 / 工具调用16 / 2',
+      '平均速度≈42.6 tok/s', '峰值速度≈54.0 tok/s', '最近速度≈48.0 tok/s', '累计缓存命中率83.3%',
+      '回复片段用时1 分 4 秒', '命令用时3.50 秒', '平均首 Token 延迟681 ms',
+      'API 参考费用—', '流式状态—', '模型总用时—',
+    ]) assert.ok(stats.includes(expected), expected);
+    const sessionTotal = ui('.session-total');
+    assert.equal(await evaluate(sessionTotal + '.title'), '1,159,294 Token');
+    const sessionText = String(await evaluate(panel + '.innerText'));
+    assert.match(sessionText, /近 14 段/);
+    assert.match(sessionText, /均值 ≈43\.9 tok\/s/);
+    const chart = ui('.chart');
+    assert.equal(await evaluate(chart + '.querySelectorAll("circle").length'), 28);
+    const chartKey = (key: string) => evaluate(chart +
+      '.dispatchEvent(new KeyboardEvent("keydown",{key:' + JSON.stringify(key) + ',bubbles:true}))');
+    const checkPoint = async (position: number, ...values: string[]) => {
+      assert.equal(await evaluate(chart + '.getAttribute("aria-valuenow")'), String(position));
+      const text = String(await evaluate(ui('.chart-value') + '.textContent'));
+      for (const value of values) assert.ok(text.includes(value), value);
+    };
+    await checkPoint(14, '≈48.0 tok/s', '88%', '输出 192', '本轮首 Token 831 ms');
+    await chartKey('ArrowLeft');
+    await checkPoint(13, '≈45.0 tok/s', '91%', '输出 180', '本轮首 Token 811 ms');
+    await chartKey('Home');
+    await checkPoint(1, '≈34.0 tok/s', '86%', '输出 136', '本轮首 Token 571 ms');
+    await chartKey('End');
+    await checkPoint(14, '≈48.0 tok/s', '88%', '输出 192', '本轮首 Token 831 ms');
+    await evaluate(panel + '.scrollTop = ' + panel + '.scrollHeight');
+    await clickFixture(ui('summary'));
+    await assistant.tick();
+    const explanation = String(await evaluate(ui('details[open]') + '.innerText'));
+    assert.match(explanation, /统计口径/);
+    const detailTokens = () => evaluate('Array.from(' + panel +
+      '.querySelectorAll(".session-input, .session-output, .session-cached"), el => [el.textContent, el.getAttribute("title")])');
+    assert.deepEqual(await detailTokens(), [
+      ['1.15M', '1,152,994 Token'], ['6.3K', '6,300 Token'], ['961K', '960,908 Token'],
+    ]);
+    assert.match(explanation, /≈1\.65 秒/);
+    assert.match(explanation, /831 ms/);
+    assert.equal(await fitsComposer('.session-panel'), true);
     await evaluate('fixture.editor.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');
     assert.equal(await evaluate(panel + '.hidden'), true);
     await clickFixture(context);
@@ -684,10 +1055,18 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     const narrow = await assistant.tick();
     assert.equal(await evaluate('fixture.host().dataset.theme'), 'dark');
     assert.equal(await evaluate('fixture.host().hasAttribute("data-compact")'), true);
+    assert.deepEqual(await speedColors(), Array(3).fill('rgb(149, 217, 109)'));
     assert.equal(narrow.counts.bound, 1);
     assert.equal(await evaluate('fixture.inline() && fixture.nativeIntact()'), true);
+    await clickFixture(context);
+    assert.equal(await fitsComposer(), true);
+    assert.equal(await evaluate(panel + '.offsetWidth <= 260'), true);
     await clickFixture(session);
     assert.equal(await within(panel), true);
+    assert.equal(await fitsComposer('.session-panel'), true);
+    assert.equal(await evaluate(panel + '.offsetWidth <= 260'), true);
+    assert.equal(await evaluate('fixture.inline() && fixture.nativeIntact()'), true);
+    assert.equal(await draftOkay(), true);
     await evaluate('fixture.root.style.width="176px"');
     assert.equal((await assistant.tick()).counts['bound-hidden'], 1);
     assert.equal(await evaluate(panel + '.hidden && fixture.nativeIntact()'), true);
@@ -717,7 +1096,10 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     const gitUI = (selector: string) => 'fixture.git(' + JSON.stringify(selector) + ')';
     const gitKey = (name: string) => gitUI('[data-git=' + name + ']');
     const feature = gitUI('[data-git=branch][aria-label="feature/search"]');
-    const gitMenu = gitUI('.git-menu'), find = gitUI('input');
+    const gitMenu = gitUI('.git-menu');
+    const gitFocus = 'fixture.gitHost().shadowRoot.activeElement';
+    const pressGit = (key: string) => evaluate(gitFocus +
+      '.dispatchEvent(new KeyboardEvent("keydown",{key:' + JSON.stringify(key) + ',bubbles:true,cancelable:true}))');
     async function untilGit(condition: string) {
       for (let i = 0; i < 35; i++) {
         await assistant!.tick();
@@ -748,14 +1130,24 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await evaluate(gitUI('[data-current]') + '.disabled'), true);
     assert.equal(await evaluate(gitUI('[data-occupied]') + '.disabled'), true);
     assert.equal(await evaluate(gitUI('[data-occupied]') + '.textContent.includes("other worktree")'), true);
-    const search = (value: string) => evaluate(find + '.value = ' + JSON.stringify(value) + ';' +
-      find + '.dispatchEvent(new Event("input",{bubbles:true}))');
-    await search('other worktree');
-    assert.equal(await evaluate(gitUI('.git-list') + '.childElementCount'), 1);
-    assert.equal(await evaluate(gitUI('[data-occupied]') + '.disabled'), true);
-    await search('SEARCH');
-    assert.equal(await evaluate(gitUI('.git-list') + '.childElementCount'), 1);
-    assert.equal(await evaluate(feature + '.disabled'), false);
+    assert.equal(await evaluate(gitUI('input,.git-search,[data-git=refresh]')), null);
+    assert.equal(await evaluate(gitUI('.git-heading') + '.querySelectorAll("button").length'), 1);
+    assert.equal(await evaluate(gitUI('.git-list') + '.childElementCount'), 4);
+    assert.equal(await evaluate(gitFocus + ' === ' + gitMenu), true);
+    const fix = gitUI('[data-git=branch][aria-label="修复/菜单"]');
+    await pressGit('ArrowDown');
+    assert.equal(await evaluate(gitFocus + ' === ' + feature), true);
+    await pressGit('ArrowDown');
+    assert.equal(await evaluate(gitFocus + ' === ' + fix), true);
+    await pressGit('ArrowUp');
+    assert.equal(await evaluate(gitFocus + ' === ' + feature), true);
+    await pressGit('Escape');
+    assert.equal(await evaluate(gitMenu + '.hidden'), true);
+    await clickGit(gitKey('branches'));
+    await untilGit(ready);
+    await pressGit('ArrowUp');
+    assert.equal(await evaluate(gitFocus + ' === ' + fix), true);
+    assert.equal(await draftOkay(), true);
     results.push(stage);
     stage = 'git-cancel-and-recheck';
     await clickGit(feature);
@@ -780,8 +1172,9 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     await unlink(pendingFile);
     results.push(stage);
     stage = 'git-composer-busy';
+    await clickGit(gitKey('close'));
     await evaluate('fixture.rail.lastChild.setAttribute("aria-label","停止生成")');
-    await clickGit(gitKey('refresh'));
+    await clickGit(gitKey('branches'));
     await untilGit(gitUI('.git-status') + '.textContent.includes("执行中") && ' + feature + '.disabled');
     assert.equal(git('branch', '--show-current'), 'main');
     await evaluate('fixture.rail.lastChild.removeAttribute("aria-label")');
@@ -920,34 +1313,104 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     results.push(stage);
 
     stage = 'first-usage-then-first-speed';
+    const localTurn = '019cf000-0000-7000-8000-000000000078';
+    await appendFile(bravo.file, JSON.stringify({ type: 'event_msg', payload: {
+      type: 'task_started', turn_id: localTurn,
+    } }) + '\n');
     await appendFile(bravo.file, JSON.stringify(fresh) + '\n');
-    await assistant.tick();
+    assert.deepEqual((await assistant.tick()).readings, { context: 1, speed: 0 });
     assert.equal(await visibleMetrics(), 'context,quota');
     assert.equal(await evaluate(context + '.textContent'), '80.5%');
     await appendFile(bravo.file, JSON.stringify({ type: 'event_msg', payload: {
       type: 'item_completed', item: { type: 'AgentMessage', id: 'first' },
       started_at_ms: 100, completed_at_ms: 2100, content_token_count: 90,
     } }) + '\n');
+    assert.deepEqual((await assistant.tick()).readings, { context: 1, speed: 1 });
+    assert.equal(await visibleMetrics(), 'context,session,quota');
+    assert.equal(await evaluate(session + '.textContent'), '45.0 tok/s');
+    await clickFixture(session);
+    assert.equal(await fitsComposer('.session-panel'), true);
+    assert.equal(await evaluate(chart + '.getAttribute("aria-valuemax")'), '1');
+    await checkPoint(1, '≈45.0 tok/s', '输出 90', '缓存 —', '本轮首 Token —');
+    assert.equal(await evaluate(sessionTotal + '.textContent'), '—');
+    assert.equal(await evaluate(sessionTotal + '.hasAttribute("title")'), false);
+    assert.deepEqual(await detailTokens(), [['—', null], ['—', null], ['—', null]]);
+    assert.doesNotMatch(String(await evaluate(panel + '.textContent')), /gpt-6|1\.16M|831 ms/);
+    await clickFixture(session);
+    assert.equal(await evaluate('fixture.inline() && fixture.nativeIntact()'), true);
+    assert.equal(await draftOkay(), true);
+    results.push(stage);
+
+    stage = 'local-first-turn-without-portal-id';
+    await evaluate(`{
+      const f = fixture;
+      const area = f.area = document.createElement('div');
+      area.dataset.appActionTimelineScroll = '';
+      const footer = document.createElement('footer');
+      footer.dataset.threadScrollFooter = 'true';
+      const turn = document.createElement('section');
+      turn.dataset.turnKey = 'local';
+      turn.style.cssText = 'display:block;width:50px;height:28px';
+      const key = f.key = document.createElement('div');
+      key.dataset.contentSearchTurnKey = '${localTurn}';
+      turn.append(key);
+      area.append(turn, footer);
+      const row = f.row = document.createElement('div');
+      row.dataset.appActionSidebarThreadActive = 'true';
+      row.dataset.appActionSidebarThreadKind = 'local';
+      row.dataset.appActionSidebarThreadHostId = 'local';
+      row.dataset.sidebarArchiveThreadId = '${threadB}';
+      row.style.cssText = 'position:fixed;top:0;width:40px;height:20px';
+      document.body.append(row, area);
+      footer.append(f.root);
+      delete f.portal.dataset.aboveComposerConversationId;
+    }`);
     await assistant.tick();
     assert.equal(await visibleMetrics(), 'context,session,quota');
     assert.equal(await evaluate(session + '.textContent'), '45.0 tok/s');
-    assert.equal(await evaluate('fixture.inline() && fixture.nativeIntact()'), true);
+    assert.equal(await evaluate('fixture.gitHost() === null'), true);
+    await evaluate(`fixture.newest = fixture.key.parentNode.cloneNode(false);
+      fixture.key.parentNode.after(fixture.newest)`);
+    await checkDraft();
+    await evaluate('fixture.newest.remove();fixture.key.parentNode.style.display = "none"');
+    await checkDraft();
+    await evaluate('fixture.key.parentNode.style.display = "block";fixture.row.hidden = true');
+    await checkDraft();
+    await evaluate('fixture.row.hidden = false');
+    assert.deepEqual((await assistant.tick()).readings, { context: 1, speed: 1 });
+    await evaluate(`fixture.row.dataset.sidebarArchiveThreadId = "${threadA}"`);
+    await checkDraft();
+    await evaluate(`fixture.row.dataset.sidebarArchiveThreadId = "${threadB}";fixture.key.dataset.contentSearchTurnKey = "${threadA}"`);
+    await checkDraft();
+    await evaluate(`fixture.key.dataset.contentSearchTurnKey = "${localTurn}";fixture.root.dataset.composerPlacement="home"`);
+    await checkDraft();
+    await evaluate('fixture.root.dataset.composerPlacement="thread";fixture.row.dataset.appActionSidebarThreadHostId="remote"');
+    await checkDraft();
+    await evaluate('document.body.append(fixture.root);fixture.area.remove();fixture.row.remove()');
+    await change(threadB);
+    assert.equal((await assistant.tick()).counts.bound, 1);
+    assert.equal(await visibleMetrics(), 'context,session,quota');
     assert.equal(await draftOkay(), true);
     results.push(stage);
 
     stage = 'hot-update';
     await writeFile(quotaListener, listenerSource);
+    await writeFile(cacheModule, cacheSource);
     await writeFile(uiModule, closed);
     await writeFile(gitModule, gitClosed);
     await writeFile(controller, originalGit);
     const renderer = join(root, 'src', 'renderer.ts');
     const original = await readFile(renderer, 'utf8');
-    const edited = original.replace("marker.dataset.codexPowertools = 'p1';",
-      "marker.dataset.codexPowertools = 'p1'; marker.dataset.testBuild = next.label === 'Bravo' ? 'v2' : 'wrong';");
+    // The marker is now created before a presentation exists. Check the
+    // label inside present(), once the revision and marker are verified.
+    const edited = original.replace('if (bound && next.git) {',
+      "marker.dataset.testBuild = next.label === 'Bravo' ? 'v2' : 'wrong'; if (bound && next.git) {");
     assert.notEqual(original, edited);
     await writeFile(renderer, edited);
     const accepted = await publish();
     assert.equal(await assistant.update(), 'updated');
+    assert.equal(await cache('window.__fixtureRoot.subscribers()'), 0);
+    await cache('delete window.__fixtureRoot');
     assert.equal(await assistant.update(), 'unchanged');
     assert.equal((await builds.initial()).request, accepted);
     assert.equal(await count(), 1);

@@ -13,6 +13,10 @@ import { makeRepo } from './git-fixtures.ts';
 import type { GitAction } from '../src/git-controller.ts';
 import { QuotaService } from '../src/quota.ts';
 
+const owner = { binding: 'workspace', member: 'user' };
+const verified = { member: owner.member, subject: 'demo', personal: {
+  availableCount: null, ordinaryUsageAllowed: null, details: 'missing' as const, credits: [],
+} };
 const resolve = async (threadId: string): Promise<Resolution> => ({
   state: 'bound', workspace: { threadId, label: threadId === threadA ? 'Alpha' : 'Bravo', cwd: 'not-for-output', rollout: '' },
 });
@@ -49,13 +53,15 @@ test('a manual refresh during first binding cannot be replaced by desktop prefet
   const home = await tempdir(t);
   await makeSession(home, threadA, 'Alpha');
   const page = new FakePage();
+  page.reading.quotaOwner = owner;
   page.reading.refreshQuota = true;
   const requests: boolean[] = [];
   const quota = new QuotaService({
+    binding: () => owner.binding,
     stamp: () => 'one',
     async read(_signal, desktop) {
       requests.push(!!desktop);
-      return { state: 'ready', windows: [{ minutes: 300, remaining: 37, resetsAt: null }] };
+      return { state: 'ready', verified, windows: [{ minutes: 300, remaining: 37, resetsAt: null }] };
     },
   });
   const app = new Companion({ list: async () => ['p'], attach: async () => page }, id => resolveThread(id, home), quota);
@@ -70,14 +76,16 @@ test('quota survives a draft but never a login change, and thread readings stay 
   await makeSession(home, threadB, 'Bravo');
   let calls = 0, stamp = 'first';
   const quota = new QuotaService({
+    binding: () => owner.binding,
     stamp: () => stamp,
     async read() {
       calls++;
-      return { state: 'ready', windows: [{ minutes: 300, remaining: 70, resetsAt: null },
+      return { state: 'ready', verified, windows: [{ minutes: 300, remaining: 70, resetsAt: null },
         { minutes: 10080, remaining: 50, resetsAt: null }] };
     },
   });
   const page = new FakePage();
+  page.reading.quotaOwner = owner;
   const lookups: string[] = [];
   const app = new Companion({ list: async () => ['p'], attach: async () => page }, id => {
     lookups.push(id);
@@ -195,12 +203,14 @@ class GitPage extends FakePage {
 test('a cold draft can refresh account quota without resolving a session or mounting Git', async t => {
   const page = new GitPage();
   page.switchTo(null);
+  page.reading.quotaOwner = owner;
   let reads = 0, lookups = 0;
   const quota = new QuotaService({
+    binding: () => owner.binding,
     stamp: () => 'one',
     async read() {
       reads++;
-      return { state: 'ready', windows: [{ minutes: 300, remaining: 80 - reads, resetsAt: null }] };
+      return { state: 'ready', verified, windows: [{ minutes: 300, remaining: 80 - reads, resetsAt: null }] };
     },
   }, () => 100);
   const app = new Companion({ list: async () => ['p'], attach: async () => page }, id => {
@@ -229,6 +239,33 @@ test('a cold draft can refresh account quota without resolving a session or moun
   assert.equal(page.git, undefined);
 });
 
+test('a pending local composer only gets metrics for the matching latest turn and never gets Git', async t => {
+  const home = await tempdir(t);
+  const { file } = await makeSession(home, threadB, 'Bravo');
+  const page = new GitPage();
+  const app = new Companion({ list: async () => ['p'], attach: async () => page }, id => resolveThread(id, home),
+    { sample: () => ({ state: 'loading' }), clear: () => {} });
+  t.after(() => app.stop());
+  const started = (turn_id: string) => JSON.stringify({ type: 'event_msg', payload: { type: 'task_started', turn_id } }) + '\n';
+  const turn = '019cf000-0000-7000-8000-000000000078';
+  page.switchTo(null);
+  page.reading.pending = { threadId: threadB, turnId: turn };
+  assert.equal((await app.tick()).counts['quota-only'], 1);
+  assert.equal(page.metrics, undefined);
+  await appendFile(file, started(turn));
+  assert.equal((await app.tick()).counts.bound, 1);
+  assert.equal(typeof page.metrics, 'object');
+  assert.equal(page.marker, null);
+  assert.equal(page.git, undefined);
+  await appendFile(file, started(threadA));
+  assert.equal((await app.tick()).counts['quota-only'], 1);
+  assert.equal(page.metrics, undefined);
+  assert.equal(page.git, undefined);
+  page.switchTo(threadB);
+  assert.equal((await app.tick()).counts.bound, 1);
+  assert.equal(page.marker, 'Bravo');
+});
+
 test('two bound conversations in one worktree prevent switching while either is busy', async t => {
   const home = await tempdir(t);
   const a = await makeSession(home, threadA, 'shared');
@@ -246,8 +283,9 @@ test('two bound conversations in one worktree prevent switching while either is 
   async function sync() {
     for (let i = 0; i < 40; i++) {
       const summary = await app.tick();
-      assert.deepEqual(summary, { windows: 2, counts: { bound: 2 } });
-      if (first.git && other.git && first.git.seq === first.seq && !first.git.waiting) return first.git;
+      const open = !!other.reading.tracker?.open;
+      assert.deepEqual(summary, { windows: 2, counts: open ? { bound: 1, 'no-composer': 1 } : { bound: 2 } });
+      if (first.git && (open || other.git) && first.git.seq === first.seq && !first.git.waiting) return first.git;
       await wait(50);
     }
     return assert.fail('No Git response');
@@ -266,6 +304,20 @@ test('two bound conversations in one worktree prevent switching while either is 
   await appendFile(b.file, row('task_started'));
   first.action('confirm', review.id);
   assert.match((await sync()).notice!, /另一窗口/);
+  // An independent page stops reading the other session. Its last known
+  // worktree must still be protected until the window can verify idle again.
+  other.switchTo(null);
+  other.reading.state = 'no-composer';
+  other.reading.tracker = { open: true, page: 'overview', serial: 1 };
+  await sync();
+  assert.equal(other.git, undefined);
+  first.action('prepare', item.id);
+  assert.match((await sync()).notice!, /另一窗口/);
+  await appendFile(b.file, row('task_complete'));
+  other.switchTo(threadB);
+  await sync();
+  first.action('prepare', item.id);
+  assert.ok((await sync()).review);
   assert.equal(git('branch', '--show-current'), 'main');
 });
 
@@ -274,7 +326,7 @@ test('multiple windows bind independently, reuse metadata, clear on close and em
   const first = await makeSession(home, threadA, 'Alpha');
   await makeSession(home, threadB, 'Bravo');
   await appendFile(first.file, JSON.stringify({ type: 'event_msg', payload: { type: 'token_count',
-    info: { model_context_window: 100, last_token_usage: { total_tokens: 20 } } } }) + '\n');
+    info: { model_context_window: 100, last_token_usage: { input_tokens: 20, output_tokens: 2, total_tokens: 22 } } } }) + '\n');
   const pages = new Map([['win1', new FakePage()], ['win2', new FakePage()]]);
   const a = pages.get('win1')!, b = pages.get('win2')!;
   b.switchTo(threadB);

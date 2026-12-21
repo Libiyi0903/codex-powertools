@@ -1,12 +1,18 @@
+import type { PersonalPreview } from './personal-reset.ts';
 import type { MetricsView } from './metrics.ts';
 import type { mountMetrics } from './metrics-ui.ts';
 import type { positionMetrics, overlapsNative } from './placement.ts';
-import type { DesktopQuota, QuotaView } from './quota.ts';
+import type { DesktopQuota, QuotaOwner, QuotaView } from './quota.ts';
 import type { watchDesktopQuota } from './desktop-quota.ts';
+import type { CachedUsage, CacheWait } from './usage-cache.ts';
 import type { createQuotaUI } from './quota-ui.ts';
 import type { describeQuota } from './quota-display.ts';
 import type { GitAction, GitView } from './git-controller.ts';
 import type { mountGit } from './git-ui.ts';
+import type { mountNavigation } from './powertools-navigation.ts';
+import type { mountTracker, TrackerAction, TrackerView } from './powertools-ui.ts';
+import type { RadarView } from './reset-radar.ts';
+import type { mountOverview } from './powertools-overview.ts';
 
 // This function runs in a named, isolated world of a local app: document.
 // Keep it self-contained. It can observe composer structure, not app internals.
@@ -14,20 +20,39 @@ export type Reading = {
   state: 'identified' | 'no-composer' | 'ambiguous-composer' | 'no-thread' | 'ambiguous-thread' | 'unsupported-id';
   revision: number;
   threadId: string | null;
+  pending?: { threadId: string; turnId: string };
   refreshQuota?: boolean;
   quotaEpoch?: number;
-  quotaOwner?: string;
+  ownerRevision?: number;
+  checkingOwner?: boolean;
+  quotaOwner?: QuotaOwner;
   quotaSnapshot?: DesktopQuota;
+  usageCache?: CachedUsage;
+  cacheOwner?: QuotaOwner;
+  cacheSubscribed?: boolean;
+  cacheWait?: CacheWait;
   composerBusy?: boolean;
   gitAction?: GitAction;
+  radarRevision?: number;
+  radarAvailable?: boolean;
+  tracker?: { open: boolean; serial: number; page: 'overview' | 'radar'; radarRevision?: number;
+    workspace?: boolean; usageRevision?: number; localRevision?: number; action?: TrackerAction };
 };
 export type Presentation = {
   revision: number; threadId: string | null; label: string | null; metrics?: MetricsView; quota?: QuotaView; git?: GitView;
+  verifiedTurn?: string;
   quotaEpoch?: number;
+  ownerRevision?: number;
+  personalPreview?: PersonalPreview;
   quotaGeneration?: number;
   canMirror?: boolean;
+  publicRadar?: RadarView;
+  tracker?: TrackerView & { serial: number };
 };
-export type RenderResult = { accepted: boolean; visible: boolean; mirrored?: boolean };
+export type RenderResult = {
+  accepted: boolean; visible: boolean; mirrored?: boolean; cacheShown?: boolean;
+  readings?: { context: boolean; speed: boolean };
+};
 type Bridge = {
   sample: () => Reading;
   waitForChange: () => Promise<boolean>;
@@ -38,7 +63,9 @@ type Bridge = {
 
 export function installBridge(leaseMs: number, mount: typeof mountMetrics, place: typeof positionMetrics, css: string,
     createQuota: typeof createQuotaUI, describe: typeof describeQuota, gitMount: typeof mountGit, gitCSS: string,
-    overlap: typeof overlapsNative, watchQuota: typeof watchDesktopQuota, bindingSalt?: string): void {
+    overlap: typeof overlapsNative, watchQuota: typeof watchDesktopQuota, bindingSalt?: string,
+    navigationMount?: typeof mountNavigation, trackerMount?: typeof mountTracker, trackerCSS = '',
+    initialRadar?: RadarView, overviewMount?: typeof mountOverview): void {
   const scope = globalThis as typeof globalThis & { __codexPowertoolsP1?: Bridge };
   scope.__codexPowertoolsP1?.dispose();
   const rootSelector = '[data-codex-composer-root]';
@@ -50,6 +77,8 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
   const activeAttribute = 'data-app-action-sidebar-thread-active';
   const sidebarId = 'data-sidebar-archive-thread-id';
   const activeSelector = '[' + activeAttribute + '="true"][' + sidebarId + ']';
+  const turnAttribute = 'data-content-search-turn-key';
+  const timelineSelector = '[data-app-action-timeline-scroll]';
   const threadIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const markerSelector = '[data-codex-powertools="p1"]';
   let reading: Reading = { state: 'no-composer', revision: 0, threadId: null };
@@ -66,6 +95,11 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
   let refreshQuota = false;
   let shownMetrics: MetricsView | undefined;
   let shownQuota: QuotaView = { state: 'loading' };
+  let navigation: ReturnType<typeof mountNavigation> | undefined;
+  let tracker: ReturnType<typeof mountTracker> | undefined;
+  const trackerActions: TrackerAction[] = [];
+  let serial = 0;
+  let suppressedRevision = -1;
   let pendingChange = false;
   let waiter: ((changed: boolean) => void) | undefined;
   function notify() {
@@ -122,8 +156,32 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     });
   }
 
+  // On first send the local timeline can appear before the composer gets
+  // its ID. A row only proposes a session. The reader must verify the turn.
+  function pendingThread(root: HTMLElement, elements: HTMLElement[]): Reading['pending'] {
+    const rows = elements.filter(el => el.matches(activeSelector));
+    const row = rows[0];
+    if (rows.length !== 1 || row?.getAttribute('data-app-action-sidebar-thread-kind') !== 'local' ||
+        row.getAttribute('data-app-action-sidebar-thread-host-id') !== 'local') return;
+    const threadId = row.getAttribute(sidebarId)?.trim().toLowerCase();
+    if (!threadId || !threadIdPattern.test(threadId)) return;
+    const timeline = root.closest(timelineSelector);
+    if (!timeline || root.closest('[data-thread-scroll-footer]')?.closest(timelineSelector) !== timeline) return;
+    const turns = timeline.querySelectorAll<HTMLElement>('[data-turn-key]');
+    const last = turns[turns.length - 1];
+    if (!last || !visible(last) || root.contains(last) || last.closest(timelineSelector) !== timeline) return;
+    const turn = last.querySelector('[' + turnAttribute + ']');
+    if (!turn ||
+        turn.closest('[hidden],[inert]:not([data-codex-powertools-inert]),[aria-hidden="true"],[contenteditable="true"]')) return;
+    const turnId = turn.getAttribute(turnAttribute)?.trim().toLowerCase();
+    if (turnId && threadIdPattern.test(turnId)) return { threadId, turnId };
+  }
+
   function reconcile() {
-    const elements = [...document.querySelectorAll<HTMLElement>(rootSelector + ',' + activeSelector)].filter(visible);
+    navigation?.reconcile();
+    if (navigation?.isOpen()) return;
+    const candidates = [...document.querySelectorAll<HTMLElement>(rootSelector + ',' + activeSelector)];
+    const elements = candidates.filter(visible);
     // An outgoing page can keep a full-size composer outside the viewport.
     // Check only the root here. A tall attachment can push the editor itself
     // offscreen inside the current composer without moving its footer.
@@ -133,22 +191,42 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
       return b.height > 0 && b.right > 0 && b.left < innerWidth && b.bottom > 0 && b.top < innerHeight;
     });
     const nextOwner = roots.length === 1 ? roots[0]! : null;
-    const editors = nextOwner ? [...nextOwner.querySelectorAll<HTMLElement>(editorSelector)].filter(visible) : [];
+    // The question card's free-text answer is also a visible ProseMirror.
+    // It shares the root with the chat input but has no composer footer.
+    const inputs = nextOwner ? [...nextOwner.querySelectorAll<HTMLElement>(editorSelector)]
+      .filter(el => !el.closest('[data-composer-request-card]')) : [];
+    const editors = inputs.filter(visible);
     const nextEditor = editors.length === 1 ? editors[0]! : null;
+    // A native pane can be retained under display:none. Observe the specific
+    // hidden/ambiguous paths, so restoring a class needs no polling round.
+    waiting.disconnect();
+    if (!nextOwner || !nextEditor || candidates.length > elements.length || inputs.length > editors.length) {
+      const watched = new Set<Element>();
+      for (const start of [...inputs, ...candidates]) {
+        for (let node: Element | null = start; node && !watched.has(node); node = node.parentElement) {
+          watched.add(node);
+          waiting.observe(node, { attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'inert'] });
+        }
+      }
+    }
     let id: string | null = null;
+    let pending: Reading['pending'];
     let state: Reading['state'] = 'no-composer';
     if (roots.length > 1 || editors.length > 1) state = 'ambiguous-composer';
     else if (nextOwner && nextEditor) {
       // The home composer can keep its previous ID until the next render.
-      // Only the composer's own portal identifies a thread. An empty portal
-      // is a draft, even if an outgoing page still has a valid ID.
-      const portals = nextOwner.getAttribute(placementAttribute) === 'home' ? [] :
+      const placement = nextOwner.getAttribute(placementAttribute);
+      const portals = placement === 'home' ? [] :
         [...nextOwner.children].filter(el => el.matches(portalSelector));
       const ids = new Set(portals.map(el => el.getAttribute(idAttribute)?.trim().toLowerCase() || ''));
       const candidate = [...ids][0];
       if (ids.size > 1) state = 'ambiguous-thread';
-      else if (!candidate) state = 'no-thread';
-      else if (!threadIdPattern.test(candidate)) state = 'unsupported-id';
+      else if (!candidate) {
+        state = 'no-thread';
+        if (placement === 'thread' && portals.length === 1 && portals[0]!.hasAttribute(portalAttribute)) {
+          pending = pendingThread(nextOwner, elements);
+        }
+      } else if (!threadIdPattern.test(candidate)) state = 'unsupported-id';
       else {
         // A visible active row may veto a stale composer during navigation.
         // Never use a sidebar row key or infer a missing composer ID from it.
@@ -160,15 +238,31 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
         if (!conflict) id = candidate;
       }
     }
-    if (nextOwner !== owner || nextEditor !== editor || id !== reading.threadId || state !== reading.state) {
+    if (nextOwner !== owner || nextEditor !== editor || id !== reading.threadId || state !== reading.state ||
+        pending?.threadId !== reading.pending?.threadId || pending?.turnId !== reading.pending?.turnId) {
       clear();
       owner = nextOwner;
       editor = nextEditor;
-      reading = { state, revision: reading.revision + 1, threadId: id };
+      reading = { state, revision: reading.revision + 1, threadId: id, pending };
     }
     if ((marker && marker.parentElement !== owner) || (git && !git.connected())) {
       clear();
       reading.revision++;
+    }
+    // Create the shell and the real quota control together, before sample()
+    // returns to the worker. A missing reading must not invent either metric.
+    if (owner && editor && !marker && suppressedRevision !== reading.revision &&
+        (state === 'identified' || state === 'no-thread')) {
+      for (const copy of owner.querySelectorAll(':scope > ' + markerSelector + ',:scope > [data-codex-powertools-git]')) {
+        copy.remove();
+      }
+      marker = document.createElement('span');
+      marker.dataset.codexPowertools = 'p1';
+      widget = mount(marker, css, createQuota, describe, () => { refreshQuota = true; notify(); });
+      owner.appendChild(marker);
+      widget.update(undefined, shownQuota);
+      watchControls();
+      position();
     }
   }
 
@@ -216,10 +310,13 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
       node => node instanceof Element && node.matches(portalSelector));
   }
   const structural = [rootSelector, editorSelector, activeSelector].join(',');
+  const waiting = new MutationObserver(schedule);
+  const pendingStructure = '[data-turn-key],[' + turnAttribute + '],[' + sidebarId + ']';
   function structureChanged(r: MutationRecord) {
     if (r.attributeName) {
+      if (r.attributeName === turnAttribute) return reading.state === 'no-thread';
       if (r.attributeName === activeAttribute || r.attributeName === sidebarId) {
-        return r.target instanceof Element && r.target.matches(activeSelector) &&
+        return r.target instanceof Element && (reading.pending || r.target.matches(activeSelector)) &&
           r.oldValue !== r.target.getAttribute(r.attributeName);
       }
       return r.attributeName === 'data-codex-composer-root' ||
@@ -227,7 +324,11 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     }
     // A detached composer/editor was already detected by the caller. Don't
     // walk entire discarded transcripts when switching away from a long chat.
-    return [...r.addedNodes].some(node => node instanceof Element &&
+    if (reading.state === 'no-thread' && [...r.addedNodes, ...r.removedNodes].some(node =>
+      node instanceof Element && (node.matches(pendingStructure) || !!node.querySelector(pendingStructure)))) return true;
+    const nodes = reading.state === 'ambiguous-composer' || reading.state === 'ambiguous-thread' ?
+      [...r.addedNodes, ...r.removedNodes] : [...r.addedNodes];
+    return nodes.some(node => node instanceof Element &&
       (node.matches(structural) || !!node.querySelector(structural)));
   }
   const changes = new MutationObserver(records => {
@@ -246,17 +347,27 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     } else if (!records.some(structureChanged)) return;
     schedule();
   });
-  changes.observe(document.documentElement, {
-    subtree: true, childList: true, attributeOldValue: true,
-    attributeFilter: [idAttribute, placementAttribute, portalAttribute, 'data-codex-composer-root',
-      'contenteditable', activeAttribute, sidebarId],
-  });
+  function observeComposer() {
+    changes.observe(document.documentElement, {
+      subtree: true, childList: true, attributeOldValue: true,
+      attributeFilter: [idAttribute, placementAttribute, portalAttribute, 'data-codex-composer-root',
+        'contenteditable', activeAttribute, sidebarId, turnAttribute],
+    });
+  }
+  observeComposer();
   addEventListener('resize', schedule);
   addEventListener('scroll', onScroll, true);
   addEventListener('pagehide', dispose, { once: true });
+  // A wake-up only. Values come from the page-scoped handle, never an event.
+  addEventListener('codex-powertools-usage-changed', notify);
   const account = watchQuota(bindingSalt, () => {
     refreshQuota = false;
+    for (const action of ['verify', 'usage', 'local'] as const) {
+      const index = trackerActions.indexOf(action);
+      if (index !== -1) trackerActions.splice(index, 1);
+    }
     shownQuota = { state: 'loading' };
+    tracker?.clearAccount();
     widget?.update(shownMetrics, shownQuota);
   }, notify);
 
@@ -267,48 +378,68 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
   function dispose() {
     if (stopped) return;
     stopped = true;
+    navigation?.dispose();
+    tracker?.dispose();
     account.dispose();
     waiter?.(false);
     window.clearTimeout(lease);
     changes.disconnect();
+    waiting.disconnect();
     removeEventListener('scroll', onScroll, true);
     removeEventListener('resize', schedule);
     removeEventListener('pagehide', dispose);
+    removeEventListener('codex-powertools-usage-changed', notify);
     cancelAnimationFrame(frame);
     clear();
     delete scope.__codexPowertoolsP1;
   }
+  function accountView(view: QuotaView, canMirror?: boolean): QuotaView {
+    if (view.state === 'ready' && view.fromCache) return account.local(view);
+    if (!canMirror) return account.local(view);
+    const projected = account.project(view);
+    return projected.state === 'ready' ? { ...projected, mirrored: account.mirrored } : projected;
+  }
   function present(next: Presentation): RenderResult {
+    if (stopped) return { accepted: false, visible: false };
+    if (next.quota || next.label) suppressedRevision = -1;
     reconcile();
     const draft = reading.state === 'no-thread';
-    if (stopped || !owner || !editor || (!draft && reading.state !== 'identified') ||
-        next.revision !== reading.revision || next.threadId !== reading.threadId) {
+    // Invalidation still applies when unrelated navigation rejects this frame.
+    const matches = (next.quotaEpoch ?? 0) === account.epoch && !account.checking &&
+      (next.ownerRevision ?? 0) === account.ownerRevision && account.acceptGeneration(next.quotaGeneration ?? 0);
+    // A page reply belongs to this opening, independent of the chat behind it.
+    // Never accept a late footer frame or use its quota as a fallback here.
+    if (navigation?.isOpen()) {
+      if (next.tracker?.serial !== serial) return { accepted: false, visible: false };
+      if (matches) {
+        tracker?.remember(next.personalPreview);
+        tracker?.update({ ...next.tracker, quota: accountView(next.tracker.quota, next.canMirror) });
+      }
+      return { accepted: true, visible: false, mirrored: matches && account.mirrored,
+        cacheShown: matches && next.tracker.quota.state === 'ready' && next.tracker.quota.fromCache };
+    }
+    if (next.tracker || next.revision !== reading.revision || next.threadId !== reading.threadId) {
       return { accepted: false, visible: false };
     }
+    if (next.publicRadar) {
+      tracker?.preload(next.publicRadar);
+    }
     const bound = !draft && !!next.label;
-    if (!bound && !next.quota) {
+    const allowMetrics = bound || (draft && !!reading.pending && next.verifiedTurn === reading.pending.turnId);
+    shownMetrics = allowMetrics ? next.metrics : undefined;
+    if (matches) {
+      tracker?.remember(next.personalPreview);
+      shownQuota = accountView(next.quota ?? { state: 'unavailable' }, next.canMirror);
+    }
+    if (!owner || !editor || (!draft && reading.state !== 'identified')) {
+      return { accepted: !!next.publicRadar || next.quotaGeneration !== undefined, visible: false };
+    }
+    if (!allowMetrics && !next.quota) {
+      suppressedRevision = reading.revision;
       clear();
       return { accepted: true, visible: false };
     }
-    if (!marker) {
-      marker = document.createElement('span');
-      marker.dataset.codexPowertools = 'p1';
-      widget = mount(marker, css, createQuota, describe, () => { refreshQuota = true; notify(); });
-      owner.appendChild(marker);
-      watchControls();
-    }
-    shownMetrics = bound ? next.metrics : undefined;
-    if ((next.quotaEpoch ?? 0) === account.epoch && account.acceptGeneration(next.quotaGeneration ?? 0)) {
-      const view = next.quota ?? { state: 'unavailable' };
-      if (next.canMirror) {
-        shownQuota = account.project(view);
-        if (shownQuota.state === 'ready') shownQuota = { ...shownQuota, mirrored: account.mirrored };
-      }
-      else {
-        account.project({ state: 'loading' }); // Revoke any previous calibration.
-        shownQuota = view;
-      }
-    }
+    if (!marker) return { accepted: false, visible: false };
     widget?.update(shownMetrics, shownQuota);
     if (bound && next.git) {
       git ??= gitMount(owner, marker, css + gitCSS, action => {
@@ -327,12 +458,37 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     const shown = marker.style.visibility === 'visible' && rect.width > 0 && rect.height > 0 &&
       rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth &&
       widget?.clickable() === true;
-    return { accepted: true, visible: shown, mirrored: account.mirrored };
+    return { accepted: true, visible: shown, mirrored: account.mirrored,
+      cacheShown: matches && shownQuota.state === 'ready' && shownQuota.fromCache,
+      readings: shown && allowMetrics ? widget?.readings() : undefined };
   }
 
   // Only remove our own marker on a new connection, never native controls.
   for (const old of document.querySelectorAll(rootSelector + ' > ' + markerSelector)) old.remove();
   for (const old of document.querySelectorAll(rootSelector + ' > [data-codex-powertools-git]')) old.remove();
+  if (navigationMount && trackerMount && overviewMount) {
+    navigation = navigationMount(open => {
+      if (stopped) return;
+      serial++;
+      trackerActions.length = 0;
+      if (open) {
+        // Stop collecting even the old values of conversation ID attributes.
+        changes.disconnect();
+        waiting.disconnect();
+        clear();
+        owner = editor = null;
+        reading = { state: 'no-composer', revision: reading.revision + 1, threadId: null };
+      } else observeComposer();
+      tracker?.toggle(open);
+      notify();
+      schedule();
+    }, schedule);
+    tracker = trackerMount(navigation.root, trackerCSS, describe, action => {
+      if (!trackerActions.includes(action)) trackerActions.push(action);
+      notify();
+    }, overviewMount, notify);
+    if (initialRadar) tracker.preload(initialRadar);
+  }
   scope.__codexPowertoolsP1 = {
     waitForChange,
     sample() {
@@ -340,19 +496,29 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
       renew();
       pendingChange = false;
       reconcile();
-      const sample = { ...reading, refreshQuota, gitAction, composerBusy: !reading.threadId || composerBusy(),
+      const open = !!navigation?.isOpen();
+      const sample = { ...reading,
+        ...(open ? {} : { refreshQuota, gitAction, composerBusy: !reading.threadId || composerBusy(),
+          radarRevision: tracker?.revision() }),
+        radarAvailable: navigation?.available(),
+        tracker: open ? { open, serial, action: trackerActions.shift(), radarRevision: tracker?.revision(),
+          page: tracker?.page() ?? 'overview', usageRevision: tracker?.usageRevision(),
+          localRevision: tracker?.localRevision() } : undefined,
+        ownerRevision: account.ownerRevision, checkingOwner: account.checking,
         quotaEpoch: account.epoch, quotaOwner: account.takeOwner(), quotaSnapshot: account.take() };
+      if (trackerActions.length) notify();
       refreshQuota = false;
       gitAction = undefined;
       return sample;
     },
     validGit(threadId, revision, seq, requireIdle) {
       reconcile();
-      return !stopped && !!git && seq === gitSeq && reading.threadId === threadId && reading.revision === revision &&
+      return !stopped && !navigation?.isOpen() && !!git && seq === gitSeq && reading.threadId === threadId && reading.revision === revision &&
         git.active(requireIdle) && (!requireIdle || !composerBusy());
     },
     present,
     dispose,
   };
   renew();
+  reconcile();
 }

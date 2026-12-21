@@ -38,7 +38,7 @@ export function fixture(id: string) {
     [button, approval, model, send].every((el, i) => rail.children[i] === el);
   const inline = () => {
     const b = host().getBoundingClientRect(), r = rail.getBoundingClientRect();
-    const gap = host().hasAttribute('data-dense') ? 1 : 6;
+    const gap = host().hasAttribute('data-dense') ? 1 : 2;
     return b.top >= r.top && b.bottom <= r.bottom && Math.abs(b.top + b.bottom - r.top - r.bottom) < 3 &&
       Math.abs(b.left - approval.getBoundingClientRect().right - gap) < 0.5 && b.right <= model.getBoundingClientRect().left - 4 &&
       host().style.visibility === 'visible' && root.getBoundingClientRect().bottom === r.bottom &&
