@@ -21,7 +21,7 @@ export function overlapsNative(host: HTMLElement, owner: HTMLElement,
         // Hit testing also lists covered links/buttons in the transcript.
         // Still collect footer layers below the chips so their z-order is
         // stable on subsequent measurements.
-        if (layers && el === host) { behind = true; continue; }
+        if (el === host) { behind = true; continue; }
         if (behind && !owner.contains(el)) continue;
         const control = el.closest(controls);
         if (control && !control.contains(host)) return true;

@@ -1,5 +1,6 @@
 // Run after npm run preview. The page uses synthetic data and never calls Git.
 import assert from 'node:assert/strict';
+import { bridgeScript } from '../src/desktop.ts';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -89,8 +90,85 @@ try {
   await press('ArrowDown');
   await control('more').click();
   assert.equal(await focused(control('branch').nth(80)), true);
+  await page.goto(new URL('../docs/tracker-preview.html?manual', import.meta.url).href);
+  await page.evaluate(bridgeScript(8000).replaceAll("mode: 'closed'", "mode: 'open'"));
+  await page.evaluate(() => {
+    pulse();
+    const timeline = document.querySelector('[data-app-action-timeline-scroll]');
+    const git = document.querySelector('[data-codex-powertools-git]');
+    timeline.style.cssText = 'position:relative;z-index:0;min-height:0;margin-bottom:-48px;padding:0';
+    const spacer = document.createElement('div');
+    spacer.style.height = '2000px';
+    const elapsed = document.createElement('button');
+    elapsed.id = 'turn-elapsed';
+    elapsed.textContent = '用时 5 分钟 34 秒';
+    timeline.replaceChildren(spacer, elapsed);
+    pulse();
+    const timelineBounds = timeline.getBoundingClientRect();
+    const gitBounds = git.getBoundingClientRect();
+    elapsed.style.cssText = 'position:absolute;width:145px;height:24px';
+    elapsed.style.left = (gitBounds.left - timelineBounds.left) + 'px';
+    elapsed.style.top = (gitBounds.top - timelineBounds.top + 210) + 'px';
+    pulse();
+  });
+
+  const strip = page.locator('[data-codex-powertools-git]');
+  assert.equal(await strip.isVisible(), true);
+  const covered = await strip.evaluate(git => {
+    document.querySelector('[data-app-action-timeline-scroll]').scrollTop = 200;
+    const { left, top } = git.getBoundingClientRect();
+    const stack = document.elementsFromPoint(left + 12, top + 16);
+    const behind = stack.indexOf(git) >= 0 && stack.indexOf(document.querySelector('#turn-elapsed')) > stack.indexOf(git);
+    pulse();
+    return behind;
+  });
+  assert.equal(covered, true, 'fixture scrolls a native button behind the Git strip');
+  assert.equal(await strip.isVisible(), true, 'a covered transcript button must not hide the Git strip');
+  assert.equal(await strip.locator('[data-git=folder] span').textContent(), 'atlas');
+  assert.equal(await strip.locator('[data-git=branches] span').textContent(), 'main');
+
+  const unstableFrames = await strip.evaluate(async git => {
+    const timeline = document.querySelector('[data-app-action-timeline-scroll]');
+    const origin = git.getBoundingClientRect();
+    const offsets = [144, 156, 168, 180, 192, 204, 216, 228, 240, 252];
+    const unstable = [];
+    for (const offset of [...offsets, ...offsets.toReversed()]) {
+      timeline.scrollTop = offset;
+      pulse();
+      await new Promise(requestAnimationFrame);
+      const position = git.getBoundingClientRect();
+      if (!git.isConnected || getComputedStyle(git).visibility !== 'visible' ||
+          Math.abs(position.top - origin.top) > 0.5 || Math.abs(position.left - origin.left) > 0.5) {
+        unstable.push(offset);
+      }
+    }
+    timeline.scrollTop = 200;
+    pulse();
+    return unstable;
+  });
+  assert.deepEqual(unstableFrames, [], 'the Git strip must remain stable through consecutive scroll frames');
+
+
+  await strip.evaluate(git => {
+    const rect = git.getBoundingClientRect();
+    const overlay = document.createElement('button');
+    overlay.id = 'front-control';
+    overlay.style.cssText = 'position:fixed;z-index:40';
+    Object.assign(overlay.style, { left: rect.left + 'px', top: rect.top + 'px',
+      width: rect.width + 'px', height: rect.height + 'px' });
+    document.body.append(overlay);
+    pulse();
+  });
+  assert.equal(await strip.isVisible(), false, 'a native control in front of the Git strip must still hide it');
+  await page.evaluate(() => {
+    document.querySelector('#front-control').remove();
+    pulse();
+  });
+  assert.equal(await strip.isVisible(), true, 'the strip must recover while the transcript button is still behind it');
+  await strip.locator('[data-git=branches]').click();
+  assert.equal(await menu.isVisible(), true);
   assert.deepEqual(errors, []);
-  console.log('Git menu passed: repository choice, keyboard, cancel, confirm, blocked state, pagination and reopening');
+  console.log('Git menu passed: repository choice, keyboard, cancel, confirm, blocked state, pagination, reopening and transcript scrolling');
 } finally {
   await browser.close();
 }

@@ -1867,7 +1867,11 @@ function install() {
     const placed = host.getBoundingClientRect();
     let hidden = width < (trigger.hidden ? 36 : 80) || top < 0 || rect.top >= innerHeight || placed.right > right + 1 ||
       Math.abs(placed.left - left) > 2 || Math.abs(placed.top - top) > 2;
-    if (!hidden) hidden = overlap(host, owner);
+    if (!hidden) {
+      // 命中检测需要包含目录栏本身，才能识别位于后方的对话控件。
+      host.style.visibility = 'visible';
+      hidden = overlap(host, owner);
+    }
     host.style.visibility = hidden ? 'hidden' : 'visible';
     if (hidden) hide();
     else locatePanel();
@@ -1961,7 +1965,7 @@ function install() {
         // Hit testing also lists covered links/buttons in the transcript.
         // Still collect footer layers below the chips so their z-order is
         // stable on subsequent measurements.
-        if (layers && el === host) { behind = true; continue; }
+        if (el === host) { behind = true; continue; }
         if (behind && !owner.contains(el)) continue;
         const control = el.closest(controls);
         if (control && !control.contains(host)) return true;

@@ -250,7 +250,11 @@ export function mountGit(owner: HTMLElement, metrics: HTMLElement, css: string,
     const placed = host.getBoundingClientRect();
     let hidden = width < (trigger.hidden ? 36 : 80) || top < 0 || rect.top >= innerHeight || placed.right > right + 1 ||
       Math.abs(placed.left - left) > 2 || Math.abs(placed.top - top) > 2;
-    if (!hidden) hidden = overlap(host, owner);
+    if (!hidden) {
+      // 命中检测需要包含目录栏本身，才能识别位于后方的对话控件。
+      host.style.visibility = 'visible';
+      hidden = overlap(host, owner);
+    }
     host.style.visibility = hidden ? 'hidden' : 'visible';
     if (hidden) hide();
     else locatePanel();
