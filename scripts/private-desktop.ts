@@ -26,9 +26,21 @@ export async function packageLauncher(exe: string) {
   return alias;
 }
 
-export async function openDesktop(exe: string, isolatedRoot?: string) {
-  const launcher = await packageLauncher(exe);
+export function desktopArguments(notificationTag?: string): string[] {
   const args = ['--remote-debugging-pipe'];
+  if (notificationTag !== undefined) {
+    if (typeof notificationTag !== 'string' || !/^[0-9]{1,20}$/.test(notificationTag)) {
+      throw new Error('Invalid notification activation');
+    }
+    // Preserve the native click for the app's own navigation handler.
+    args.push('type=click&tag=' + notificationTag);
+  }
+  return args;
+}
+
+export async function openDesktop(exe: string, isolatedRoot?: string, notificationTag?: string) {
+  const launcher = await packageLauncher(exe);
+  const args = desktopArguments(notificationTag);
   const env = { ...process.env };
   delete env.POWERTOOLS_VERIFIED_PORT;
   delete env.POWERTOOLS_CODEX_CLI;
@@ -45,6 +57,10 @@ export async function openDesktop(exe: string, isolatedRoot?: string) {
     env.CODEX_HOME = join(test, 'empty-home');
   }
   const child = spawn(launcher, args, {
+    // Keep the Store alias as the executable for package identity. Owl also
+    // uses argv[0] to name its default web profile and single-instance lock.
+    // Match the registered Windows toast launch (ChatGPT.exe → web\Codex).
+    argv0: exe,
     // The helper is hidden, but opening the desktop is an interactive action.
     windowsHide: false, shell: false, cwd: isolatedRoot ?? dirname(exe), env,
     stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],

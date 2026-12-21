@@ -10,7 +10,7 @@ import { controls, runHost } from '../scripts/host.ts';
 import { openDesktop, packageLauncher, waitForDesktop } from '../scripts/private-desktop.ts';
 import { project, releases } from '../scripts/releases.ts';
 import { fixture } from './composer-fixture.ts';
-import { makeSession, threadA } from './fixtures.ts';
+import { makeSession, threadA, threadB } from './fixtures.ts';
 
 let stage = 'isolation';
 const checks: string[] = [];
@@ -30,12 +30,18 @@ async function check() {
       join(project, 'test', 'taskbar-check.ps1'), ...args],
       { windowsHide: true, encoding: 'utf8', timeout: 15000 }));
   const before = mode === 'taskbar' ? taskbar('-Snapshot') : undefined;
-  const automatic = mode === 'auto' || mode === 'auto-visible' || mode === 'taskbar';
+  // Deliberately larger than Number.MAX_SAFE_INTEGER. Only the isolated
+  // activation below receives this tag. Reopening uses the watcher's output.
+  const originalTag = mode === 'notification' ? '8765432109876543210' : undefined;
+  let forwardedTag: string | undefined;
+  const automatic = mode === 'auto' || mode === 'auto-visible' || mode === 'taskbar' || !!originalTag;
   if (mode === 'ordinary' || mode === 'repair' || mode === 'background' || automatic) {
-    stage = 'ordinary-cold-start';
-    const visible = mode === 'auto-visible' || mode === 'taskbar';
-    const ordinary = spawn(automatic ? await packageLauncher(exe) : exe, ['--user-data-dir=' + profile], {
-      windowsHide: !visible, stdio: 'ignore', cwd: dir, env: { ...process.env, CODEX_HOME: home },
+    stage = originalTag ? 'notification-cold-start' : 'ordinary-cold-start';
+    const visible = mode === 'auto-visible' || mode === 'taskbar' || !!originalTag;
+    const args = ['--user-data-dir=' + profile];
+    if (originalTag) args.push('type=click&tag=' + originalTag);
+    const ordinary = spawn(automatic ? await packageLauncher(exe) : exe, args, {
+      argv0: exe, windowsHide: !visible, stdio: 'ignore', cwd: dir, env: { ...process.env, CODEX_HOME: home },
     });
     try {
       await wait(4500);
@@ -73,9 +79,13 @@ async function check() {
       stage = automatic ? 'automatic-quit-no-confirmation' : 'graceful-quit';
       const outcome = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File',
         join(project, 'test', 'quit-fixture.ps1'), '-FixtureId', String(ordinary.pid), '-FixtureRoot', dir,
-        ...(automatic ? ['-Automatic'] : [])],
+        ...(automatic ? ['-Automatic'] : []), ...(originalTag ? ['-Notification'] : [])],
         { windowsHide: true, encoding: 'utf8', timeout: 60000 });
-      assert.equal(outcome.trim(), 'graceful-exit-confirmed');
+      if (originalTag) {
+        forwardedTag = outcome.trim();
+        assert.equal(forwardedTag, originalTag);
+        checks.push('notification-tag-forwarded');
+      } else assert.equal(outcome.trim(), 'graceful-exit-confirmed');
       for (let i = 0; i < 30 && ordinary.exitCode === null; i++) await wait(100);
       assert.notEqual(ordinary.exitCode, null);
       checks.push(stage);
@@ -86,12 +96,19 @@ async function check() {
   await writeFile(join(root, 'package.json'), '{"type":"module"}');
   const session = await makeSession(home, threadA, 'Alpha');
   await mkdir(session.cwd);
+  if (originalTag) {
+    // Only our empty test profile exposes the synthetic folder label.
+    const gitUI = join(root, 'src', 'git-ui.ts');
+    const source = await readFile(gitUI, 'utf8');
+    await writeFile(gitUI, source.replace("mode: 'closed'", "mode: 'open'"));
+    await mkdir((await makeSession(home, threadB, 'Bravo')).cwd);
+  }
   const io = controls(root);
   await io.initialize();
   const builds = releases(root);
   const publish = async () => builds.publish(await builds.fingerprint());
   const first = await publish();
-  const { pipe, child } = await openDesktop(exe, dir);
+  const { pipe, child } = await openDesktop(exe, dir, forwardedTag);
   let running: Promise<void> | undefined;
   let failed = false;
   const state = async () => {
@@ -112,9 +129,11 @@ async function check() {
     await waitForDesktop(pipe, 17000);
     stage = 'native-package-identity';
     const identity = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File',
-      join(project, 'test', 'package-check.ps1'), '-ClientId', String(child.pid), '-TestProfile', profile],
+      join(project, 'test', 'package-check.ps1'), '-ClientId', String(child.pid), '-TestProfile', profile,
+      ...(originalTag ? ['-NotificationTag', originalTag] : [])],
       { windowsHide: true, encoding: 'utf8', timeout: 15000 });
     assert.equal(JSON.parse(identity).appIdMatch, true);
+    if (originalTag) checks.push('notification-argv-preserved');
     checks.push(stage);
     stage = 'private-transport';
     const pages = async () => (await pipe.rpc<{ targetInfos: { targetId: string; url: string; type: string }[] }>(
@@ -163,8 +182,12 @@ async function check() {
     await until(async () => (await state()).summary?.counts?.bound === 1 && await mounted());
     assert.equal((await state()).release, first.slice(0, 10));
     checks.push(stage);
-    for (const args of [[], ['--single-argument', 'codex://']]) {
-      stage = args.length ? 'protocol-argument-reuse' : 'ordinary-argument-reuse';
+    for (const [name, args] of [
+      ['ordinary', []],
+      ['protocol', ['--single-argument', 'codex://']],
+      ['notification', ['type=click&tag=1234567890123456789']],
+    ] as const) {
+      stage = name + '-argument-reuse';
       const extra = spawn(exe, ['--user-data-dir=' + profile, ...args], {
         windowsHide: true, stdio: 'ignore', cwd: dir, env: { ...process.env, CODEX_HOME: home },
       });
@@ -172,9 +195,20 @@ async function check() {
         await until(async () => extra.exitCode !== null);
         assert.equal(extra.exitCode, 0);
         assert.equal(child.exitCode, null);
-        assert.equal((await pages()).some(t => t.targetId === targetId), true);
+        assert.deepEqual((await pages()).map(t => t.targetId), [targetId]);
         assert.equal(await mounted(), true);
       } finally { if (extra.exitCode === null && !extra.signalCode) extra.kill(); }
+      checks.push(stage);
+    }
+    if (originalTag) {
+      // Simulate the host's navigation separately. Successful parameter
+      // delivery alone does not prove which thread a native click selected.
+      stage = 'simulated-host-navigation-rebind';
+      const folder = 'fixture.git("[data-git=folder]")?.textContent';
+      await until(() => evaluate(folder + ' === "Alpha"'));
+      await evaluate('fixture.portal.dataset.aboveComposerConversationId = ' + JSON.stringify(threadB));
+      await until(async () => await mounted() && await evaluate(folder + ' === "Bravo"'));
+      assert.deepEqual((await pages()).map(t => t.targetId), [targetId]);
       checks.push(stage);
     }
     const visible = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', query], {

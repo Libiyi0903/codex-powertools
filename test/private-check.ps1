@@ -1,6 +1,6 @@
 ﻿#requires -Version 7.4
 [CmdletBinding()]
-param([ValidateSet('managed','ordinary','repair','background','auto','auto-visible','taskbar')][string]$Mode='managed')
+param([ValidateSet('managed','ordinary','repair','background','auto','auto-visible','taskbar','notification')][string]$Mode='managed')
 $ErrorActionPreference='Stop'
 $package=Get-AppxPackage OpenAI.Codex
 if (@($package).Count -ne 1) {throw 'No unique desktop installation'}

@@ -32,9 +32,9 @@ function Invoke-PowertoolsAutomaticRepair([long]$Birth,[long]$NotBefore,$StopSig
         try { $held=$lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held=$true }
         if (!$held) { return 'busy' }
         $first=Get-PowertoolsRepairSnapshot
-        if ($first.kind -eq 'starting') {
-            # A rapid quit/reopen may catch the previous host releasing its lock.
-            # Give it one chance to drain before classifying the new process.
+        # A rapid quit/reopen can overlap the previous host's shutdown. The
+        # loop observes each PID just once, so allow a bounded drain here.
+        for ($attempt=0;$first.kind -eq 'starting' -and $attempt -lt 4;$attempt++) {
             if ($StopSignal.WaitOne(1800)) { return 'stopped' }
             $first=Get-PowertoolsRepairSnapshot
         }
@@ -47,16 +47,18 @@ function Invoke-PowertoolsAutomaticRepair([long]$Birth,[long]$NotBefore,$StopSig
         # composer or a disconnected worker is never a restart signal.
         if ($StopSignal.WaitOne(2500)) { return 'stopped' }
         $second=Get-PowertoolsRepairSnapshot
-        if ($second.kind -ne 'ordinary' -or $second.identity -ne $first.identity) { return 'changed' }
+        if ($second.kind -ne 'ordinary' -or $second.identity -ne $first.identity -or
+            $second.notificationTag -cne $first.notificationTag) { return 'changed' }
         if (!(Test-PowertoolsRepairReady)) { return 'unready' }
         if (!(Test-PowertoolsFollowEnabled)) { return 'stopped' }
         $final=Get-PowertoolsRepairSnapshot
-        if ($final.identity -ne $first.identity -or !(Test-PowertoolsNewClient $final $NotBefore)) { return 'changed' }
+        if ($final.identity -ne $first.identity -or $final.notificationTag -cne $first.notificationTag -or
+            !(Test-PowertoolsNewClient $final $NotBefore)) { return 'changed' }
         if ($StopSignal.WaitOne(0)) { return 'stopped' }
         if (!(Request-PowertoolsDesktopExit $final)) { return 'not-closed' }
         # Once the old client has closed, finish this single re-open even if
         # the watcher was disabled in the meantime. No second exit attempt.
-        if (!(Start-PowertoolsAfterExit)) { return 'launch-failed' }
+        if (!(Start-PowertoolsAfterExit $final.notificationTag)) { return 'launch-failed' }
         return 'repaired'
     } finally {
         if ($held) { $lock.ReleaseMutex() }

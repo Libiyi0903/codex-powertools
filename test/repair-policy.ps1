@@ -7,6 +7,7 @@ function Get-PowertoolsRepairSnapshot {
     $kind=$script:queue[0]
     if ($script:queue.Count -gt 1) { $script:queue=@($script:queue | Select-Object -Skip 1) }
     if ($kind -in 'A','B') { return @{kind='ordinary';identity=$kind} }
+    if ($kind -eq 'N') { return @{kind='ordinary';identity='A';notificationTag='123'} }
     return @{kind=$kind}
 }
 function Test-PowertoolsInsideDesktop { return $case.inside }
@@ -29,6 +30,9 @@ $cases=@(
     @{states='detached'; result='detached'},
     @{states='starting'; result='starting'},
     @{states='arguments'; result='arguments'},
+    @{states='N'; result='arguments'},
+    @{states='A,N'; result='changed'; seconds=8},
+    @{states='A,A,N'; result='changed'; seconds=8; ask=1},
     @{states='absent'; result='absent'; seconds=45},
     @{states='unsafe'; result='unsafe'},
     @{states='A'; inside=$true; result='in-client'},

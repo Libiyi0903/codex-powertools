@@ -51,6 +51,7 @@ export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>
   let update: string | undefined;
   let release: string | undefined;
   let paused = false, failures = 0;
+  let watcherStarted = false;
   try {
     await waitForDesktop(pipe);
     while (!pipe.signal.aborted) {
@@ -75,6 +76,11 @@ export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>
           }
           const summary = await app.tick();
           await io.record({ phase: 'connected', release, update, summary });
+          if (import.meta.main && !watcherStarted) {
+            watcherStarted = true;
+            // Development mode must never block the client or break a healthy connection.
+            void import('./watch.ts').then(({ watchControl }) => watchControl(root).start(io.run)).catch(() => {});
+          }
           failures = 0;
         } catch {
           if (pipe.signal.aborted) break;
@@ -103,7 +109,7 @@ if (import.meta.main) {
     } else {
       await io.record({ phase: 'starting' });
       const exe = process.argv[2] ?? '';
-      ({ pipe } = await openDesktop(exe));
+      ({ pipe } = await openDesktop(exe, undefined, process.argv[3]));
       await runHost(pipe, io);
     }
   } catch {

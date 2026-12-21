@@ -8,9 +8,19 @@ import test from 'node:test';
 import { desktopPipe, releaseChannel } from '../scripts/pipe.ts';
 import { pipeClient } from '../src/pipe-client.ts';
 import { controls } from '../scripts/host.ts';
-import { packageLauncher } from '../scripts/private-desktop.ts';
+import { desktopArguments, packageLauncher } from '../scripts/private-desktop.ts';
 import { tempdir } from './fixtures.ts';
 import { releases } from '../scripts/releases.ts';
+
+test('an icon start gets only the pipe, a toast adds one exact opaque click argument', () => {
+  assert.deepEqual(desktopArguments(), ['--remote-debugging-pipe']);
+  for (const tag of ['0', '00012345678901234567', '18446744073709551615']) {
+    assert.deepEqual(desktopArguments(tag), ['--remote-debugging-pipe', 'type=click&tag=' + tag]);
+  }
+  for (const bad of ['', '1\n', '１２', '-2', '1&action=open', '--profile', '2 3', '1'.repeat(21)]) {
+    assert.throws(() => desktopArguments(bad), /Invalid notification activation/);
+  }
+});
 
 test('package launcher rejects missing and unverified desktop aliases before a restart', async t => {
   const folder = await tempdir(t);
@@ -118,5 +128,5 @@ test('repair waits for a stable desktop, confirms, respects cancellation and nev
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     result = run('powershell.exe');
   }
-  assert.equal(result.trim(), 'passed=21');
+  assert.equal(result.trim(), 'passed=24');
 });

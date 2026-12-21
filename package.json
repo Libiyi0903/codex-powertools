@@ -23,6 +23,9 @@
     "preview": "node scripts/preview.ts",
     "update": "node scripts/update.ts",
     "watch": "node scripts/update.ts --watch",
+    "watch:on": "node scripts/watch.ts on",
+    "watch:off": "node scripts/watch.ts off",
+    "watch:status": "node scripts/watch.ts status",
     "typecheck": "tsc --noEmit",
     "test": "node --test p0/*.test.mjs test/*.test.ts",
     "test:launcher": "powershell.exe -NoProfile -File p0/test-launcher.ps1",
@@ -32,6 +35,7 @@
     "check:taskbar": "powershell.exe -NoProfile -NonInteractive -File test/taskbar-check.ps1",
     "test:repair": "pwsh -NoProfile -File test/private-check.ps1 -Mode repair",
     "test:auto": "pwsh -NoProfile -File test/private-check.ps1 -Mode auto",
+    "test:notification": "pwsh -NoProfile -File test/private-check.ps1 -Mode notification",
     "test:follow": "powershell.exe -NoProfile -NonInteractive -File test/follow-policy.ps1",
     "test:login": "powershell.exe -NoProfile -NonInteractive -File test/login-check.ps1",
     "check": "npm run typecheck && npm test"

@@ -1,13 +1,16 @@
 ﻿# Only the isolated, empty profile created by private-check.ts may be closed.
 [CmdletBinding()]
-param([Parameter(Mandatory)][int]$FixtureId, [Parameter(Mandatory)][string]$FixtureRoot, [switch]$Automatic)
+param([Parameter(Mandatory)][int]$FixtureId, [Parameter(Mandatory)][string]$FixtureRoot, [switch]$Automatic, [switch]$Notification)
 $ErrorActionPreference='Stop'
+if ($Notification -and !$Automatic) { throw 'Notification requires automatic mode' }
 $root=(Resolve-Path -LiteralPath $FixtureRoot).ProviderPath
 $parent=(Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).ProviderPath
 if ((Split-Path -Parent $root) -ne $parent.TrimEnd('\') -or
     (Split-Path -Leaf $root) -notmatch '^codex-powertools-p5-[0-9a-f]{32}$' -or
     (Get-Item -LiteralPath $root).LinkType) { throw 'Not a test directory' }
 $profileDir=Join-Path $root 'profile'
+$profileSwitch=[regex]::Escape('--user-data-dir='+$profileDir)
+$fixturePrefix='\A(?<program>"[^"]+"|\S+)[ \t]+(?:"'+$profileSwitch+'"|'+$profileSwitch+')(?=[ \t]|\z)'
 $exe=Join-Path (Get-AppxPackage OpenAI.Codex).InstallLocation 'app\ChatGPT.exe'
 $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
 . (Join-Path $PSScriptRoot '..\scripts\repair.ps1')
@@ -27,11 +30,19 @@ function Get-PowertoolsRepairSnapshot {
     $info=Get-CimInstance Win32_Process -Filter "ProcessId=$FixtureId"
     $birth=$client.StartTime.ToFileTimeUtc()
     if ($client.Path -ne $exe -or $info.ExecutablePath -ne $exe -or $client.SessionId -ne $session -or
-        !$info.CommandLine.Contains('--user-data-dir='+$profileDir) -or $info.CommandLine -match '--type=|--remote-debugging-' -or
+        $info.CommandLine -cnotmatch $fixturePrefix -or $info.CommandLine -match '--type=|--remote-debugging-' -or
         (Get-Item -LiteralPath $profileDir).LinkType -or [Math]::Abs($birth - $info.CreationDate.ToFileTimeUtc()) -ge 10) {
         throw 'Wrong test instance'
     }
-    return @{ kind='ordinary'; identity=([string]$client.Id+'-'+$birth); birth=$birth; client=$client }
+    # Remove only our exact profile switch. Production code must recognize
+    # the remaining command line, including the original activation argument.
+    $line=$info.CommandLine -creplace $fixturePrefix,'${program}'
+    $activation=Get-PowertoolsActivation $line $exe
+    if ($activation.kind -ne 'ordinary' -or [bool]$activation.notificationTag -ne $Notification.IsPresent) {
+        throw 'Unexpected fixture activation'
+    }
+    return @{ kind='ordinary'; identity=([string]$client.Id+'-'+$birth); birth=$birth; client=$client
+        notificationTag=$activation.notificationTag }
 }
 function Test-PowertoolsInsideDesktop { return $false }
 function Test-PowertoolsRepairReady { return (Test-Path -LiteralPath $profileDir -PathType Container) }
@@ -41,7 +52,11 @@ function Confirm-PowertoolsRepair {
     return $true
 }
 function Test-PowertoolsFollowEnabled { return $Automatic.IsPresent }
-function Start-PowertoolsAfterExit { $script:launches++; return @(Get-PowertoolsProcessFamily).Count -eq 0 }
+function Start-PowertoolsAfterExit([string]$NotificationTag) {
+    $script:launches++
+    $script:forwardedTag=$NotificationTag
+    return @(Get-PowertoolsProcessFamily).Count -eq 0
+}
 $script:confirmations=$script:launches=0
 if ($Automatic) {
     $first=Get-PowertoolsRepairSnapshot
@@ -54,4 +69,10 @@ if ($Automatic) {
 if ($reason -ne 'repaired' -or $script:confirmations -ne [int](!$Automatic) -or $script:launches -ne 1) {
     throw ('Unexpected exit policy '+$reason)
 }
-Write-Output 'graceful-exit-confirmed'
+if ($Notification) {
+    if (!$script:forwardedTag -or $script:forwardedTag -cne $first.notificationTag) { throw 'Notification tag lost' }
+    Write-Output $script:forwardedTag
+} else {
+    if ($script:forwardedTag) { throw 'Unexpected notification tag' }
+    Write-Output 'graceful-exit-confirmed'
+}

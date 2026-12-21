@@ -1,6 +1,9 @@
-﻿# Manual repair asks first. Automatic follow only considers fresh, plain starts.
+﻿# Automatic follow only considers fresh icon launches and native toast clicks.
 [CmdletBinding()]
-param([ValidateSet('Status','Start','Repair','Launch','Pause','Resume','Stop','Check','AutoOn','AutoOff','Follow','FollowNext')][string]$Action='Status')
+param(
+    [ValidateSet('Status','Start','Repair','Launch','Pause','Resume','Stop','Check','AutoOn','AutoOff','Follow','FollowNext')][string]$Action='Status',
+    [ValidatePattern('\A[0-9]{0,20}\z')][string]$NotificationTag
+)
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $root=Split-Path -Parent $PSScriptRoot
@@ -54,7 +57,7 @@ function Test-PowertoolsLiveState($data) {
 
 function Get-PowertoolsMountReason($counts) {
     # Only expose a known status, never a title, path or conversation ID.
-    foreach ($key in 'bound','quota-only','bound-hidden','quota-hidden','switching','ambiguous-composer','ambiguous-thread',
+    foreach ($key in 'bound','quota-only','bound-covered','bound-hidden','quota-hidden','switching','ambiguous-composer','ambiguous-thread',
         'unsupported-id','not-found','ambiguous-file','invalid-meta','unavailable','no-thread','no-composer','reconnecting') {
         if ($counts.$key -gt 0) { return $key }
     }
@@ -97,7 +100,13 @@ function Get-PowertoolsStatus([switch]$Report) {
         nativeStartupState=$native; loginShortcutPresent=(Test-Path -LiteralPath $login -PathType Leaf)
         release=$(if ($recent -and $data.release -match '^[0-9a-f]{10}$') { $data.release } else { $null })
         update=$(if ($recent -and $data.update -in 'updated','kept','rolled-back','incomplete') { $data.update } else { $null })
+        # Report only the comparison. Do not expose paths or activation arguments.
+        nativeLaunchName=$(if ($phase -in 'connected','partial' -and $piped.Count -eq 1) {
+            [regex]::Match($piped[0].CommandLine,'^(?:"[^"]+"|\S+)').Value.Trim('"') -eq $exe
+        } else { $null })
         bound=$(if ($phase -in 'connected','partial') { [int]$data.summary.counts.bound } else { $null })
+        contextVisible=$(if ($phase -in 'connected','partial' -and $data.summary.readings) { [int]$data.summary.readings.context } else { $null })
+        speedVisible=$(if ($phase -in 'connected','partial' -and $data.summary.readings) { [int]$data.summary.readings.speed } else { $null })
         quotaOnly=$(if ($phase -in 'connected','partial') { [int]$data.summary.counts.'quota-only' } else { $null })
         mount=$(if ($phase -in 'connected','partial') { Get-PowertoolsMountReason $data.summary.counts } else { $null })
     }
@@ -139,10 +148,19 @@ if ($Action -in 'Status','Check') {
     Write-Host ('Codex Powertools  ·  '+$labels[$status.phase])
     if ($status.release) { Write-Host ("插件版本 "+$status.release) }
     if ($status.phase -in 'connected','partial') {
-        Write-Host ("已绑定且指标可见的窗口 "+$status.bound)
-        if ($status.quotaOnly) { Write-Host ("新会话仅显示额度的窗口 "+$status.quotaOnly) }
+        if ($status.nativeLaunchName -eq $true) {
+            Write-Host '已挂载客户端的启动名称与 Windows 通知一致。'
+        } elseif ($status.nativeLaunchName -eq $false) {
+            Write-Host '已挂载客户端仍使用旧启动名称。保存草稿并等任务结束后，从托盘退出所有 ChatGPT 实例再打开，启用通知窗口复用。'
+        }
+        Write-Host ("已绑定且指标栏可见的窗口 "+$status.bound)
+        if ($null -ne $status.contextVisible) {
+            Write-Host ("显示上下文的窗口 "+$status.contextVisible+"，显示生成速度的窗口 "+$status.speedVisible)
+        }
+        if ($status.quotaOnly) { Write-Host ("等待会话匹配、仅显示额度的窗口 "+$status.quotaOnly) }
         if (!$status.bound -and !$status.quotaOnly) {
             $explain=switch ($status.mount) {
+                'bound-covered' { '已绑定会话。重置追踪页已打开，返回会话后即可使用指标栏。' }
                 'bound-hidden' { '已绑定会话。请加宽窗口或收起遮挡输入框的菜单。' }
                 'quota-hidden' { '新会话额度暂时被遮挡。请加宽窗口或收起输入框上的菜单。' }
                 'switching' { '正在切换会话。' }
@@ -162,12 +180,12 @@ if ($Action -in 'Status','Check') {
     if ($status.update) { Write-Host ('最近更新结果 '+$status.update) }
     if ($follow.configured) { Write-Host '自动挂载登录项已安装。' }
     if ($follow.running) {
-        Write-Host '启动检测正在运行，新普通实例会自动检查并按需重开，无需确认。'
+        Write-Host '自动挂载已开启。点原图标或 Windows 通知即可，首次连接时可能自动重开一次。'
         $reason=@{
-            existing='保留已经打开的客户端，等待下次完整启动。'
+            existing='已保留原窗口。保存草稿并等任务结束后，从托盘完全退出，再点原图标即可。'
             checking='正在复查普通实例。'
             repaired='上次自动重开已连接。'
-            arguments='启动包含其他参数，已保留原操作。'
+            arguments='启动包含不支持的参数，已保留原操作。'
             unready='启动检查未通过，保留原窗口。请检查 ChatGPT 商店启动别名和本地发布。'
             'not-closed'='未能确认正常退出，未重复重启。'
             'launch-failed'='未能确认重开后的连接。'
@@ -216,6 +234,9 @@ if ($Action -eq 'Start') {
     }
     $old=(Read-PowertoolsState).run
     $params='-NoProfile -NonInteractive -WindowStyle Hidden -File "'+$PSCommandPath+'" -Action Launch'
+    # Only digits cross the PowerShell boundary. The desktop argument is
+    # constructed once by Node with shell=false and never stored in status.
+    if ($NotificationTag) { $params+=' -NotificationTag '+$NotificationTag }
     $worker=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $params -WindowStyle Hidden -PassThru
     for ($i=0;$i -lt 100;$i++) {
         Start-Sleep -Milliseconds 400
@@ -234,7 +255,8 @@ try {
     $code=2
     if ($nodeReady -and (Test-Path -LiteralPath $hostEntry -PathType Leaf)) {
         $env:POWERTOOLS_CODEX_CLI=Join-Path $package.InstallLocation 'app\resources\codex.exe'
-        & $node $hostEntry $exe
+        if ($NotificationTag) { & $node $hostEntry $exe $NotificationTag }
+        else { & $node $hostEntry $exe }
         $code=$LASTEXITCODE
     }
     exit $code

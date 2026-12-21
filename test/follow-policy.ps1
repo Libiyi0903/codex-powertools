@@ -1,14 +1,45 @@
 ﻿# Deterministic tests. No real process, UI, startup entry or timer is used.
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot '..\scripts\repair.ps1')
 . (Join-Path $PSScriptRoot '..\scripts\follow.ps1')
+
+$exe='C:\Program Files\Example.App_1.0\ChatGPT.exe'
+$tag='00123456789012345678'
+$plain='"'+$exe+'"'
+$toast=$plain+' type=click&tag='+$tag
+$quoted=$plain+' "type=click&tag='+$tag+'"'
+foreach ($launch in @($toast,$quoted,($exe+[char]9+'type=click&tag='+$tag))) {
+    $item=Get-PowertoolsActivation $launch $exe
+    if ($item.kind -ne 'ordinary' -or $item.notificationTag -cne $tag) { throw 'Lost notification activation' }
+}
+foreach ($launch in @($plain,$exe)) {
+    $item=Get-PowertoolsActivation $launch $exe
+    if ($item.kind -ne 'ordinary' -or $item.notificationTag) { throw 'Broken icon activation' }
+}
+foreach ($launch in @(
+    '', ($plain+' type=click&tag='), ($plain+' type=click&tag=+1'), ($toast+'0'),
+    ($toast+' --profile-directory=test'), ($toast+' type=click&tag=2'), ($toast+'&action=send'),
+    ($plain+' --single-argument codex://'), ($plain+' --remote-debugging-pipe'),
+    ($plain+' type=Click&tag=42'), ($plain+' type=click&tag=１２'), ($plain+' type=reply&tag=1'),
+    ($plain+' "type=click&tag=1'), ($plain+'type=click&tag=1'), ($toast+'"'), ($toast+[char]10),
+    ($plain+' "file.txt"'), ($toast.Replace('ChatGPT.exe','ChatGPTXexe'))
+)) {
+    $item=Get-PowertoolsActivation $launch $exe
+    if ($item.kind -ne 'arguments' -or $item.notificationTag) { throw 'Unexpected launch allowed' }
+}
 
 function Get-PowertoolsRepairSnapshot {
     $item=$script:steps[0]
     if ($script:steps.Count -gt 1) { $script:steps=@($script:steps | Select-Object -Skip 1) }
-    if ($item -notin 'A','B') { return @{kind=$item} }
+    if ($item -notin 'A','B','N','M') { return @{kind=$item} }
     $born=$script:birth
     if ($item -eq 'B') { $born++ }
-    return @{kind='ordinary'; birth=$born; identity=$item; client=@{HasExited=[bool]$case.exited;MainWindowHandle=[int]$case.visible}}
+    $launch=switch ($item) { 'N' {$toast} 'M' {$quoted.Replace($tag,'42')} default {$plain} }
+    $activation=Get-PowertoolsActivation $launch $exe
+    $activation.birth=$born
+    $activation.identity=if ($item -eq 'B') { 'B' } else { 'A' }
+    $activation.client=@{HasExited=[bool]$case.exited;MainWindowHandle=[int]$case.visible}
+    return $activation
 }
 function Test-PowertoolsRepairReady { return !$case.badBuild }
 function Test-PowertoolsFollowEnabled { return !$case.removed }
@@ -19,7 +50,11 @@ function Request-PowertoolsDesktopExit($sample) {
     $script:closed++
     return !$case.refuse
 }
-function Start-PowertoolsAfterExit { $script:opened++; return !$case.failOpen }
+function Start-PowertoolsAfterExit([string]$NotificationTag) {
+    $script:forwarded=$NotificationTag
+    $script:opened++
+    return !$case.failOpen
+}
 
 $signal=New-Object PSObject
 $signal | Add-Member -MemberType ScriptMethod -Name WaitOne -Value {
@@ -32,6 +67,20 @@ $signal | Add-Member -MemberType ScriptMethod -Name WaitOne -Value {
 $cases=@(
     @{ list='A'; expected='repaired'; delay=1; close=1; open=1 },
     @{ list='A'; expected='repaired'; visible=1; delay=1; close=1; open=1 },
+    @{ list='N'; expected='repaired'; visible=1; delay=1; close=1; open=1; tag=$tag },
+    @{ list='N'; expected='existing'; existing=$true },
+    @{ list='N'; expected='existing'; age=45; visible=1 },
+    @{ list='N'; expected='existing'; age=135 },
+    @{ list='N,M'; expected='changed'; delay=1 },
+    @{ list='N,N,M'; expected='changed'; delay=1 },
+    @{ list='A,A,N'; expected='changed'; delay=1 },
+    @{ list='N,A'; expected='changed'; delay=1 },
+    @{ list='N,N,arguments'; expected='changed'; delay=1 },
+    @{ list='N'; expected='not-closed'; delay=1; refuse=$true; close=1 },
+    @{ list='N'; expected='stopped'; delay=1; lateCancel=$true },
+    @{ list='N'; expected='launch-failed'; delay=1; failOpen=$true; close=1; open=1; tag=$tag },
+    @{ list='starting,starting,N'; expected='repaired'; delay=1; close=1; open=1; tag=$tag },
+    @{ list='starting,starting,A'; expected='repaired'; delay=1; close=1; open=1 },
     @{ list='A'; expected='repaired'; age=65; delay=1; close=1; open=1 },
     @{ list='connected'; expected='managed' },
     @{ list='starting'; expected='managed' },
@@ -64,10 +113,11 @@ $cases=@(
 foreach ($case in $cases) {
     $script:steps=@($case.list -split ',')
     $script:closed=$script:opened=$script:delays=0
+    $script:forwarded=''
     $script:birth=[DateTime]::UtcNow.AddSeconds(-[int]$case.age-1).ToFileTimeUtc()
     $notBefore=if ($case.existing) { $script:birth+1 } else { $script:birth-1 }
     $result=Invoke-PowertoolsAutomaticRepair $script:birth $notBefore $signal
-    if ($result -ne $case.expected -or $script:closed -ne [int]$case.close -or
+    if ($result -ne $case.expected -or $script:forwarded -cne [string]$case.tag -or $script:closed -ne [int]$case.close -or
         $script:opened -ne [int]$case.open -or $script:delays -ne [int]$case.delay) {
         throw ('Unexpected automatic repair '+$case.list+' expected '+$case.expected+' got '+$result)
     }

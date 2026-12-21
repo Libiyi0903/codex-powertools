@@ -1,5 +1,17 @@
 ﻿# Shared checks and graceful exit for manual repair and automatic fresh starts.
 # The one-shot P5-Repair.cmd keeps the confirmation for an existing desktop.
+function Get-PowertoolsActivation([string]$Line,[string]$Executable) {
+    # Match the entire command. A toast tag is an opaque decimal string, not
+    # a thread id. Never pass through arbitrary switches, protocols or files.
+    $program=[regex]::Escape($Executable)
+    $prefix='\A(?i:"'+$program+'"|'+$program+')'
+    $click='type=click&tag=(?<tag>[0-9]{1,20})'
+    $pattern=$prefix+'(?:[ \t]+(?:"'+$click+'"|'+$click+'))?\z'
+    $match=[regex]::Match($Line.Trim([char[]]@(32,9)), $pattern)
+    if (!$match.Success) { return @{kind='arguments'} }
+    return @{kind='ordinary'; notificationTag=$match.Groups['tag'].Value}
+}
+
 function Get-PowertoolsRepairSnapshot {
     $status=Get-PowertoolsStatus
     if ($status.assistantRunning -or $status.phase -in 'connected','starting','paused','legacy','detached') {
@@ -10,9 +22,8 @@ function Get-PowertoolsRepairSnapshot {
     $list=@(Get-PowertoolsClients)
     if ($list.Count -ne 1) { return @{ kind='unsafe' } }
     $info=$list[0]
-    # Do not discard a file, protocol activation or an unfamiliar profile flag.
-    $line=([string]$info.CommandLine).Trim()
-    if ($line -ne $exe -and $line -ne ('"'+$exe+'"')) { return @{ kind='arguments' } }
+    $activation=Get-PowertoolsActivation $info.CommandLine $exe
+    if ($activation.kind -ne 'ordinary') { return $activation }
     $sid=(Invoke-CimMethod -InputObject $info -MethodName GetOwnerSid).Sid
     if (!$sid -or $sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { return @{kind='unsafe'} }
     $client=Get-Process -Id $info.ProcessId -ErrorAction SilentlyContinue
@@ -21,7 +32,8 @@ function Get-PowertoolsRepairSnapshot {
     }
     $birth=$client.StartTime.ToFileTimeUtc()
     if ([Math]::Abs($birth-$info.CreationDate.ToFileTimeUtc()) -ge 10) { return @{kind='unsafe'} }
-    return @{ kind='ordinary'; client=$client; birth=$birth; identity=([string]$client.Id+'-'+$birth) }
+    return @{ kind='ordinary'; client=$client; birth=$birth; identity=([string]$client.Id+'-'+$birth)
+        notificationTag=$activation.notificationTag }
 }
 
 function Test-PowertoolsInsideDesktop {
@@ -88,9 +100,9 @@ function Request-PowertoolsDesktopExit($sample) {
     return $false
 }
 
-function Start-PowertoolsAfterExit {
+function Start-PowertoolsAfterExit([string]$NotificationTag) {
     if ((Test-PowertoolsHost) -or @(Get-PowertoolsClients).Count) { return $false }
-    & (Join-Path $PSScriptRoot 'p5.ps1') -Action Start
+    & (Join-Path $PSScriptRoot 'p5.ps1') -Action Start -NotificationTag $NotificationTag
     $after=Get-PowertoolsStatus
     return $after.phase -eq 'connected' -and $after.privatePipe
 }
@@ -105,16 +117,18 @@ function Invoke-PowertoolsRepair {
         }
     }
     if ($first.kind -ne 'ordinary') { return $first.kind }
+    # A manual repair can be hours later. Never replay an old click.
+    if ($first.notificationTag) { return 'arguments' }
     if (Test-PowertoolsInsideDesktop) { return 'in-client' }
     Write-Host '第一次检查未发现插件连接，等待 8 秒后再核对同一实例。'
     Start-Sleep -Seconds 8
     $second=Get-PowertoolsRepairSnapshot
-    if ($second.kind -ne 'ordinary' -or !$first.identity -or $first.identity -ne $second.identity) { return 'changed' }
+    if ($second.kind -ne 'ordinary' -or $second.notificationTag -or !$first.identity -or $first.identity -ne $second.identity) { return 'changed' }
     if (!(Test-PowertoolsRepairReady)) { return 'unready' }
     if (!(Confirm-PowertoolsRepair)) { return 'cancelled' }
     if (!(Test-PowertoolsRepairReady)) { return 'unready' }
     $final=Get-PowertoolsRepairSnapshot
-    if ($final.kind -ne 'ordinary' -or $final.identity -ne $first.identity) { return 'changed' }
+    if ($final.kind -ne 'ordinary' -or $final.notificationTag -or $final.identity -ne $first.identity) { return 'changed' }
     Write-Host '正在请求正常退出，等待原进程完全结束。'
     if (!(Request-PowertoolsDesktopExit $final)) { return 'not-closed' }
     Write-Host '正在用原配置和私有管道重新打开 ChatGPT。'

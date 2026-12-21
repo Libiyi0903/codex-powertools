@@ -1,6 +1,6 @@
 ﻿# Check the actual Windows application identity, not just the executable's path.
 [CmdletBinding()]
-param([int]$ClientId, [string]$TestProfile)
+param([int]$ClientId, [string]$TestProfile, [ValidatePattern('\A[0-9]+\z')][string]$NotificationTag)
 $ErrorActionPreference='Stop'
 $package=Get-AppxPackage -Name OpenAI.Codex
 if ($package.PackageFamilyName -ne 'OpenAI.Codex_2p2nqsd0c76g0') { throw 'Unexpected package' }
@@ -8,8 +8,20 @@ $exe=Join-Path $package.InstallLocation 'app\ChatGPT.exe'
 if ($ClientId) {
     $process=Get-Process -Id $ClientId
     $info=Get-CimInstance Win32_Process -Filter "ProcessId=$ClientId"
-    if (!$TestProfile -or !$info.CommandLine.Contains('--user-data-dir='+$TestProfile) -or
-        $info.CommandLine -notmatch '--remote-debugging-pipe') { throw 'Not the newly launched isolated profile' }
+    # Each fixture argument is either unquoted or quoted as a whole by Node.
+    # Check exact tokens and cardinality so duplicates and prefixes fail.
+    $tokens=@([regex]::Matches($info.CommandLine,'(?:"[^"]+"|\S+)') | ForEach-Object { $_.Value.Trim('"') })
+    if (!$TestProfile -or $tokens -cnotcontains ('--user-data-dir='+$TestProfile) -or
+        $tokens -cnotcontains '--remote-debugging-pipe') { throw 'Not the newly launched isolated profile' }
+    if ($NotificationTag) {
+        if ($tokens.Count -ne 4 -or $tokens -cnotcontains ('type=click&tag='+$NotificationTag)) {
+            throw 'Expected one matching notification activation'
+        }
+    } elseif ($tokens.Count -ne 3) { throw 'Unexpected desktop arguments' }
+    # An app execution alias can preserve the MSIX identity but still name
+    # a different Owl web profile. Compare the first argument with the
+    # registered executable used by Windows notification activation.
+    if ($tokens[0] -ne $exe) { throw 'Desktop launch name differs from notification activation' }
 } else {
     $set=@(Get-Process -Name ChatGPT | Where-Object { $_.Path -eq $exe -and $_.MainWindowHandle -ne 0 })
     if ($set.Count -ne 1) { throw 'Expected a single visible desktop' }
