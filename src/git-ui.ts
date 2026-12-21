@@ -15,8 +15,6 @@ export function mountGit(owner: HTMLElement, metrics: HTMLElement, css: string,
     folder: 'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18',
     branch: 'M6 3v12m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6Zm12-6a3 3 0 1 0 0-6 3 3 0 1 0 0 6Zm0 0c0 8-9 3-10 7',
     down: 'M5 9l7 7 7-7', close: 'M6 6l12 12M6 18 18 6',
-    refresh: 'M20 5v6h-6M4 19v-6h6M20 11a8 8 0 0 0-15-3M4 13a8 8 0 0 0 15 3',
-    search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6',
     check: 'M4 12l5 5L20 6', lock: 'M5 10h14v11H5zm3 0V7a4 4 0 0 1 8 0v3',
     info: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 16v-5m0-3v-.1',
   };
@@ -59,6 +57,7 @@ export function mountGit(owner: HTMLElement, metrics: HTMLElement, css: string,
   strip.append(folder, divider, trigger);
   const panel = html('section', 'git-menu');
   panel.hidden = true;
+  panel.tabIndex = -1;
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-labelledby', 'git-title');
   const popover = typeof panel.showPopover === 'function';
@@ -66,19 +65,11 @@ export function mountGit(owner: HTMLElement, metrics: HTMLElement, css: string,
   const heading = html('div', 'git-heading');
   const title = html('strong');
   title.id = 'git-title';
-  const refresh = button('refresh', 'git-icon', '刷新仓库状态', 'refresh');
   const close = button('close', 'git-icon', '关闭分支菜单', 'close');
-  heading.append(title, refresh, close);
+  heading.append(title, close);
   const repoKey = button('repo', 'git-repo', '选择仓库', 'folder');
   const repoText = html('span');
   repoKey.append(repoText, icon('down'));
-  const find = html('label', 'git-search');
-  const input = html('input');
-  input.type = 'search';
-  input.autocomplete = 'off';
-  input.spellcheck = false;
-  const count = html('small');
-  find.append(icon('search'), input, count);
   const list = html('div', 'git-list');
   const status = html('div', 'git-status');
   status.setAttribute('role', 'status');
@@ -90,7 +81,7 @@ export function mountGit(owner: HTMLElement, metrics: HTMLElement, css: string,
   cancel.textContent = '取消';
   confirm.textContent = '确认切换';
   actions.append(cancel, confirm);
-  panel.append(heading, repoKey, find, status, list, summary, note, actions);
+  panel.append(heading, repoKey, status, list, summary, note, actions);
   shadow.append(html('style', '', css), strip, panel);
   owner.append(host);
 
@@ -98,10 +89,14 @@ export function mountGit(owner: HTMLElement, metrics: HTMLElement, css: string,
   let choosing = false;
   let last = '';
   let sent = 0;
-  let pageSize = 80;
-  let focusOnReady = false;
+  const pageSize = 80;
+  let limit = pageSize;
   let previousFocus: HTMLElement | undefined;
   const waiting = () => sent > data.seq || (sent === data.seq && data.waiting && sent !== 0);
+  function resetList() {
+    limit = pageSize;
+    list.scrollTop = 0;
+  }
   function request(kind: GitAction['kind'], id?: string) {
     sent = send({ kind, id });
     if (!panel.hidden) render();
@@ -113,9 +108,8 @@ export function mountGit(owner: HTMLElement, metrics: HTMLElement, css: string,
     if (popover && panel.matches(':popover-open')) panel.hidePopover();
     trigger.setAttribute('aria-expanded', 'false');
     request('close');
-    input.value = '';
     last = '';
-    choosing = focusOnReady = false;
+    choosing = false;
     if (back && focused) (previousFocus?.isConnected ? previousFocus : trigger).focus({ preventScroll: true });
     previousFocus = undefined;
   }
@@ -126,8 +120,7 @@ export function mountGit(owner: HTMLElement, metrics: HTMLElement, css: string,
     panel.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
     if (popover && !panel.matches(':popover-open')) panel.showPopover();
-    focusOnReady = true;
-    pageSize = 80;
+    resetList();
     request('list');
   }
   function statusLine(message: string, tone = '') {
@@ -136,17 +129,14 @@ export function mountGit(owner: HTMLElement, metrics: HTMLElement, css: string,
     status.replaceChildren(icon(tone === 'ok' ? 'check' : 'info'), html('span', '', message));
   }
   function renderList() {
-    const query = input.value.trim().toLowerCase();
     const choices = choosing || !data.selected;
     const rows = choices ?
       data.choices.map(item => ({ ...item, name: item.label, path: item.path, selected: item.id === data.selected, busy: false, unsafe: false })) :
       (data.branches ?? []).map(item => ({ ...item, path: item.occupied, selected: item.name === data.head, busy: !!item.occupied, unsafe: !!item.unsafe }))
         .sort((a, b) => Number(b.selected) - Number(a.selected) || Number(a.busy) - Number(b.busy));
-    const filtered = rows.filter(item => (item.name + '\n' + (item.path ?? '')).toLowerCase().includes(query));
-    count.textContent = String(filtered.length);
     const pos = list.scrollTop;
     list.replaceChildren();
-    for (const item of filtered.slice(0, pageSize)) {
+    for (const item of rows.slice(0, limit)) {
       const current = item.selected;
       const row = button(choices ? 'choice' : 'branch', 'git-row', item.name, current ? 'check' : choices ? 'folder' : item.busy ? 'lock' : 'branch');
       row.toggleAttribute('data-current', current);
@@ -165,18 +155,27 @@ export function mountGit(owner: HTMLElement, metrics: HTMLElement, css: string,
         if (!event.isTrusted || row.disabled || waiting()) return;
         if (choices) {
           choosing = false;
-          input.value = '';
-          focusOnReady = true;
+          resetList();
           request('choose', item.id);
         } else request('prepare', item.id);
       };
       list.append(row);
     }
-    if (!filtered.length) list.append(html('div', 'git-status', query ? '没有匹配的结果' : choices ? '暂无可选仓库' : '暂无本地分支'));
-    if (filtered.length > pageSize) {
+    if (!rows.length) list.append(html('div', 'git-status', choices ? '暂无可选仓库' : '暂无本地分支'));
+    if (rows.length > limit) {
       const more = button('more', 'git-row', '加载更多');
       more.textContent = '加载更多';
-      more.onclick = () => { pageSize += 80; renderList(); locatePanel(); };
+      more.onclick = () => {
+        const start = limit;
+        const focused = list.contains(shadow.activeElement);
+        limit += pageSize;
+        renderList();
+        locatePanel();
+        if (focused) {
+          const next = list.querySelector<HTMLButtonElement>(`button:nth-child(n+${start + 1}):enabled`);
+          (next ?? panel).focus({ preventScroll: !next });
+        }
+      };
       list.append(more);
     }
     list.scrollTop = pos;
@@ -196,10 +195,8 @@ export function mountGit(owner: HTMLElement, metrics: HTMLElement, css: string,
     repoText.textContent = (data.linked ? '工作树 · ' : '') + (repo?.path ?? '');
     repoKey.title = repo?.path ?? '';
     repoKey.setAttribute('aria-label', (data.choices.length > 1 ? '选择仓库 ' : '') + repoText.textContent);
-    refresh.hidden = !!review;
-    refresh.disabled = pending;
     actions.hidden = note.hidden = summary.hidden = !review;
-    list.hidden = find.hidden = !!review || pending;
+    list.hidden = !!review || pending;
     if (review) {
       status.hidden = true;
       summary.replaceChildren();
@@ -214,14 +211,11 @@ export function mountGit(owner: HTMLElement, metrics: HTMLElement, css: string,
       const reason = pick ? '' : data.blocked;
       const message = data.notice ?? reason ?? '';
       statusLine(message, message.startsWith('已切换到 ') ? 'ok' : 'blocked');
-      input.placeholder = pick ? '搜索仓库名或目录' : '搜索本地分支或工作树路径';
-      input.setAttribute('aria-label', input.placeholder);
       renderList();
-      if (focusOnReady) {
-        focusOnReady = false;
-        input.focus({ preventScroll: true });
-      }
     }
+    // Keep keyboard events in the menu even while loading or when every row is disabled.
+    const focus = shadow.activeElement;
+    if (!panel.contains(focus) || focus?.closest('[hidden],:disabled')) panel.focus({ preventScroll: true });
     locatePanel();
   }
   function locatePanel() {
@@ -282,21 +276,18 @@ export function mountGit(owner: HTMLElement, metrics: HTMLElement, css: string,
     request('open');
   };
   trigger.onclick = show;
-  refresh.onclick = () => request('list');
   close.onclick = () => hide(true);
-  repoKey.onclick = () => { choosing = focusOnReady = true; input.value = ''; render(); };
-  cancel.onclick = () => { focusOnReady = true; request('list'); };
+  repoKey.onclick = () => { choosing = true; resetList(); render(); };
+  cancel.onclick = () => request('list');
   confirm.onclick = event => {
     if (!event.isTrusted || !data.review || waiting() || panel.hidden) return;
-    input.value = '';
     request('confirm', data.review.id);
   };
-  input.oninput = () => { pageSize = 80; renderList(); list.scrollTop = 0; locatePanel(); };
   shadow.addEventListener('mousedown', e => {
     if ((e.target as Element)?.closest('button')) e.preventDefault();
     e.stopPropagation();
   });
-  for (const name of ['click', 'pointerdown', 'dblclick', 'input', 'keyup', 'keypress']) {
+  for (const name of ['click', 'pointerdown', 'dblclick', 'keyup', 'keypress']) {
     shadow.addEventListener(name, e => e.stopPropagation());
   }
   shadow.addEventListener('keydown', raw => {
@@ -307,11 +298,9 @@ export function mountGit(owner: HTMLElement, metrics: HTMLElement, css: string,
     if (list.hidden || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
     const buttons = [...list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
     const i = buttons.indexOf(shadow.activeElement as HTMLButtonElement);
-    if (i === -1 && shadow.activeElement !== input) return;
     e.preventDefault();
-    const index = i + (e.key === 'ArrowDown' ? 1 : -1);
-    if (index < 0) input.focus();
-    else buttons[index]?.focus();
+    const index = e.key === 'ArrowDown' ? i + 1 : i === -1 ? buttons.length - 1 : i - 1;
+    buttons[index]?.focus();
   });
   document.addEventListener('pointerdown', e => {
     if (!panel.hidden && !e.composedPath().includes(host)) hide();
@@ -324,7 +313,7 @@ export function mountGit(owner: HTMLElement, metrics: HTMLElement, css: string,
   }, { signal, capture: true });
 
   return {
-    update, locate,
+    update, locate, hide,
     connected: () => host.parentElement === owner,
     active: (menu: boolean) => host.isConnected && host.style.visibility === 'visible' && (!menu || !panel.hidden),
     dispose() {

@@ -27,7 +27,7 @@ type Review = {
 type Guard = (seq: number, root?: string) => Promise<boolean | string>;
 const switching = new Set<string>();
 const changed = '仓库、分支或任务状态已变化，请重新选择';
-const unavailable = '暂时无法核对仓库状态，请刷新后重试';
+const unavailable = '暂时无法核对仓库状态，请重新打开分支菜单重试';
 
 export function inside(root: string, cwd: string) {
   const path = relative(root, cwd);

@@ -1,6 +1,6 @@
 // The host shares typography and theme variables with the metrics widget.
 export const gitStyle = `
-.git-strip,.git-key,.git-heading,.git-row,.git-actions,.git-icon,.git-repo,.git-search,.git-status {
+.git-strip,.git-key,.git-heading,.git-row,.git-actions,.git-icon,.git-repo,.git-status {
   display:flex;align-items:center;
 }
 .git-strip {gap:2px;width:max-content;max-width:100%;height:27px;padding:1px 3px;background:var(--paper);
@@ -9,7 +9,7 @@ export const gitStyle = `
 .git-key {min-width:25px;padding:0 7px;max-width:194px;white-space:nowrap;font-size:11.5px;font-weight:500}
 .git-key[data-git=branches] {max-width:236px}
 .git-key span {overflow:hidden;text-overflow:ellipsis}
-.git-key svg,.git-icon svg,.git-row svg,.git-search svg,.git-status svg,.git-repo svg {flex:none;width:14px;height:14px}
+.git-key svg,.git-icon svg,.git-row svg,.git-status svg,.git-repo svg {flex:none;width:14px;height:14px}
 .git-key:hover,.git-key[aria-expanded=true],.git-icon:hover,.git-actions button:hover,.git-repo:is(button):hover {
   background:var(--hover);color:var(--hoverInk)
 }
@@ -17,7 +17,7 @@ export const gitStyle = `
 .git-key[data-git=branches] svg:last-child {width:10px;height:10px;margin-left:-1px}
 :host([data-mini]) .git-key[data-git=folder] span,:host([data-tiny]) .git-key span {display:none}
 :host([data-mini]) .git-key[data-git=folder] {padding:0 5px}
-.git-menu {position:fixed;inset:auto;margin:0;padding:10px;overflow:auto;overscroll-behavior:contain;
+.git-menu {position:fixed;inset:auto;margin:0;padding:10px;overflow:auto;overscroll-behavior:contain;outline:none;
   font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:16px;
   width:min(352px,calc(100vw - 16px));box-shadow:var(--shadow);z-index:4;box-sizing:border-box}
 .git-menu:not([hidden]) {display:flex;flex-direction:column;gap:8px}
@@ -29,15 +29,10 @@ export const gitStyle = `
 .git-repo {text-align:left;max-width:100%;gap:6px;color:var(--muted);font-size:11.5px;line-height:1.45;
  padding:2px 5px;overflow-wrap:anywhere;border-radius:6px}
 .git-repo span {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:ltr}
-.git-search {gap:7px;padding:0 9px;border:1px solid var(--line);border-radius:9px;color:var(--hint);min-height:34px}
-.git-search:focus-within {border-color:var(--blue);box-shadow:0 0 0 2px color-mix(in srgb,var(--blue) 10%,transparent)}
-.git-search input {color:var(--ink);background:none;outline:none;padding:6px 0;border:0;flex:1;min-width:0;
- font:inherit;font-size:12px;user-select:text}
-.git-search small {flex:none;font-size:11px}
 .git-list {min-height:40px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;flex:1 1 auto;max-height:302px}
 .git-row {text-align:left;gap:10px;width:100%;padding:9px 8px;border-radius:9px;min-height:37px}
 .git-row:not(:disabled):hover,.git-row:focus-visible {background:var(--tint)}
-.git-row:disabled,.git-icon:disabled {cursor:default}
+.git-row:disabled {cursor:default}
 .git-row svg {color:var(--muted)}
 .git-row>span {flex:1;min-width:0;overflow-wrap:anywhere;unicode-bidi:isolate}
 .git-row small {font:inherit;font-size:10.5px;color:var(--muted);display:block;margin-top:2px}
