@@ -1,4 +1,5 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { showExplorer } from './explorer.ts';
 import { existsSync } from 'node:fs';
 import { lstat, opendir, realpath, stat } from 'node:fs/promises';
 import { basename, delimiter, join, parse, relative } from 'node:path';
@@ -55,13 +56,7 @@ async function directory(path: string | undefined) {
 export async function openDirectory(path: string) {
   const system = localPath(environment('SYSTEMROOT'));
   if (!windows || !system || await directory(path) !== path) throw new Error('Directory changed');
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(join(system, 'explorer.exe'), [path], {
-      shell: false, windowsHide: true, stdio: 'ignore',
-    });
-    child.once('error', reject);
-    child.once('spawn', () => { child.unref(); resolve(); });
-  });
+  await showExplorer(system, path);
 }
 
 async function exists(path: string) {
