@@ -11,6 +11,8 @@ import { bridgeScript } from '../src/adapters/desktop/desktop-page-bridge.ts';
 import { resetStatistics } from '../src/backend/reset-radar/radar-controller.ts';
 import type { LocalDataset } from '../src/contracts/local-usage.ts';
 
+// The README offers each HTML file as a standalone download.
+const notice = '<!--\n' + (await readFile(new URL('../LICENSE', import.meta.url), 'utf8')).trim() + '\n-->\n';
 const template = await readFile(new URL('../src/resource/preview-templates/composer-panel.html', import.meta.url), 'utf8');
 const sample = new MetricAccumulator(threadA);
 const empty = sample.snapshot();
@@ -28,7 +30,7 @@ const contents = template.replace('/* widget */', () => [
   positionMetrics.toString(),
   overlapsNative.toString(),
 // Node leaves whitespace where it erases TypeScript-only declarations.
-].join('\n').replace(/^[ \t]+$/gm, ''));
+].join('\n').replace(/^[ \t]+$/gm, '')) + notice;
 const overviewOnly = process.argv.includes('--overview-only');
 const localOnly = process.argv.includes('--local-overview-only');
 if (!localOnly && !overviewOnly && !process.argv.includes('--tracker-only')) {
@@ -80,7 +82,7 @@ const html = tracker.replace('/* composer-style */', () => styles)
   .replace('/* fixtures */', () => 'const example = ' + JSON.stringify(sample.snapshot()) +
     ', threadId = ' + JSON.stringify(threadA) + ', localSample = ' + JSON.stringify(localSample) + ';\n' + resetStatistics.toString())
   .replace('/* bridge */', () => bridgeScript(8000).replaceAll("mode: 'closed'", "mode: 'open'"))
-  .replace(/^[ \t]+$/gm, '');
+  .replace(/^[ \t]+$/gm, '') + notice;
 // Keep the workspace regression run separate from previously captured evidence.
 const folder = localOnly ? 'local-overview' :
   process.argv.includes('--isolated') ? 'local-overview/workspace' : 'powertools-overview';

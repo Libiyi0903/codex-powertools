@@ -434,7 +434,7 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
     }
     contextText.textContent = pct(p);
     if (m.speed != null) {
-      // AGY's logarithmic dial spans 0–240 tok/s, with ~47 tok/s at twelve o'clock.
+      // The logarithmic dial spans 0–240 tok/s, with ~47 tok/s at twelve o'clock.
       const fraction = Math.log1p(Math.min(m.speed, 240) / 15) / Math.log1p(240 / 15);
       needle.style.transform = 'rotate(' + Math.round(210 * fraction - 105) + 'deg)';
     }

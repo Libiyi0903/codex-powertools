@@ -65,7 +65,7 @@ function summarizeRange(responses: PricedResponse[], turns: LocalTurn[], start: 
     models: [], errors: [],
     turnBuckets: Array.from({ length: slots }, () => ({ completed: 0, failed: 0, interrupted: 0 })),
   };
-  // As in AGY, the same filtered events drive cards, sparklines and model rows.
+  // The same filtered events drive cards, sparklines and model rows.
   // A Codex usage event proves activity only, even when its output is positive.
   for (const { row, amount } of responses) {
     if (row.at < start || row.at >= end) continue;

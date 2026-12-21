@@ -895,7 +895,7 @@ function mountMetrics(host             , css        , createQuota               
     }
     contextText.textContent = pct(p);
     if (m.speed != null) {
-      // AGY's logarithmic dial spans 0–240 tok/s, with ~47 tok/s at twelve o'clock.
+      // The logarithmic dial spans 0–240 tok/s, with ~47 tok/s at twelve o'clock.
       const fraction = Math.log1p(Math.min(m.speed, 240) / 15) / Math.log1p(240 / 15);
       needle.style.transform = 'rotate(' + Math.round(210 * fraction - 105) + 'deg)';
     }
@@ -1595,3 +1595,27 @@ layout();
 if(state.has('card') && !state.has('closed')) open(card);
 </script>
 </html>
+<!--
+MIT License
+
+Copyright (c) 2026 Libiyi0903 and contributors
+Copyright (c) 2026 WhiteBr1ck and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->

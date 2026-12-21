@@ -76,7 +76,7 @@ test('Approvals are separate, compression and child responses included, and outc
   assert.equal(data.turnBuckets.length, 32);
 });
 
-test('AGY 32 buckets share exact inclusive starts and exclusive ends across cards and timelines', () => {
+test('cards and timelines use the same 32 buckets with inclusive starts and exclusive ends', () => {
   const start = date(14), cutoff = now + 17;
   const edges = Array.from({ length: 33 }, (_, i) => start + Math.ceil(i * (cutoff - start) / 32));
   const times = edges.flatMap(at => [at - 1, at]);

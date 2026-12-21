@@ -205,7 +205,7 @@ export function mountOverview(root: HTMLElement, dial: (fraction: number | null,
     return a.slice(5) + ' – ' + b.slice(a.slice(0, 10) === b.slice(0, 10) ? 11 : 5);
   }
 
-  // Keep the AGY card's 32 points, including sub-dollar changes. A gap in
+  // Keep all 32 points, including sub-dollar changes. A gap in
   // pricing must not be drawn as a real zero or connected across periods.
   function spark(card: HTMLElement, values: (number | null)[]) {
     const max = Math.max(0, ...values.map(v => v ?? 0));

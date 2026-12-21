@@ -209,6 +209,11 @@ npm.cmd run update
 
 运行 `npm.cmd run check` 查看类型检查和测试错误。运行 `npm.cmd run status` 查看 `update` 字段，`updated` 表示已切换，`kept` 表示保留原版，`rolled-back` 表示已回退，`incomplete` 表示发布文件不完整。更多命令见 [package.json](package.json)。
 
----
+## 致谢
 
-输入框的圆环、速度表和颜色规则改编自 [agy-powertools](https://github.com/WhiteBr1ck/agy-powertools/blob/74a9856010c0d826a5d5f77bfba29b2582c54fb4/lib/native-ui.js#L8151-L8204)，原作采用 [MIT 许可](licenses/agy-powertools.txt)。
+- 感谢 WhiteBr1ck 和 [agy-powertools](https://github.com/WhiteBr1ck/agy-powertools) 的贡献者。输入框的上下文圆环、速度表和配色规则改编自该项目的[原始实现](https://github.com/WhiteBr1ck/agy-powertools/blob/74a9856010c0d826a5d5f77bfba29b2582c54fb4/lib/native-ui.js#L8151-L8204)，周期概览也参考了它的用量统计方式。
+- 感谢 [Codex Resets](https://codex-resets.com/) 提供公开的额度重置预告和历史记录，供重置雷达展示。
+
+## 许可证
+
+Codex Powertools 采用 [MIT 许可证](LICENSE)。改编部分保留原作者的版权声明。
