@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { setTimeout as wait } from 'node:timers/promises';
 import { join } from 'node:path';
-import { releases } from '../scripts/releases.ts';
+import { project, releases } from '../scripts/releases.ts';
+import { watchControl } from '../scripts/watch.ts';
 import { Supervisor } from '../scripts/supervisor.ts';
 import type { Summary } from '../src/companion.ts';
 import { tempdir } from './fixtures.ts';
@@ -53,6 +57,63 @@ test('rejects tampered snapshots and paths and remembers last good build after a
 
 const bound: Summary = { windows: 1, counts: { bound: 1 } };
 const empty: Summary = { windows: 1, counts: { 'no-thread': 1 } };
+
+test('background watch catches pending edits, retries after test repair and stops with its host', async t => {
+  const root = await tempdir(t);
+  for (const dir of ['scripts', 'p0', 'test', 'src', 'node_modules/typescript/bin', '.runtime/p5']) {
+    await mkdir(join(root, dir), { recursive: true });
+  }
+  for (const name of ['watch.ts', 'update.ts', 'releases.ts']) {
+    await copyFile(join(project, 'scripts', name), join(root, 'scripts', name));
+  }
+  const worker = join(root, 'src/worker.ts'), check = join(root, 'test/smoke.test.ts');
+  const builds = releases(root), control = watchControl(root);
+  const record = (phase: string, run = 'test') => writeFile(join(root, '.runtime/p5/state.json'),
+    JSON.stringify({ run, phase, heartbeat: Date.now(), summary: bound }));
+  await writeFile(join(root, 'tsconfig.json'), '{"compilerOptions":{"types":[],"skipLibCheck":true},"include":["src"]}');
+  await writeFile(join(root, 'node_modules/typescript/bin/tsc'),
+    'require(' + JSON.stringify(join(project, 'node_modules/typescript/bin/tsc')) + ')');
+  await writeFile(join(root, 'p0/smoke.test.mjs'), 'export {}');
+  await writeFile(check, 'throw Error("test fixture")');
+  await writeFile(worker, 'export const value = 1');
+  const first = await builds.publish(await builds.fingerprint());
+  await writeFile(worker, 'export const value = 2');
+  const token = await control.enable();
+  await record('paused');
+  assert.equal(await control.gate('test', token), 'wait');
+  assert.equal(await control.gate('other', token), 'stop');
+  await record('connected');
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const child = spawn(process.execPath, ['scripts/update.ts', '--watch-connected', 'test', token],
+    { cwd: root, env, stdio: 'ignore', windowsHide: true });
+  const exit = once(child, 'exit');
+  async function until(predicate: () => Promise<boolean>) {
+    for (let i = 0; i < 150; i++) {
+      if (await predicate()) return;
+      await wait(100);
+    }
+    assert.fail('Watcher timed out');
+  }
+  try {
+    await until(async () => (await control.inspect()).phase === 'check-failed');
+    assert.equal(await builds.request(), first);
+    await writeFile(check, 'export {}');
+    const next = await builds.fingerprint();
+    await until(async () => !!(await builds.request())?.startsWith(next));
+    await writeFile(worker, 'export const value = 3');
+    const latest = await builds.fingerprint();
+    await until(async () => !!(await builds.request())?.startsWith(latest));
+    await record('connected', 'new-run');
+    await until(async () => child.exitCode !== null);
+    assert.equal(child.exitCode, 0);
+    await control.disable();
+    assert.equal(await control.gate('new-run', token), 'stop');
+  } finally {
+    if (child.exitCode === null) child.kill();
+    await exit;
+  }
+});
 
 function runtime(log: string[], name: string, replies: Summary[] = [], broken = false) {
   return {
