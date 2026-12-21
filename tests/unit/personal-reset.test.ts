@@ -5,7 +5,8 @@ import { setImmediate as flush } from 'node:timers/promises';
 import { readResetSummary } from '../../src/backend/quota/personal-reset.ts';
 import { quotaProtocol } from '../../src/adapters/app-server/account-protocol.ts';
 import { QuotaService } from '../../src/backend/quota/quota-controller.ts';
-import type { QuotaRead, QuotaResult, VerifiedAccount } from '../../src/backend/quota/quota-controller.ts';
+import type { QuotaRead, VerifiedAccount } from '../../src/backend/quota/quota-controller.ts';
+import type { QuotaResult } from '../../src/contracts/quota.ts';
 
 const now = Date.UTC(2026, 10, 20);
 const credit = {

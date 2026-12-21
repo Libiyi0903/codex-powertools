@@ -1,0 +1,62 @@
+import { createDom } from './dom.ts';
+
+export function dashboardControls() {
+  const { el, box, svg } = createDom();
+  const paths = {
+    back: 'm14 5-7 7 7 7', next: 'm10 5 7 7-7 7',
+    logo: 'M3 5h9m5 0h4M3 12h4m5 0h9M3 19h10m5 0h3M16 2v6M8 9v6M14 16v6',
+    refresh: 'M3 10a9.2 9.2 0 0 1 15.5-4.5L21 8M21 3v5h-5 M21 14a9.2 9.2 0 0 1-15.5 4.5L3 16M3 21v-5h5',
+    clock: 'M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9 M12 7v5l3 2',
+    card: 'M5 5h14q3 0 3 3v8q0 3-3 3H5q-3 0-3-3V8q0-3 3-3 M2 10h20M6 15h4',
+    external: 'M6 18 18 6M7 6h11v11',
+  };
+  function icon(name: keyof typeof paths) {
+    const symbol = svg('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor',
+      'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+    symbol.append(svg('path', { d: paths[name] }));
+    return symbol;
+  }
+  function dial(fraction: number | null, label: string) {
+    const face = svg('svg', { viewBox: '0 0 124 124', fill: 'none', role: 'img' });
+    const polar = (r: number, n: number) => {
+      const angle = (135 + n * 270) * Math.PI / 180;
+      return { x: 62 + r * Math.cos(angle), y: 62 + r * Math.sin(angle) };
+    };
+    function arc(n: number, color: string) {
+      const a = polar(52, 0), b = polar(52, n);
+      face.append(svg('path', { d: 'M' + a.x + ' ' + a.y + ' A52 52 0 ' + (n > 2 / 3 ? 1 : 0) +
+        ' 1 ' + b.x + ' ' + b.y, stroke: color, 'stroke-width': 3.5, 'stroke-linecap': 'round' }));
+    }
+    arc(1, 'var(--line)');
+    for (let i = 0; i <= 36; i++) {
+      const a = polar(48, i / 36), b = polar(i % 6 ? 46 : 42, i / 36);
+      face.append(svg('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: 'currentColor', opacity: i % 6 ? .19 : .42 }));
+    }
+    if (fraction != null) {
+      const t = Math.min(1, Math.max(0, fraction));
+      arc(t, 'var(--accent)');
+      const p = polar(52, t);
+      face.append(svg('circle', { cx: p.x, cy: p.y, r: 9, fill: 'var(--glow)' }),
+        svg('circle', { cx: p.x, cy: p.y, r: 5, fill: 'var(--accent)', stroke: 'var(--paper)' }));
+    }
+    const value = svg('text', { x: 62, y: 68, 'text-anchor': 'middle' });
+    value.textContent = fraction == null ? '—' : Math.round(fraction * 100) + '%';
+    face.setAttribute('aria-label', label + ' ' + value.textContent);
+    face.append(value);
+    return box('dial', face, label);
+  }
+  function button(text: string, cls: string, click?: () => void, glyph?: keyof typeof paths) {
+    const node = el('button', cls, text);
+    node.type = 'button';
+    if (glyph) node.prepend(icon(glyph));
+    if (click) node.onclick = e => { if (e.isTrusted) click(); };
+    return node;
+  }
+  function roundButton(name: string, click: () => void) {
+    const btn = button('', 'border round', click, 'refresh');
+    btn.setAttribute('aria-label', name);
+    btn.title = name;
+    return btn;
+  }
+  return { icon, dial, button, roundButton };
+}

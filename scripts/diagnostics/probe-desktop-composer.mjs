@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
-export function checkComposer(root = document, live = false) {
+function checkComposer(root = document, live = false) {
   const all = selector => [...root.querySelectorAll(selector)];
   const visible = el => el.getClientRects().length > 0 && el.getBoundingClientRect().width > 0;
   const editors = all('[data-codex-composer][contenteditable="true"], .ProseMirror[contenteditable="true"], [role="textbox"][contenteditable="true"]').filter(visible);

@@ -17,7 +17,7 @@
     "pause": "powershell.exe -NoProfile -File scripts/control-desktop-plugin.ps1 -Action Pause",
     "resume": "powershell.exe -NoProfile -File scripts/control-desktop-plugin.ps1 -Action Resume",
     "stop": "powershell.exe -NoProfile -File scripts/control-desktop-plugin.ps1 -Action Stop",
-    "check:thread": "node scripts/legacy-debug-port-cli.ts check-thread",
+    "check:thread": "node scripts/diagnostics/check-thread.ts",
     "check:metrics": "node scripts/diagnostics/check-session-metrics.mjs",
     "check:quota": "node scripts/diagnostics/check-account-quota.ts",
     "check:git": "node scripts/diagnostics/check-worktree-branches.ts",

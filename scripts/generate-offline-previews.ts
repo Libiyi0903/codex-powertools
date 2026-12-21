@@ -1,3 +1,4 @@
+import { createDom } from '../src/frontend/shell/dom.ts';
 import { metricsStyle, metricsTemplate, gitStyle } from '../src/adapters/desktop/desktop-ui-assets.ts';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { MetricAccumulator } from '../src/backend/metrics/metrics-model.ts';
@@ -23,6 +24,7 @@ const contents = template.replace('/* widget */', () => [
   'const css = ' + JSON.stringify(metricsStyle) + ';',
   'const metricsTemplate = ' + JSON.stringify(metricsTemplate) + ';',
   'const gitCSS = ' + JSON.stringify(gitStyle) + ';',
+  createDom.toString(),
   mountGit.toString().replace("mode: 'closed'", "mode: 'open'"),
   mountMetrics.toString().replace("mode: 'closed'", "mode: 'open'"),
   createQuotaUI.toString(),
@@ -33,11 +35,8 @@ const contents = template.replace('/* widget */', () => [
 ].join('\n').replace(/^[ \t]+$/gm, '')) + notice;
 const overviewOnly = process.argv.includes('--overview-only');
 const localOnly = process.argv.includes('--local-overview-only');
-if (!localOnly && !overviewOnly && !process.argv.includes('--tracker-only')) {
+if (!localOnly && !overviewOnly) {
   await writeFile(new URL('../src/resource/previews/composer-panel.html', import.meta.url), contents);
-  const localPreview = new URL('../output/preview/composer-panel.html', import.meta.url);
-  await mkdir(new URL('.', localPreview), { recursive: true });
-  await writeFile(localPreview, contents);
 }
 // Exercise the production aggregator without opening a session file or SQLite.
 // Embed only totals and bins in the offline demo, never a list of requests.

@@ -1,15 +1,9 @@
 import { releases } from './local-release-store.ts';
 import { Supervisor, workerRuntime } from './worker-supervisor.ts';
 import type { Connection } from './worker-supervisor.ts';
-import { browserEndpoint } from '../src/adapters/desktop/desktop-debug-transport.ts';
 
-// CLI and isolated desktop checks use the same publication and handover path.
+// Private pipe and isolated desktop checks use the same publication and handover path.
 export async function createAssistant(connection: Connection, root?: string) {
-  // Pin the original browser for the lifetime of this host, including swaps.
-  if ('port' in connection && !connection.expectedPath) {
-    const expectedPath = new URL(await browserEndpoint(connection.port)).pathname;
-    connection = { ...connection, expectedPath };
-  }
   const builds = releases(root);
   const current = await builds.initial('pipe' in connection);
   const app = new Supervisor(workerRuntime(current.entry, connection));

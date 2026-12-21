@@ -4,7 +4,7 @@ import test from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import { observeUsageCache } from '../../src/frontend/quota/desktop-usage-cache-observer.ts';
-import type { CachedUsage } from '../../src/frontend/quota/desktop-usage-cache-observer.ts';
+import type { CachedUsage } from '../../src/contracts/desktop-usage-cache.ts';
 import { cacheReading, QuotaService } from '../../src/backend/quota/quota-controller.ts';
 import type { QuotaRead } from '../../src/backend/quota/quota-controller.ts';
 

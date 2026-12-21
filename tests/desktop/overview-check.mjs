@@ -27,7 +27,7 @@ export async function checkOverview({ page, url, panel, openOverview, radarTab, 
   };
   const idleReading = async () => {
     const result = await page.evaluate(() => {
-      const reading = __codexPowertoolsP1.sample();
+      const reading = __codexPowertoolsBridge.sample();
       return [reading.tracker?.page, !!reading.tracker?.action, !!reading.refreshQuota,
         reading.tracker?.usageRevision === usageRevision, !!demo(reading).tracker?.usage];
     });
@@ -59,7 +59,7 @@ export async function checkOverview({ page, url, panel, openOverview, radarTab, 
   // Daily reporting may lag behind the local calendar. Keep a real 7-day
   // interval ending at the newest usable bucket, without skipping gaps.
   await page.evaluate(() => {
-    const bridge = __codexPowertoolsP1;
+    const bridge = __codexPowertoolsBridge;
     usageRevision++;
     const view = demo(bridge.sample());
     view.tracker.usage.days = view.tracker.usage.days.slice(0,-2);
@@ -88,7 +88,7 @@ export async function checkOverview({ page, url, panel, openOverview, radarTab, 
   assert.equal(await workspaceRefresh.isEnabled(),true);
   // Hot attachment can restore the weekly quota before the desktop member.
   await page.evaluate(() => {
-    const bridge = __codexPowertoolsP1;
+    const bridge = __codexPowertoolsBridge;
     usageRevision++;
     const view = demo(bridge.sample());
     view.tracker.usage = { state: 'identity' };
@@ -158,7 +158,7 @@ export async function checkOverview({ page, url, panel, openOverview, radarTab, 
   await scene('scheduled');
   assert.equal(await metrics.nth(1).getAttribute('title'),'20,308,498 Token');
   await page.evaluate(() => {
-    const bridge = __codexPowertoolsP1;
+    const bridge = __codexPowertoolsBridge;
     const reading = bridge.sample();
     const older = demo({ ...reading, tracker: { ...reading.tracker, usageRevision:undefined } });
     older.tracker.usageRevision--;
@@ -177,7 +177,7 @@ export async function checkOverview({ page, url, panel, openOverview, radarTab, 
   await workspaceRefresh.click();
   assert.equal(await workspaceRefresh.isDisabled(),true);
   const refresh = await page.evaluate(() => {
-    const bridge = __codexPowertoolsP1;
+    const bridge = __codexPowertoolsBridge;
     const reading = bridge.sample();
     const duplicate = bridge.sample();
     return [reading.tracker.action, !!reading.refreshQuota, !!duplicate.tracker.action];
@@ -186,7 +186,7 @@ export async function checkOverview({ page, url, panel, openOverview, radarTab, 
 
   // A late private result cannot resurrect a previous member's data.
   await page.evaluate(() => {
-    const bridge = __codexPowertoolsP1;
+    const bridge = __codexPowertoolsBridge;
     const reading = bridge.sample();
     const stale = demo({...reading,tracker:{...reading.tracker,usageRevision:undefined}});
     const next = demo(reading);
@@ -203,7 +203,7 @@ export async function checkOverview({ page, url, panel, openOverview, radarTab, 
   await frame();
   // Manual mode has no worker. The restored footer needs a fresh sample.
   await page.evaluate(() => {
-    const bridge = __codexPowertoolsP1;
+    const bridge = __codexPowertoolsBridge;
     bridge.present({ ...demo(bridge.sample()), quotaGeneration:1 });
   });
   assert.equal(await page.locator('#editor').textContent(),'概览和雷达共用的草稿');

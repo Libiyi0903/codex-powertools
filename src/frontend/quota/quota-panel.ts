@@ -1,3 +1,4 @@
+import { createDom } from '../shell/dom.ts';
 import type { describeQuota } from './quota-display.ts';
 import type { QuotaView } from '../../contracts/quota.ts';
 
@@ -7,23 +8,8 @@ export function createQuotaUI(describe: typeof describeQuota, request: () => voi
   const chip = document.createElement('button');
   chip.type = 'button';
   chip.className = 'chip quota-chip';
-  const html = (cls: string, text = '') => {
-    const el = document.createElement('div');
-    el.className = cls;
-    el.textContent = text;
-    return el;
-  };
-  const span = (cls: string, text = '') => {
-    const el = document.createElement('span');
-    el.className = cls;
-    el.textContent = text;
-    return el;
-  };
-  function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, number | string>) {
-    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
-    for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, String(value));
-    return el;
-  }
+  const { box: html, el, svg } = createDom();
+  const span = (cls: string, text = '') => el('span', cls, text);
   type Model = ReturnType<typeof describe>;
   type Item = Model['items'][number];
   const isLow = (item: Item) => item.remaining < 20;

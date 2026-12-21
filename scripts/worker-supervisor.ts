@@ -4,13 +4,13 @@ import type { Summary } from '../src/backend/session/session-binding-controller.
 import { releaseChannel } from './desktop-pipe.ts';
 import type { DesktopPipe } from './desktop-pipe.ts';
 
-export type Runtime = {
+type Runtime = {
   prepare(): Promise<void>;
   tick(): Promise<Summary>;
   pause(): Promise<void>;
   close(): Promise<void>;
 };
-export type Connection = { port: number; expectedPath?: string; home?: string } |
+export type Connection = { port: number; expectedPath: string; home: string } |
   { pipe: DesktopPipe; home?: string };
 
 export function workerRuntime(entry: URL, connection: Connection): Runtime {

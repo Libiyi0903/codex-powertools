@@ -4,19 +4,18 @@ import { setImmediate as flush } from 'node:timers/promises';
 import { Supervisor } from '../../scripts/worker-supervisor.ts';
 import { Companion } from '../../src/backend/session/session-binding-controller.ts';
 import type { Summary } from '../../src/backend/session/session-binding-controller.ts';
-import type { Desktop, Page } from '../../src/adapters/desktop/desktop-page-bridge.ts';
+import type { Desktop, Page, Presentation, Reading } from '../../src/contracts/desktop-bridge.ts';
 import { desktop as connectDesktop, bridgeScript } from '../../src/adapters/desktop/desktop-page-bridge.ts';
 import type { LocalView } from '../../src/contracts/local-usage.ts';
-import type { Rpc } from '../../src/adapters/desktop/desktop-debug-transport.ts';
+import type { Rpc } from '../../src/adapters/desktop/desktop-requests.ts';
 import { personalState, readResetSummary } from '../../src/backend/quota/personal-reset.ts';
 import { QuotaService } from '../../src/backend/quota/quota-controller.ts';
 import { quotaProtocol } from '../../src/adapters/app-server/account-protocol.ts';
 import { localOwner } from '../../src/adapters/local-session/usage-index.ts';
 import type { QuotaMonitor, QuotaRead } from '../../src/backend/quota/quota-controller.ts';
-import type { Presentation, Reading } from '../../src/frontend/shell/desktop-renderer.ts';
-import type { UsageView } from '../../src/backend/overview/account-usage-model.ts';
+import type { UsageView } from '../../src/contracts/account-usage.ts';
 import { ResetRadar } from '../../src/backend/reset-radar/radar-controller.ts';
-import type { RadarView, ResetEvent } from '../../src/backend/reset-radar/radar-controller.ts';
+import type { RadarView, ResetEvent } from '../../src/contracts/reset-radar.ts';
 import { resolveThread } from '../../src/adapters/local-session/thread-index.ts';
 import { makeSession, tempdir, threadA } from '../fixtures/metrics-fixtures.ts';
 
@@ -33,6 +32,7 @@ test('one isolated UI and a separate private cache handle are installed and rele
     if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame', url: 'app://local' } } } as T;
     if (method === 'Page.createIsolatedWorld') {
       contexts++;
+      assert.equal(params?.worldName, 'CodexPowertools.DesktopBridge');
       assert.equal(params?.frameId, 'frame');
       return { executionContextId: 23 } as T;
     }
@@ -45,7 +45,7 @@ test('one isolated UI and a separate private cache handle are installed and rele
     assert.ok(params);
     if (params.contextId === undefined) {
       assert.match(String(params.expression), /observeUsageCache/);
-      assert.doesNotMatch(String(params.expression), /installBridge|mountTracker|fetch\(|XMLHttpRequest/);
+      assert.doesNotMatch(String(params.expression), /installBridge|mountDashboard|fetch\(|XMLHttpRequest/);
       assert.equal(params.returnByValue, false);
       return { result: { objectId: 'private-cache' } } as T;
     }
@@ -57,7 +57,7 @@ test('one isolated UI and a separate private cache handle are installed and rele
   assert.equal(contexts, 1);
   assert.equal(evaluations.length, 1);
   assert.equal(evaluations[0], bridgeScript(8000, 'test-only'));
-  for (const name of ['installBridge', 'mountNavigation', 'mountTracker', 'mountMetrics']) {
+  for (const name of ['installBridge', 'mountNavigation', 'mountDashboard', 'mountRadar', 'createDom', 'mountMetrics']) {
     assert.equal(evaluations[0]!.split('function ' + name + '(').length, 2);
   }
   await page.sample();

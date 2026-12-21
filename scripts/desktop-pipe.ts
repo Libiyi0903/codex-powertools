@@ -1,6 +1,6 @@
 import { MessageChannel } from 'node:worker_threads';
 import type { Readable, Writable } from 'node:stream';
-import type { Rpc } from '../src/adapters/desktop/desktop-debug-transport.ts';
+import { desktopRequests, type Rpc } from '../src/adapters/desktop/desktop-requests.ts';
 
 export type DesktopPipe = { rpc: Rpc; signal: AbortSignal; close(): void };
 
@@ -8,15 +8,17 @@ export type DesktopPipe = { rpc: Rpc; signal: AbortSignal; close(): void };
 // Only the parent and the specific child it launched own these handles.
 export function desktopPipe(write: Writable, read: Readable): DesktopPipe {
   const channel = new AbortController();
-  const pending = new Map<number, { finish(value?: unknown): void; sessionId?: string }>();
+  const { rpc, reply } = desktopRequests(channel.signal, 3500, message => {
+    if (!write.writable) throw new Error('Disconnected');
+    write.write(JSON.stringify(message) + '\0');
+  });
   const limit = 8 * 1024 * 1024;
-  let sequence = 0, bytes = 0;
+  let bytes = 0;
   let parts: Buffer[] = [];
   function close() {
     if (channel.signal.aborted) return;
     channel.abort();
     parts = [];
-    for (const call of pending.values()) call.finish();
     write.destroy();
     read.destroy();
   }
@@ -42,26 +44,9 @@ export function desktopPipe(write: Writable, read: Readable): DesktopPipe {
       try { message = JSON.parse(frame.toString('utf8')); }
       catch { return close(); }
       if (!message || !Number.isSafeInteger(message.id)) continue;
-      const call = pending.get(message.id);
-      if (!call || call.sessionId !== message.sessionId) continue;
-      call.finish(message.error ? undefined : message.result);
+      reply(message.id, message.error ? undefined : message.result, message.sessionId);
     }
   });
-  const rpc: Rpc = <T>(method: string, params = {}, sessionId?: string) =>
-    new Promise<T>((resolve, reject) => {
-      if (channel.signal.aborted || !write.writable) return reject(new Error('Disconnected'));
-      const id = ++sequence;
-      const timer = setTimeout(() => finish(), 3500);
-      function finish(value?: unknown) {
-        clearTimeout(timer);
-        pending.delete(id);
-        if (value === undefined) reject(new Error('Desktop request failed'));
-        else resolve(value as T);
-      }
-      pending.set(id, { finish, sessionId });
-      try { write.write(JSON.stringify({ id, method, params, sessionId }) + '\0'); }
-      catch { finish(); }
-    });
   return { rpc, signal: channel.signal, close };
 }
 

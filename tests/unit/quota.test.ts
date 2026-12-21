@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { setImmediate as flush } from 'node:timers/promises';
 import test from 'node:test';
 import { QuotaService, readWindows } from '../../src/backend/quota/quota-controller.ts';
-import type { QuotaResult, QuotaView } from '../../src/backend/quota/quota-controller.ts';
+import type { QuotaView, QuotaResult } from '../../src/contracts/quota.ts';
 import { describeQuota } from '../../src/frontend/quota/quota-display.ts';
 import { createQuotaSource } from '../../src/adapters/app-server/account-source.ts';
 import { tempdir } from '../fixtures/metrics-fixtures.ts';

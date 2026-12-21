@@ -3,12 +3,9 @@ import type { Listing, Live, Review } from './git-model.ts';
 import { gitView } from './git-view.ts';
 export { inside } from './git-model.ts';
 import type { GitAction, GitView } from '../../contracts/git.ts';
-export type { GitAction, GitView } from '../../contracts/git.ts';
 import { randomUUID } from 'node:crypto';
 import { branchLabel, discover, inspect, openDirectory, sameRepo, switchBranch } from '../../adapters/git/git-command.ts';
 import type { Discovery, Repository } from '../../adapters/git/git-command.ts';
-
-
 
 type Guard = (seq: number, root?: string, taskEpoch?: number) => Promise<boolean | string>;
 const switching = new Set<string>();

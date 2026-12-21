@@ -4,9 +4,9 @@ import test from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import { watchDesktopQuota } from '../../src/frontend/quota/desktop-quota-observer.ts';
-import type { QuotaView } from '../../src/backend/quota/quota-controller.ts';
+import type { QuotaView } from '../../src/contracts/quota.ts';
 import { installBridge } from '../../src/frontend/shell/desktop-renderer.ts';
-import type { Presentation, Reading, RenderResult } from '../../src/frontend/shell/desktop-renderer.ts';
+import type { RenderResult, Presentation, Reading } from '../../src/contracts/desktop-bridge.ts';
 import { threadA } from '../fixtures/metrics-fixtures.ts';
 
 const origin = 'app://local';
@@ -260,7 +260,7 @@ function fixture(crypto: unknown = webcrypto, salt = 'salt') {
     MutationObserver: Observer, ResizeObserver: Observer,
   };
   const bridge = runInNewContext('(' + installBridge.toString() + ')(8000,mount,noop,"",noop,noop,noop,"",noop,' +
-    watchDesktopQuota.toString() + ',salt); globalThis.__codexPowertoolsP1', context) as {
+    watchDesktopQuota.toString() + ',salt); globalThis.__codexPowertoolsBridge', context) as {
     sample(): Reading; waitForChange(): Promise<boolean>; present(next: Presentation): RenderResult; dispose(): void;
   };
   return {

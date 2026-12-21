@@ -1,3 +1,4 @@
+import legacy from './legacy-desktop.json' with { type: 'json' };
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
@@ -12,7 +13,12 @@ export function watchControl(root = project) {
   const read = (path: string) => readFile(path, 'utf8').catch(() => '');
   async function host() {
     try {
-      const state = JSON.parse(await read(join(desktopStateDir(root), 'state.json')));
+      // An already-connected host keeps its mailbox until its next natural start.
+      const current = await readFile(join(desktopStateDir(root), 'state.json'), 'utf8').catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+        return read(join(runtime, legacy.stateDirectory, 'state.json'));
+      });
+      const state = JSON.parse(current);
       if (typeof state.run === 'string' && Math.abs(Date.now() - state.heartbeat) < 45_000 &&
           ['connected', 'paused'].includes(state.phase)) return state;
     } catch { /* No live host. */ }

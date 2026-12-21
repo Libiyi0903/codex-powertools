@@ -1,3 +1,4 @@
+import { isUsageCount } from '../../contracts/usage-count.ts';
 import type { LocalBucket, LocalDataset, LocalResponse, LocalSummary, LocalTurn, LocalView } from '../../contracts/local-usage.ts';
 
 const day = 86_400_000, slots = 32, heatSlots = 53 * 7;
@@ -109,23 +110,19 @@ function summarizeRange(responses: PricedResponse[], turns: LocalTurn[], start: 
   return result;
 }
 
-function validCount(value: number) {
-  return Number.isSafeInteger(value) && value >= 0;
-}
-
 // The reader has already isolated the creator, deduplicated response IDs,
 // removed approval-only turns and allowlisted the error categories and model labels.
 export function summarizeLocal(data: LocalDataset, now: number, resetMs?: number): Extract<LocalView, { state: 'ready' }> {
-  if (!validCount(now) || !Number.isFinite(midnight(now))) throw new RangeError('Invalid local usage cutoff');
+  if (!isUsageCount(now) || !Number.isFinite(midnight(now))) throw new RangeError('Invalid local usage cutoff');
   // Six extra days let the latest 7-day view end at the start of the 30-day range.
   const earliest = midnight(now, -35), month = midnight(now, -29), week = midnight(now, -6);
   let latest = -Infinity, partial = data.partial;
   const missing = [...(data.missingUsageAt ?? [])];
   const responses: PricedResponse[] = [];
   for (const row of data.responses) {
-    if (!validCount(row.at) || !validCount(row.input) || !validCount(row.output) || !validCount(row.cache) ||
+    if (!isUsageCount(row.at) || !isUsageCount(row.input) || !isUsageCount(row.output) || !isUsageCount(row.cache) ||
         row.cache > row.input || !Number.isSafeInteger(row.input + row.output)) {
-      if (validCount(row.at) && !row.guardian) missing.push(row.at);
+      if (isUsageCount(row.at) && !row.guardian) missing.push(row.at);
       else partial = true;
       continue;
     }
@@ -134,7 +131,7 @@ export function summarizeLocal(data: LocalDataset, now: number, resetMs?: number
     responses.push({ row, amount: row.guardian ? null : price(row) });
   }
   const turns = data.turns.filter(turn => {
-    if (!validCount(turn.at) || !['completed', 'failed', 'interrupted'].includes(turn.status)) {
+    if (!isUsageCount(turn.at) || !['completed', 'failed', 'interrupted'].includes(turn.status)) {
       partial = true;
       return false;
     }
@@ -155,7 +152,7 @@ export function summarizeLocal(data: LocalDataset, now: number, resetMs?: number
     today: range(midnight(now)), week: lastWeek, month: range(month), '24h': range(now - day),
     latest: latestIsToday ? lastWeek : range(midnight(latest, -6), midnight(latest, 1)),
   };
-  if (resetMs !== undefined && validCount(resetMs) && now < resetMs && resetMs <= now + 7 * day) {
+  if (resetMs !== undefined && isUsageCount(resetMs) && now < resetMs && resetMs <= now + 7 * day) {
     ranges.cycle = range(resetMs - 7 * day);
   }
   return { state: 'ready', checkedAt: now, partial, priceDate, ranges,

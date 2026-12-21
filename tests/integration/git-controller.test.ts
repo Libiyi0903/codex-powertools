@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { appendFile, cp, realpath, rename, writeFile, unlink } from 'node:fs/promises';
 import { GitController } from '../../src/backend/git/git-controller.ts';
-import type { GitAction } from '../../src/backend/git/git-controller.ts';
+import type { GitAction } from '../../src/contracts/git.ts';
 import { MetricsReader } from '../../src/backend/metrics/metrics-reader.ts';
 import { SessionActivity, localPath } from '../../src/backend/session/session-activity.ts';
 import { makeSession, tempdir, threadA } from '../fixtures/metrics-fixtures.ts';

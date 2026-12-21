@@ -12,12 +12,18 @@ import { Supervisor } from '../../scripts/worker-supervisor.ts';
 import type { Summary } from '../../src/backend/session/session-binding-controller.ts';
 import { tempdir } from '../fixtures/metrics-fixtures.ts';
 
-// Pre-refactor builds use a flat snapshot containing only TypeScript files.
+test('flat snapshots are not publishable even when the old entry exists', async t => {
+  const root = await tempdir(t);
+  await mkdir(join(root, 'src'));
+  await writeFile(join(root, 'src/worker.ts'), 'export {}');
+  await assert.rejects(releases(root).fingerprint(), /Missing entry point/);
+});
+
 test('only publishes the exact checked revision, never mixes old and new modules', async t => {
   const root = await tempdir(t);
-  const src = join(root, 'src');
-  await mkdir(src);
-  await writeFile(join(src, 'worker.ts'), 'export {}');
+  const src = join(root, 'src/bootstrap');
+  await mkdir(src, { recursive: true });
+  await writeFile(join(src, 'desktop-plugin-worker.ts'), 'export {}');
   await writeFile(join(src, 'renderer.ts'), '// v1');
   const builds = releases(root);
   const hash = await builds.fingerprint();
@@ -36,9 +42,9 @@ test('only publishes the exact checked revision, never mixes old and new modules
 
 test('rejects tampered snapshots and paths and remembers last good build after a rejection', async t => {
   const root = await tempdir(t);
-  const src = join(root, 'src');
-  await mkdir(src);
-  const file = join(src, 'worker.ts');
+  const src = join(root, 'src/bootstrap');
+  await mkdir(src, { recursive: true });
+  const file = join(src, 'desktop-plugin-worker.ts');
   await writeFile(file, '// ok');
   const builds = releases(root);
   const first = await builds.publish(await builds.fingerprint());
@@ -48,7 +54,7 @@ test('rejects tampered snapshots and paths and remembers last good build after a
   await builds.reject(candidate);
   assert.equal(await builds.request(), null);
   assert.equal((await releases(root).initial()).request, first);
-  await writeFile(join(root, '.runtime', candidate, 'worker.ts'), 'changed later');
+  await writeFile(join(root, '.runtime', candidate, 'bootstrap/desktop-plugin-worker.ts'), 'changed later');
   assert.equal(await builds.resolve(candidate), null);
   assert.equal(await builds.resolve('../worker.ts'), null);
   await writeFile(join(root, '.runtime', 'ready'), '../../private');
@@ -62,8 +68,8 @@ const empty: Summary = { windows: 1, counts: { 'no-thread': 1 } };
 
 test('background watch respects an explicit off across legacy host connections', async t => {
   const root = await tempdir(t);
-  await mkdir(join(root, 'src'));
-  await writeFile(join(root, 'src/worker.ts'), 'export {}');
+  await mkdir(join(root, 'src/bootstrap'), { recursive: true });
+  await writeFile(join(root, 'src/bootstrap/desktop-plugin-worker.ts'), 'export {}');
   await mkdir(join(root, '.runtime/p5'), { recursive: true });
   const record = (run: string) => writeFile(join(root, '.runtime/p5/state.json'),
     JSON.stringify({ run, phase: 'connected', heartbeat: Date.now(), summary: bound }));
@@ -85,6 +91,14 @@ test('background watch respects an explicit off across legacy host connections',
   assert.equal((await reconnected.inspect()).enabled, true);
   assert.equal(await reconnected.gate('next', 'next'), 'stop');
   assert.equal(await reconnected.gate('next', token), 'active');
+  // On the next launch a current state file wins, even if the old heartbeat is still fresh.
+  await mkdir(join(root, '.runtime/desktop-host'));
+  const current = join(root, '.runtime/desktop-host/state.json');
+  await writeFile(current, JSON.stringify({ run: 'new', phase: 'connected', heartbeat: Date.now(), summary: bound }));
+  assert.equal(await reconnected.gate('next', token), 'stop');
+  assert.equal(await reconnected.gate('new', token), 'active');
+  await writeFile(current, '{}');
+  assert.equal(await reconnected.gate('next', token), 'stop');
 });
 
 test('default background watch catches pending edits, retries after test repair and stops with its host', async t => {
@@ -93,7 +107,7 @@ test('default background watch catches pending edits, retries after test repair 
     'src/frontend/shell', 'node_modules/typescript/bin', '.runtime/desktop-host']) {
     await mkdir(join(root, dir), { recursive: true });
   }
-  for (const name of ['watch-local-updates.ts', 'publish-local-update.ts', 'local-release-store.ts']) {
+  for (const name of ['watch-local-updates.ts', 'publish-local-update.ts', 'local-release-store.ts', 'legacy-desktop.json']) {
     await copyFile(join(project, 'scripts', name), join(root, 'scripts', name));
   }
   const worker = join(root, 'src/bootstrap/desktop-plugin-worker.ts'), check = join(root, 'tests/unit/smoke.test.ts');

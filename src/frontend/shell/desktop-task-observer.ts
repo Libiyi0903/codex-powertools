@@ -1,7 +1,5 @@
 import type { Task, TaskReading } from '../../contracts/desktop-task.ts';
 
-export type { TaskReading } from '../../contracts/desktop-task.ts';
-
 // 只保留当前绑定的本地线程状态。页面控件不参与判定。
 export function watchDesktopTask(notify: () => void) {
   let threadId: string | null = null;

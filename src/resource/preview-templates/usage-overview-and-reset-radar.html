@@ -215,7 +215,7 @@ function install() {
   /* bridge */
 }
 function pulse() {
-  const bridge = globalThis.__codexPowertoolsP1;
+  const bridge = globalThis.__codexPowertoolsBridge;
   if (!bridge) return;
   const reading = bridge.sample(), action = reading.tracker?.action;
   if (action==='refresh') {changed=Date.now();version++}
@@ -230,10 +230,10 @@ if (!params.has('manual')) {
   install();
   pulse();
   (async () => {
-    const bridge = globalThis.__codexPowertoolsP1;
-    while (bridge && globalThis.__codexPowertoolsP1===bridge) {
+    const bridge = globalThis.__codexPowertoolsBridge;
+    while (bridge && globalThis.__codexPowertoolsBridge===bridge) {
       await bridge.waitForChange();
-      if (globalThis.__codexPowertoolsP1===bridge) pulse();
+      if (globalThis.__codexPowertoolsBridge===bridge) pulse();
     }
   })();
 }

@@ -33,7 +33,7 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   const noRead = async () => {
     const idle = await page.evaluate(() => {
-      const reading = __codexPowertoolsP1.sample(), view = demo(reading);
+      const reading = __codexPowertoolsBridge.sample(), view = demo(reading);
       return !reading.refreshQuota && !reading.tracker.action && !view.tracker.usage && !view.tracker.local &&
         !reading.tracker.workspace && reading.tracker.localRevision === localRevision;
     });
@@ -117,7 +117,7 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
   assert.equal(await controls.locator(':scope > button:visible').count(),1);
   assert.equal(await overview.locator('.filters button').count(),0);
   assert.ok(await refresh.isVisible());
-  assert.equal(await page.evaluate(() => __codexPowertoolsP1.sample().tracker.usageRevision),undefined);
+  assert.equal(await page.evaluate(() => __codexPowertoolsBridge.sample().tracker.usageRevision),undefined);
   assert.equal(initial[2],'$57.32');
   assert.equal(await values.nth(1).getAttribute('title'),'17,901,500 Token');
   const cards = await overview.locator('.metrics').innerText();
@@ -251,7 +251,7 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
   await refresh.click();
   assert.ok(await refresh.isDisabled());
   assert.deepEqual(await page.evaluate(() => {
-    const bridge = __codexPowertoolsP1, a = bridge.sample();
+    const bridge = __codexPowertoolsBridge, a = bridge.sample();
     scenario.value = 'scheduled';
     if (a.tracker.action==='local') localRevision++;
     bridge.present(demo(a));
@@ -265,7 +265,7 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
   // Scenario switches send summary revisions through the same bridge.
   await period.selectOption('cycle');
   await page.evaluate(() => {
-    const bridge = __codexPowertoolsP1, view = demo(bridge.sample());
+    const bridge = __codexPowertoolsBridge, view = demo(bridge.sample());
     view.tracker.quota.windows[1].resetsAt++;
     bridge.present(view);
   });
@@ -283,7 +283,7 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
   async function substitute(responses, partial, coverage = {}) {
     const sample = summarizeLocal({ responses, turns:[], partial, ...coverage },sampleTime.getTime());
     await page.evaluate(local => {
-      const bridge = __codexPowertoolsP1;
+      const bridge = __codexPowertoolsBridge;
       localRevision++;
       const view = demo(bridge.sample());
       view.tracker.local = local;
@@ -337,7 +337,7 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
   await scene('scheduled');
   assert.deepEqual(await values.allTextContents(),initial);
   await page.evaluate(() => {
-    const bridge = __codexPowertoolsP1, current = bridge.sample();
+    const bridge = __codexPowertoolsBridge, current = bridge.sample();
     const stale = demo({...current,tracker:{...current.tracker,localRevision:undefined,usageRevision:undefined}});
     const replacement = demo(current);
     replacement.quotaGeneration=1;

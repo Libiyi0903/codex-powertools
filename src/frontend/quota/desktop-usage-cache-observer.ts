@@ -1,10 +1,8 @@
 import type { CachedUsage, CacheWait } from '../../contracts/desktop-usage-cache.ts';
-export type { CachedUsage, CacheWait } from '../../contracts/desktop-usage-cache.ts';
 
 // Only this small adapter runs in the app's main world. The host holds its
 // handle in the existing per-page CDP session. No client, token, account ID
 // or data payload is put on window, in events or in the DOM.
-
 
 export function observeUsageCache(salt: string, leaseMs: number) {
   type Period = { limit_window_seconds: number; used_percent: number; reset_at: number };

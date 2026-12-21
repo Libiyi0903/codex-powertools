@@ -3,12 +3,10 @@ import { cacheReading, fallbackMs, quotaSnapshot } from './quota-view.ts';
 export { codexBucket, readWindows, record } from './quota-model.ts';
 export { cacheReading } from './quota-view.ts';
 import type { QuotaWindow, QuotaStatus, QuotaResult, QuotaView, QuotaOwner, DesktopQuota } from '../../contracts/quota.ts';
-export type { QuotaWindow, QuotaStatus, QuotaResult, QuotaView, QuotaOwner, DesktopQuota } from '../../contracts/quota.ts';
+export type { QuotaOwner } from '../../contracts/quota.ts';
 import { personalReading, personalState, validUntil } from './personal-reset.ts';
 import type { PersonalResetView, ResetSummary } from '../../contracts/personal-reset.ts';
 import type { CachedUsage } from '../../contracts/desktop-usage-cache.ts';
-export type { PersonalResetView } from './personal-reset.ts';
-
 
 // Worker only. The subject is an opaque comparison key, never a renderer field.
 export type VerifiedAccount = { subject: string; member?: string; personal?: ResetSummary };
@@ -38,8 +36,6 @@ export type QuotaMonitor = {
 };
 type ReadKind = 'quota' | 'summary' | 'details';
 const refreshGraceMs = 35_000; // Allow for CLI discovery and the bounded server request.
-
-
 
 // One non-blocking source per assistant, shared by all bound windows. Slow
 // quota I/O must never block the composer, its lease or a version handover.

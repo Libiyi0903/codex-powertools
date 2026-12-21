@@ -5,7 +5,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { radarCache } from '../../src/adapters/reset-radar/radar-cache.ts';
 import type { RadarSnapshot } from '../../src/adapters/reset-radar/radar-cache.ts';
-import type { ResetEvent } from '../../src/backend/reset-radar/radar-controller.ts';
+import type { ResetEvent } from '../../src/contracts/reset-radar.ts';
 import { tempdir } from '../fixtures/metrics-fixtures.ts';
 
 const now = Date.UTC(2026, 11, 20);

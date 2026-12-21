@@ -1,3 +1,4 @@
+import { desktopRequests } from '../../src/adapters/desktop/desktop-requests.ts';
 import { PassThrough } from 'node:stream';
 import { join } from 'node:path';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -38,6 +39,22 @@ test('package launcher rejects missing and unverified desktop aliases before a r
     if (saved === undefined) delete process.env.LOCALAPPDATA;
     else process.env.LOCALAPPDATA = saved;
   }
+});
+
+test('desktop requests reject timeout, write failure and disconnect without settling another session', async () => {
+  const controller = new AbortController();
+  const requests = desktopRequests(controller.signal, 20, message => {
+    if (message.method === 'fail') throw new Error('unwritable');
+  });
+  const first = requests.rpc('first', {}, 'tab');
+  requests.reply(1, 'wrong', 'another-tab');
+  await assert.rejects(first, /Desktop request failed/);
+  requests.reply(1, 'late', 'tab');
+  await assert.rejects(requests.rpc('fail'), /Desktop request failed/);
+  const last = requests.rpc('last', {}, 'tab');
+  controller.abort();
+  await assert.rejects(last, /Desktop request failed/);
+  await assert.rejects(requests.rpc('stopped'), /Disconnected/);
 });
 
 test('pipe preserves split Unicode and message boundaries, checks sessions and ignores events', async () => {
@@ -88,27 +105,26 @@ test('releasing one version cannot close the transport or access a different ver
 
 test('private launcher never falls back to a port-only build, raw source or modified publication', async t => {
   const root = await tempdir(t);
-  await mkdir(join(root, 'src'));
-  await writeFile(join(root, 'src', 'worker.ts'), 'export {}');
+  await mkdir(join(root, 'src/bootstrap'), { recursive: true });
+  await mkdir(join(root, 'src/adapters/desktop'), { recursive: true });
+  await writeFile(join(root, 'src/bootstrap/desktop-plugin-worker.ts'), 'export {}');
   const builds = releases(root);
   const old = await builds.publish(await builds.fingerprint());
   await builds.accept(old);
   await assert.rejects(builds.initial(true));
-  await writeFile(join(root, 'src', 'pipe-client.ts'), 'export {}');
+  await writeFile(join(root, 'src/adapters/desktop/worker-pipe-client.ts'), 'export {}');
   const next = await builds.publish(await builds.fingerprint());
   assert.equal((await builds.initial(true)).request, next);
   assert.equal((await builds.initial()).request, old);
-  await writeFile(join(root, '.runtime', next, 'worker.ts'), 'changed');
+  await writeFile(join(root, '.runtime', next, 'bootstrap/desktop-plugin-worker.ts'), 'changed');
   await assert.rejects(builds.initial(true));
 });
 
-test('upgrades share the old host control directory until a desktop-host directory exists', async t => {
+test('new hosts never reuse the old command mailbox', async t => {
   const root = await tempdir(t);
   const legacy = join(root, '.runtime', 'p5');
   await mkdir(legacy, { recursive: true });
-  assert.equal(controls(root).command, join(legacy, 'command.json'));
   const current = join(root, '.runtime', 'desktop-host');
-  await mkdir(current);
   assert.equal(controls(root).command, join(current, 'command.json'));
 });
 

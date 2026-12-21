@@ -228,19 +228,19 @@ async function check() {
     stage = 'private-hot-update';
     const renderer = join(root, 'src/frontend/shell/desktop-renderer.ts');
     const source = await readFile(renderer, 'utf8');
-    const upgraded = source.replace("marker.dataset.codexPowertools = 'p1';",
-      "marker.dataset.codexPowertools = 'p1'; marker.dataset.testBuild = 'private2';");
+    const upgraded = source.replace("marker.dataset.codexPowertools = 'metrics';",
+      "marker.dataset.codexPowertools = 'metrics'; marker.dataset.testBuild = 'updated-build';");
     assert.notEqual(upgraded, source);
     await writeFile(renderer, upgraded);
     const second = await publish();
     await until(async () => (await state()).release === second.slice(0, 10) && await mounted() &&
-      await evaluate('fixture.host().dataset.testBuild==="private2"'));
+      await evaluate('fixture.host().dataset.testBuild==="updated-build"'));
     checks.push(stage);
     stage = 'private-rollback';
     await writeFile(renderer, source.replace('const scope = globalThis', 'throw new Error("test"); const scope = globalThis'));
     await publish();
     await until(async () => (await state()).update === 'rolled-back' && await mounted() &&
-      await evaluate('fixture.host().dataset.testBuild==="private2"'));
+      await evaluate('fixture.host().dataset.testBuild==="updated-build"'));
     checks.push(stage);
     stage = 'private-stop';
     await command('stop');

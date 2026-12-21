@@ -3,7 +3,7 @@ import type { MetricsView } from './metrics.ts';
 import type { DesktopQuota, QuotaOwner, QuotaView } from './quota.ts';
 import type { CachedUsage, CacheWait } from './desktop-usage-cache.ts';
 import type { GitAction, GitView } from './git.ts';
-import type { TrackerAction, TrackerView } from './tracker.ts';
+import type { DashboardAction, DashboardView } from './dashboard.ts';
 import type { RadarView } from './reset-radar.ts';
 import type { TaskReading } from './desktop-task.ts';
 
@@ -27,7 +27,7 @@ export type Reading = {
   radarRevision?: number;
   radarAvailable?: boolean;
   tracker?: { open: boolean; serial: number; page: 'overview' | 'radar'; radarRevision?: number;
-    workspace?: boolean; usageRevision?: number; localRevision?: number; action?: TrackerAction };
+    workspace?: boolean; usageRevision?: number; localRevision?: number; action?: DashboardAction };
 };
 export type Presentation = {
   revision: number; threadId: string | null; label: string | null; metrics?: MetricsView; quota?: QuotaView; git?: GitView;
@@ -38,7 +38,7 @@ export type Presentation = {
   quotaGeneration?: number;
   canMirror?: boolean;
   publicRadar?: RadarView;
-  tracker?: TrackerView & { serial: number };
+  tracker?: DashboardView & { serial: number };
 };
 export type RenderResult = {
   accepted: boolean; visible: boolean; mirrored?: boolean; cacheShown?: boolean;

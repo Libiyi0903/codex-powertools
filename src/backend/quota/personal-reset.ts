@@ -1,7 +1,6 @@
 import type { ResetSummary, PersonalResetView, PersonalPreview } from '../../contracts/personal-reset.ts';
-export type { ResetSummary, PersonalResetView, PersonalPreview } from '../../contracts/personal-reset.ts';
+export type { PersonalResetView } from '../../contracts/personal-reset.ts';
 import type { QuotaWindow } from '../../contracts/quota.ts';
-
 
 export function validUntil(view: PersonalResetView) {
   return Math.min((view.checkedAt ?? 0) + 15 * 60_000,

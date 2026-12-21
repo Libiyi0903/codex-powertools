@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { quotaProtocol } from '../../src/adapters/app-server/account-protocol.ts';
-import type { DesktopQuota, QuotaResult } from '../../src/backend/quota/quota-controller.ts';
+import type { DesktopQuota, QuotaResult } from '../../src/contracts/quota.ts';
 
 const home = process.cwd();
 const alice = { type: 'chatgpt', email: 'only-for-test@example.invalid', workspaceName: 'private', planType: 'plus' };

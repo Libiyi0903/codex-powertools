@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { usageProtocol } from '../../src/adapters/app-server/account-protocol.ts';
 import { createUsageReader } from '../../src/adapters/app-server/account-source.ts';
 import { readUsage } from '../../src/backend/overview/account-usage-model.ts';
-import type { UsageView } from '../../src/backend/overview/account-usage-model.ts';
+import type { UsageView } from '../../src/contracts/account-usage.ts';
 import type { QuotaOwner } from '../../src/backend/quota/quota-controller.ts';
 
 const home = process.cwd();

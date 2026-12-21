@@ -1,3 +1,4 @@
+import { createDom } from '../shell/dom.ts';
 import type { Metrics, MetricsView, Trend } from '../../contracts/metrics.ts';
 import type { QuotaView } from '../../contracts/quota.ts';
 import type { describeQuota } from '../quota/quota-display.ts';
@@ -12,22 +13,7 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
   const shadow = host.attachShadow({ mode: 'closed' });
   const controller = new AbortController();
   const { signal } = controller;
-  function html<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') {
-    const node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text) node.textContent = text;
-    return node;
-  }
-  const box = (cls: string, ...children: (Node | string)[]) => {
-    const node = html('div', cls);
-    node.append(...children);
-    return node;
-  };
-  function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>) {
-    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
-    return node;
-  }
+  const { el: html, box, svg } = createDom();
   const icon = () => svg('svg', { viewBox: '0 0 18 18', width: 16, height: 16, fill: 'none',
     stroke: 'currentColor', 'stroke-width': 1.65, 'stroke-linecap': 'round', 'aria-hidden': 'true' });
   const dot = (color: string, width: number, height: number, rx: number) => {

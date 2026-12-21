@@ -1,0 +1,5 @@
+{
+  "hostMutex": "Local\\CodexPowertoolsP1",
+  "stateDirectory": "p5",
+  "loginScript": "p5.ps1"
+}

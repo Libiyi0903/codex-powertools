@@ -1,7 +1,4 @@
-// The Windows launcher verifies listener ownership before handing us a port.
-// Keep a single browser connection. Never reconnect to a port after it closes.
-type Pending = { finish: (result?: unknown) => void; session?: string };
-export type Rpc = <T>(method: string, params?: Record<string, unknown>, session?: string) => Promise<T>;
+import { desktopRequests } from './desktop-requests.ts';
 
 export function localEndpoint(port: number, endpoint: unknown): string {
   if (!Number.isInteger(port) || port < 1024 || port > 65535 || typeof endpoint !== 'string') {
@@ -14,7 +11,7 @@ export function localEndpoint(port: number, endpoint: unknown): string {
   return endpoint;
 }
 
-export async function browserEndpoint(port: number) {
+async function browserEndpoint(port: number) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid port');
   const response = await fetch('http://127.0.0.1:' + port + '/json/version', {
     redirect: 'error', signal: AbortSignal.timeout(3000),
@@ -24,17 +21,18 @@ export async function browserEndpoint(port: number) {
   return localEndpoint(port, version.webSocketDebuggerUrl);
 }
 
-export async function connect(port: number, expectedPath?: string) {
+export async function connect(port: number, expectedPath: string) {
   const endpoint = await browserEndpoint(port);
-  if (expectedPath && new URL(endpoint).pathname !== expectedPath) throw new Error('Wrong profile');
+  if (new URL(endpoint).pathname !== expectedPath) throw new Error('Wrong profile');
   const socket = new WebSocket(endpoint);
-  const calls = new Map<number, Pending>();
   const lifetime = new AbortController();
-  let sequence = 0;
+  const { rpc, reply } = desktopRequests(lifetime.signal, 3500, message => {
+    if (socket.readyState !== WebSocket.OPEN) throw new Error('Disconnected');
+    socket.send(JSON.stringify(message));
+  });
   function close() {
     if (lifetime.signal.aborted) return;
     lifetime.abort();
-    for (const entry of calls.values()) entry.finish();
     socket.close();
   }
   socket.addEventListener('close', close);
@@ -43,9 +41,7 @@ export async function connect(port: number, expectedPath?: string) {
     if (typeof event.data !== 'string') return;
     let message;
     try { message = JSON.parse(event.data); } catch { return; }
-    const pending = calls.get(message?.id);
-    if (!pending || pending.session !== message.sessionId) return;
-    pending.finish(message.error ? undefined : message.result);
+    if (message) reply(message.id, message.error ? undefined : message.result, message.sessionId);
   });
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(close, 3000);
@@ -57,19 +53,5 @@ export async function connect(port: number, expectedPath?: string) {
       resolve();
     }, { once: true });
   });
-  const rpc: Rpc = <T>(method: string, params = {}, sessionId?: string) =>
-    new Promise<T>((resolve, reject) => {
-      if (socket.readyState !== WebSocket.OPEN) return reject(new Error('Disconnected'));
-      const id = ++sequence;
-      const timer = setTimeout(() => finish(), 3500);
-      function finish(result?: unknown) {
-        clearTimeout(timer);
-        calls.delete(id);
-        if (result === undefined) reject(new Error('Desktop request failed'));
-        else resolve(result as T);
-      }
-      calls.set(id, { finish, session: sessionId });
-      try { socket.send(JSON.stringify({ id, method, params, sessionId })); } catch { finish(); }
-    });
   return { rpc, close, signal: lifetime.signal };
 }

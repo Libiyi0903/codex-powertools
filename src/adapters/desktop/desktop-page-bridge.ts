@@ -1,4 +1,7 @@
-import { metricsStyle, metricsTemplate, gitStyle, trackerStyle } from './desktop-ui-assets.ts';
+import { createDom } from '../../frontend/shell/dom.ts';
+import { dashboardControls } from '../../frontend/shell/dashboard-controls.ts';
+import { mountRadar } from '../../frontend/reset-radar/radar-panel.ts';
+import { metricsStyle, metricsTemplate, gitStyle, dashboardStyle } from './desktop-ui-assets.ts';
 import { installBridge } from '../../frontend/shell/desktop-renderer.ts';
 import { watchDesktopQuota } from '../../frontend/quota/desktop-quota-observer.ts';
 import { watchDesktopTask } from '../../frontend/shell/desktop-task-observer.ts';
@@ -10,31 +13,30 @@ import { createQuotaUI } from '../../frontend/quota/quota-panel.ts';
 import { describeQuota } from '../../frontend/quota/quota-display.ts';
 import { mountGit } from '../../frontend/git/branch-menu.ts';
 import { mountNavigation } from '../../frontend/shell/sidebar-navigation.ts';
-import { mountTracker } from '../../frontend/reset-radar/reset-tracker.ts';
+import { mountDashboard } from '../../frontend/shell/dashboard.ts';
 import { mountOverview } from '../../frontend/overview/usage-overview.ts';
 import type { Reading, RenderResult } from '../../contracts/desktop-bridge.ts';
 import type { RadarView } from '../../contracts/reset-radar.ts';
-import type { Rpc } from './desktop-debug-transport.ts';
+import type { Rpc } from './desktop-requests.ts';
 
 import type { Desktop } from '../../contracts/desktop-bridge.ts';
-export type { Page, Desktop } from '../../contracts/desktop-bridge.ts';
 
 type Target = { type: string; url: string; targetId: string };
 type FrameTree = { frameTree: { frame: { id: string; url: string } } };
 type Evaluation<T> = { result?: { value?: T }; exceptionDetails?: unknown };
 
-// 兼容旧版平铺快照的 CDP 隔离世界名与页面桥接句柄，切换与回退期间新旧版本需共用。
-const COMPAT_ISOLATED_WORLD = 'CodexPowertools.P1';
-const COMPAT_BRIDGE_HANDLE = 'globalThis.__codexPowertoolsP1';
+const ISOLATED_WORLD = 'CodexPowertools.DesktopBridge';
+const BRIDGE_HANDLE = 'globalThis.__codexPowertoolsBridge';
 
 // Both the offline fixture and the isolated desktop world execute this exact
 // installation in one JS task. No account or network lookup in the installer.
 export function bridgeScript(leaseMs: number, bindingSalt?: string, publicRadar?: RadarView) {
   const args = [leaseMs, mountMetrics, positionMetrics, metricsStyle, createQuotaUI, describeQuota,
-    mountGit, gitStyle, overlapsNative, watchDesktopQuota, bindingSalt, mountNavigation, mountTracker,
-    trackerStyle, publicRadar, mountOverview, watchDesktopTask, metricsTemplate];
-  return '(' + installBridge.toString() + ')(' + args.map(value =>
-    typeof value === 'function' ? value.toString() : JSON.stringify(value) ?? 'undefined').join(',') + ');true';
+    mountGit, gitStyle, overlapsNative, watchDesktopQuota, bindingSalt, mountNavigation, mountDashboard,
+    dashboardStyle, publicRadar, mountOverview, watchDesktopTask, metricsTemplate];
+  const helpers = [createDom, dashboardControls, mountRadar].map(fn => fn.toString()).join('\n');
+  return '(() => {\n' + helpers + '\nreturn (' + installBridge.toString() + ')(' + args.map(value =>
+    typeof value === 'function' ? value.toString() : JSON.stringify(value) ?? 'undefined').join(',') + '); })();true';
 }
 
 // The isolated world disappears on document navigation. The supervisor
@@ -53,7 +55,7 @@ export function desktop(rpc: Rpc, leaseMs = 8000, changed?: () => void, bindingS
         const { frameTree: { frame } } = await rpc<FrameTree>('Page.getFrameTree', {}, sessionId);
         if (!frame.url.startsWith('app:')) throw new Error('Not a local application page');
         const { executionContextId } = await rpc<{ executionContextId: number }>('Page.createIsolatedWorld', {
-          frameId: frame.id, worldName: COMPAT_ISOLATED_WORLD,
+          frameId: frame.id, worldName: ISOLATED_WORLD,
         }, sessionId);
         if (!Number.isSafeInteger(executionContextId)) throw new Error('No isolated world');
         async function evaluate<T>(expression: string, awaitPromise = false): Promise<T> {
@@ -64,7 +66,7 @@ export function desktop(rpc: Rpc, leaseMs = 8000, changed?: () => void, bindingS
           return answer.result.value;
         }
         await evaluate(bridgeScript(leaseMs, bindingSalt, initialRadar?.()));
-        const bridge = COMPAT_BRIDGE_HANDLE;
+        const bridge = BRIDGE_HANDLE;
         // The app owns this QueryClient. Keep its read-only subscription
         // scoped to the current document and separate from the UI world.
         let handle: string | undefined;

@@ -253,14 +253,558 @@ function demo(reading) {
       local,localRevision:local?localRevision:undefined}:undefined};
 }
 function install() {
-  (function installBridge(leaseMs        , mount                     , place                        , css        ,
+  (() => {
+function createDom() {
+  function el                                       (tag   , cls = '', ...children                   ) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    node.append(...children);
+    return node;
+  }
+  function svg                                      (tag   , attrs                                 ) {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+    return node;
+  }
+  const box = (cls        , ...children                   ) => el('div', cls, ...children);
+  const span = (text        , cls = '') => el('span', cls, text);
+  return { el, box, span, svg };
+}
+function dashboardControls() {
+  const { el, box, svg } = createDom();
+  const paths = {
+    back: 'm14 5-7 7 7 7', next: 'm10 5 7 7-7 7',
+    logo: 'M3 5h9m5 0h4M3 12h4m5 0h9M3 19h10m5 0h3M16 2v6M8 9v6M14 16v6',
+    refresh: 'M3 10a9.2 9.2 0 0 1 15.5-4.5L21 8M21 3v5h-5 M21 14a9.2 9.2 0 0 1-15.5 4.5L3 16M3 21v-5h5',
+    clock: 'M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9 M12 7v5l3 2',
+    card: 'M5 5h14q3 0 3 3v8q0 3-3 3H5q-3 0-3-3V8q0-3 3-3 M2 10h20M6 15h4',
+    external: 'M6 18 18 6M7 6h11v11',
+  };
+  function icon(name                    ) {
+    const symbol = svg('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor',
+      'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+    symbol.append(svg('path', { d: paths[name] }));
+    return symbol;
+  }
+  function dial(fraction               , label        ) {
+    const face = svg('svg', { viewBox: '0 0 124 124', fill: 'none', role: 'img' });
+    const polar = (r        , n        ) => {
+      const angle = (135 + n * 270) * Math.PI / 180;
+      return { x: 62 + r * Math.cos(angle), y: 62 + r * Math.sin(angle) };
+    };
+    function arc(n        , color        ) {
+      const a = polar(52, 0), b = polar(52, n);
+      face.append(svg('path', { d: 'M' + a.x + ' ' + a.y + ' A52 52 0 ' + (n > 2 / 3 ? 1 : 0) +
+        ' 1 ' + b.x + ' ' + b.y, stroke: color, 'stroke-width': 3.5, 'stroke-linecap': 'round' }));
+    }
+    arc(1, 'var(--line)');
+    for (let i = 0; i <= 36; i++) {
+      const a = polar(48, i / 36), b = polar(i % 6 ? 46 : 42, i / 36);
+      face.append(svg('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: 'currentColor', opacity: i % 6 ? .19 : .42 }));
+    }
+    if (fraction != null) {
+      const t = Math.min(1, Math.max(0, fraction));
+      arc(t, 'var(--accent)');
+      const p = polar(52, t);
+      face.append(svg('circle', { cx: p.x, cy: p.y, r: 9, fill: 'var(--glow)' }),
+        svg('circle', { cx: p.x, cy: p.y, r: 5, fill: 'var(--accent)', stroke: 'var(--paper)' }));
+    }
+    const value = svg('text', { x: 62, y: 68, 'text-anchor': 'middle' });
+    value.textContent = fraction == null ? '—' : Math.round(fraction * 100) + '%';
+    face.setAttribute('aria-label', label + ' ' + value.textContent);
+    face.append(value);
+    return box('dial', face, label);
+  }
+  function button(text        , cls        , click             , glyph                     ) {
+    const node = el('button', cls, text);
+    node.type = 'button';
+    if (glyph) node.prepend(icon(glyph));
+    if (click) node.onclick = e => { if (e.isTrusted) click(); };
+    return node;
+  }
+  function roundButton(name        , click            ) {
+    const btn = button('', 'border round', click, 'refresh');
+    btn.setAttribute('aria-label', name);
+    btn.title = name;
+    return btn;
+  }
+  return { icon, dial, button, roundButton };
+}
+function mountRadar(describe                      , dispatch                                   ,
+    controls                                      ) {
+  const { el, box, span, svg } = createDom();
+  const { icon, dial, button, roundButton } = controls;
+  function dot(fill        , square = false) {
+    const mark = svg('svg', { class: 'dot', width: 8, height: 8, fill, 'aria-hidden': 'true' });
+    mark.append(square ? svg('rect', { width: 8, height: 8, rx: 2 }) : svg('circle', { cx: 4, cy: 4, r: 4 }));
+    return mark;
+  }
+  const eventColor = { regular: 'var(--auto)', banked: 'var(--banked)', unknown: 'var(--unknown)' };
+  function link(label        , url        ) {
+    const node = el('a', '', label, icon('external'));
+    node.href = url;
+    node.target = '_blank';
+    node.rel = 'noopener noreferrer';
+    return node;
+  }
+  function provider(source                             ) {
+    return source === 'backup' ? link('Reset Beacon', 'https://resetbeacon.com/') :
+      link('Codex Resets', 'https://codex-resets.com/');
+  }
+  const post = (item            ) => item.url ? link(item.observed ? '关联帖' : '原帖', item.url) : provider(item.source);
+  const kind = (item            ) => item.kind === 'regular' ? '自动重置' : item.kind === 'banked' ? '发放重置卡' : '重置类型未明';
+  const day = 86400000;
+  const pad = (n        ) => String(n).padStart(2, '0');
+  const clock = (ms        , seconds = false) => {
+    const date = new Date(ms);
+    return pad(date.getHours()) + ':' + pad(date.getMinutes()) + (seconds ? ':' + pad(date.getSeconds()) : '');
+  };
+  function dateKey(ms        ) {
+    const d = new Date(ms);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+  const dateTime = (ms        ) => dateKey(ms).replaceAll('-', '/') + ' ' + clock(ms);
+  function local(ms        , now        ) {
+    const d = new Date(ms);
+    return (dateKey(ms) === dateKey(now) ? '今天' : (d.getFullYear() === new Date(now).getFullYear() ? '' :
+      d.getFullYear() + '年') + (d.getMonth() + 1) + '月' + d.getDate() + '日') + ' ' + clock(ms);
+  }
+  function zone(ms        ) {
+    const mins = -new Date(ms).getTimezoneOffset();
+    return 'UTC' + (mins >= 0 ? '+' : '−') + Math.floor(Math.abs(mins) / 60) +
+      (mins % 60 ? ':' + pad(Math.abs(mins % 60)) : '');
+  }
+
+  let radar                       , personal                               ;
+  let saved                             ;
+  let quota            = { state: 'loading' };
+  let year = new Date().getFullYear(), selected = '', limit = 3, announcements = 3;
+  let lastAccount = '', lastHero = '', lastStatus = '', lastManual = -Infinity, lastSync = -Infinity;
+  const sync = roundButton('同步雷达', () => {
+    lastSync = Date.now();
+    dispatch('refresh');
+    tick();
+  });
+  sync.title = '按数据源缓存周期同步，最快每分钟一次';
+  const verify = button('核验账号', 'border', () => {
+    lastManual = Date.now();
+    dispatch('verify');
+    tick();
+  });
+  const stamp = span('', 'stamp'), checked = span('', 'stamp'), error = box('warning');
+  const cacheError = box('warning', '未能保存本地公共缓存，本次仍可查看同步结果。');
+  const hero = el('section', 'card banner hero');
+  const stats = el('section', 'stats');
+  const profile = box('profile');
+  const evidence = span('', 'evidence');
+  const history = el('section', 'card history'), timeline = el('section', 'card timeline');
+  const account = box('card account', box('row account-title', el('h2', '', '我的账号'), evidence, checked, verify), profile);
+  const pane = box('radar', cacheError, error, hero, stats, history, timeline, account);
+
+  let countdown                         ;
+  function renderHero(now        ) {
+    const s = radar?.scheduled;
+    const watch = radar?.watch && radar.watch.expiresAt > now ? radar.watch : null;
+    const due = s?.deadline;
+    const late = due != null && now >= due;
+    const stale = radar?.stale || (radar?.expiresAt != null && now >= radar.expiresAt);
+    const statusKey = JSON.stringify([radar?.revision, stale, dateKey(now)]);
+    if (statusKey !== lastStatus) {
+      lastStatus = statusKey;
+      stamp.hidden = !radar;
+      cacheError.hidden = !radar?.cacheFailed;
+      stamp.textContent = radar?.updatedAt ?
+        (radar.source === 'backup' ? '备用源 · ' : '') + (stale ? '上次同步 ' + local(radar.updatedAt, now) :
+          '更新于 ' + clock(radar.updatedAt, true)) : radar?.loading ? '正在同步…' : '';
+      error.hidden = !radar?.error && !stale;
+      error.textContent = radar?.error || (stale ? '公共数据已过期，等待重新同步。' : '');
+    }
+    const latest = radar?.history[0], average = radar?.stats.averageMs;
+    const until = s && due != null && !late && !stale && !s.conflict ? due : null;
+    const elapsed = latest && latest.at <= now ? now - latest.at : null;
+    const fraction = until && s && until > s.at && s.at <= now ? (now - s.at) / (until - s.at) :
+      !s && elapsed != null && average ? elapsed / average : null;
+    const signature = JSON.stringify([!!radar, radar?.source, !!radar?.updatedAt,
+      !radar?.updatedAt && radar?.loading, s, stale, late, watch, dateKey(now), latest, radar?.announcement,
+      fraction != null && Math.round(fraction * 100), (!s || late) && Math.floor(now / 60000)]);
+    if (signature !== lastHero) {
+      lastHero = signature;
+      countdown = undefined;
+      const status = !radar ? '正在加载预告…' :
+        !radar.updatedAt ? radar.loading ? '正在同步预告…' : '暂无可用数据' :
+        stale ? '预告已过期，等待同步' : s?.conflict ? '时间待核实' : late ? '超时待确认' :
+        s ? s.kind === 'banked' ? '已安排发卡' : '已安排重置' : watch ? '可能重置' : '暂无预告';
+      const detail = !radar ? '等待预告和历史记录。' :
+        s ? (late ? '预告时间已到，等待新的执行记录。' : '公开计划尚待执行。') + '个人到账情况以账号核验为准。' :
+        watch && !stale ? watch.text + (watch.chance == null ? '' : ' · 上游估计 ' + watch.chance + '%') :
+        '';
+      const intro = box('intro', box('signal', status, stamp),
+        el('h2', '', span('Codex'), ' 重置雷达'));
+      if (detail) intro.append(el('p', '', detail));
+      hero.replaceChildren(intro);
+      hero.classList.toggle('pending', !!(stale || s?.conflict || late));
+      if (!radar) return;
+      const deadline = s && /\bby\s+(?:\d|noon|midnight|end of|eod)/i.test(s.text);
+      const title = s ? s.conflict ? '来源时间不一致' : due == null ? '时间未定' :
+        (stale ? '原预告 ' : '预告 ') + dateTime(due) + ' · ' + zone(due) : latest ? '上次重置 ' + dateTime(latest.at) : '暂无执行记录';
+      const label = !s ? '距上次重置已过' : late ? '已超过预告时间' : deadline ? '距预告截止' : '距预告时间';
+      const digits = box('timer');
+      if (until) {
+        countdown = el('strong', 'digits');
+        countdown.setAttribute('role', 'timer');
+        digits.append(countdown);
+      } else {
+        const ms = !s ? elapsed : late && due && !s.conflict && !stale ? now - due : null;
+        if (ms == null) digits.append('—');
+        else {
+          const days = Math.floor(ms / day);
+          const hours = Math.floor(ms / 3600000) % 24;
+          if (days) digits.append(String(days), el('small', '', '天'));
+          digits.append(days ? pad(hours) : String(hours), el('small', '', '时'),
+            pad(Math.floor(ms / 60000) % 60), el('small', '', '分'));
+        }
+      }
+      hero.append(box('dialbox', box('dial-time', span(label), digits, el('p', '', title)),
+        dial(fraction, s ? '预告进度' : '占平均间隔')));
+      const item = s ?? (radar?.announcement && radar.announcement.at > (latest?.at ?? 0) ? radar.announcement : latest);
+      const links = box('sources', provider(radar?.source ?? null));
+      if (watch?.url && !stale) links.append(link('线索原帖', watch.url));
+      if (item?.url) links.append(post(item));
+      if (item) {
+        const jump = button('查看公告', 'flat', () => {
+          filterPosts('all');
+          timeline.scrollIntoView({ block: 'start' });
+        });
+        const tag = item === s ? '重置预告' : item === radar?.announcement ? '公告' : kind(item);
+        hero.append(box('bulletin', box('row', span(tag, 'tag ' + item.kind), span(local(item.at, now)), links, jump),
+          el('p', '', announcementText(item.text) || '请查看来源记录。')));
+      } else intro.append(links);
+    }
+    if (countdown && until) {
+      const sec = Math.ceil((until - now) / 1000);
+      countdown.textContent = [Math.floor(sec / 3600), Math.floor(sec / 60) % 60, sec % 60].map(pad).join(':');
+    }
+  }
+
+  function renderProfile(now        ) {
+    const model = describe(quota, now);
+    const stale = personal?.checkedAt != null && (now < personal.checkedAt ||
+      now >= (saved?.validUntil ?? personal.checkedAt + 900_000));
+    const card = stale ? undefined : personal, first = card?.credits[0];
+    const expired = stale || card?.state === 'expired' || (first?.expiresAt != null && first.expiresAt * 1000 <= now);
+    const signature = JSON.stringify([quota, personal, model.items.length, expired, dateKey(now)]);
+    if (lastAccount === signature) return;
+    lastAccount = signature;
+    profile.replaceChildren();
+    const changes           = [];
+    if (card?.countChange) changes.push('可用卡' + (card.countChange > 0 ? '增加 ' : '减少 ') + Math.abs(card.countChange) + ' 张');
+    const gauge = svg('svg', { class: 'gauge', viewBox: '0 0 80 80', fill: 'none', 'aria-hidden': 'true' });
+    const windows = box('windows');
+    model.items.forEach((item, i) => {
+      const color = item.remaining < 20 ? 'var(--red)' :
+        item.minutes === 10080 ? 'var(--weekly-quota)' : i ? 'var(--blue)' : 'var(--auto)';
+      const circle = svg('circle', { cx: 40, cy: 40, r: 35 - i * 12, 'stroke-width': 7, stroke: color,
+        pathLength: 100, transform: 'rotate(-90 40 40)' });
+      circle.setAttribute('opacity', '.17');
+      gauge.append(circle);
+      if (item.remaining) {
+        const arc = circle.cloneNode()                    ;
+        arc.setAttribute('opacity', '1');
+        arc.setAttribute('stroke-linecap', 'round');
+        arc.setAttribute('stroke-dasharray', item.remaining + ' 100');
+        gauge.append(arc);
+      }
+      const percent = el('b', item.remaining < 20 ? 'red' : '', item.percent);
+      const date = item.resetsAt == null ? item.reset : local(item.resetsAt * 1000, now) + ' 刷新';
+      windows.append(box('window', dot(color), el('b', '', item.title), span(date), percent));
+      if (card?.recovered.includes(item.minutes)) changes.push(item.title + '已回升');
+    });
+    if (model.items.length) profile.append(gauge, windows);
+    else profile.append(box('windows', model.message));
+    const failed = card && !['ready', 'loading', 'idle', 'expired'].includes(card.state);
+    const status = expired ? '已过期' : card?.state === 'network' ? '网络异常' :
+      card?.state === 'identity' ? '待核验' : failed ? '核验失败' : card?.state === 'loading' ? '核验中…' : '';
+    checked.textContent = [status, personal?.checkedAt == null ? '' :
+      (failed ? '上次成功 ' : '上次核验 ') + local(personal.checkedAt, now)].filter(Boolean).join(' · ');
+    evidence.textContent = changes.join(' · ');
+    const missing = !card || card.state === 'loading' || card.state === 'idle' || card.state === 'identity' ? '待核验' : '未提供';
+    const count = expired ? '待核验' : card?.availableCount == null ? missing : card.availableCount + ' 张';
+    const permission = expired ? '待核验' : card?.ordinaryUsageAllowed == null ? missing : card.ordinaryUsageAllowed ? '可用' : '暂不可用';
+    const info = box('info', box('pair', span('可用重置卡'), el('b', '', count)), box('pair', span('普通额度'), el('b', '', permission)));
+    const expiry = card?.details === 'partial' ? '仅有部分明细' : expired ? '已到期，等待核验' :
+      first?.expiresAt ? local(first.expiresAt * 1000, now) + ' 到期' : '';
+    if (card?.credits.length) {
+      const arrow = svg('svg', { class: 'disclosure', width: 4.75, height: 15, fill: 'currentColor', 'aria-hidden': 'true' });
+      arrow.append(svg('path', { d: 'M.7 7h1.5l2.4 2.5L2.2 12H.7l2.4-2.5Z' }));
+      const details = el('details', 'credit', el('summary', '', icon('card'), expiry || '发放明细', arrow));
+      for (const entry of card.credits) details.append(el('p', '', dateTime(entry.grantedAt * 1000) + ' 发放 · ' +
+        (entry.expiresAt === null ? '无到期日' : dateTime(entry.expiresAt * 1000) + ' 到期')));
+      info.append(details);
+    } else if (expiry) info.append(span(expiry));
+    profile.append(info);
+  }
+
+  function renderStats(data           , now        ) {
+    const { stats: values, history: rows } = data;
+    const auto = rows.filter(item => item.kind === 'regular').length;
+    const cards = rows.filter(item => item.kind === 'banked').length;
+    const known = data.complete || rows.length > 0;
+    const days = (ms               ) => ms == null ? '—' : (ms / day).toFixed(1);
+    const elapsed = rows[0] && rows[0].at <= now ? now - rows[0].at : null;
+    const interval = box('card stat',
+      box('row', span('平均重置间隔', 'fill'), span('最长等待 ' + days(values.longestMs) + ' 天')),
+      box('value', el('strong', '', days(values.averageMs)), '天'));
+    if (values.averageMs && elapsed != null) {
+      const passed = el('i');
+      passed.style.width = Math.min(100, elapsed / values.averageMs * 66.667) + '%';
+      interval.append(box('ruler', box('track', passed), span('平均', 'tick')));
+    }
+    interval.append(span(elapsed == null ? '暂无记录' : '距上次已过 ' + days(elapsed) + ' 天'));
+    const track = box('track'), legend = box('legend');
+    for (const [name, n, color] of [['自动重置', auto, eventColor.regular], ['重置卡', cards, eventColor.banked],
+      ['类型未明', rows.length - auto - cards, eventColor.unknown]]         ) {
+      if (!known || (name === '类型未明' && !n)) continue;
+      if (n) {
+        const part = el('i');
+        part.style.flex = String(n);
+        part.style.background = color;
+        track.append(part);
+      }
+      legend.append(el('span', '', dot(color), name + ' ' + n));
+    }
+    const total = box('card stat', span(data.complete ? '累计重置' : '累计重置 · 样本'),
+      box('value', el('strong', '', known ? String(values.count) : '—'), '次'),
+      box('bottom', track, legend));
+    const countMonth = (end        ) => rows.filter(item => item.at <= end && item.at > end - 30 * day).length;
+    const previous = countMonth(now - 30 * day);
+    const month = box('card stat', span(data.complete ? '近 30 天' : '近 30 天 · 样本'),
+      box('value', el('strong', '', known ? String(countMonth(now)) : '—'), '次'),
+      span(data.complete ? '再往前 30 天是 ' + previous + ' 次' :
+        '再往前 30 天记录 ' + (previous || '—') + ' 次', 'bottom'));
+    stats.replaceChildren(interval, total, month);
+  }
+
+  // Build in local calendar days, not 24-hour increments across DST changes.
+  function calendar(rows              ) {
+    const byDay = new Map                      ();
+    for (const item of rows) {
+      const key = dateKey(item.at);
+      if (!byDay.has(key)) byDay.set(key, []);
+      byDay.get(key) .push(item);
+    }
+    const prev = button('', 'flat', () => { year--; select(''); }, 'back');
+    const next = button('', 'flat', () => { year++; select(''); }, 'next');
+    prev.setAttribute('aria-label', '上一年');
+    next.setAttribute('aria-label', '下一年');
+    prev.disabled = !rows.length || year <= new Date(rows.at(-1) .at).getFullYear();
+    next.disabled = year >= new Date().getFullYear();
+    const head = box('row', el('h2', 'fill', 'Codex 重置历史'), box('year', prev, el('b', '', year + ' 年'), next));
+    const grid = box('grid');
+    const weekdays = box('weekdays', ...['', '一', '', '三', '', '五', '', '日'].map(s => span(s)));
+    const start = new Date(year, 0, 1, 12);
+    const offset = (start.getDay() + 6) % 7;
+    let count = 0, column = 0;
+    for (let i = 0; i < 366; i++) {
+      const date = new Date(year, 0, i + 1, 12);
+      if (date.getFullYear() !== year) break;
+      const key = dateKey(date.getTime()), items = byDay.get(key);
+      column = Math.floor((i + offset) / 7) + 1;
+      if (date.getDate() === 1) {
+        const month = span(date.getMonth() + 1 + '月', 'month');
+        month.style.gridArea = '1 / ' + column;
+        grid.append(month);
+      }
+      const cell = items ? button('', 'cell', () => select(selected === key ? '' : key)) : span('', 'cell');
+      cell.style.gridArea = ((i + offset) % 7 + 2) + ' / ' + column;
+      if (items) {
+        count += items.length;
+        cell.dataset.kind = items.some(x => x.kind === 'banked') ? 'banked' : items[0] .kind;
+        cell.setAttribute('aria-pressed', String(selected === key));
+        cell.title = key + ' · ' + items.map(kind).join('、');
+        cell.setAttribute('aria-label', cell.title);
+      } else if (key > dateKey(Date.now())) cell.classList.add('future');
+      grid.append(cell);
+    }
+    grid.style.gridTemplateColumns = 'repeat(' + column + ', minmax(0, 1fr))';
+    const yearly = !rows.length && !radar?.complete ? '等待历史记录' : '本年收录 ' + count + ' 次';
+    const label = (type                    , text        ) => el('span', type, dot(eventColor[type], true), text);
+    const legend = box('legend', span(yearly, 'fill'), label('regular', '自动重置'), label('banked', '发放重置卡'));
+    if (rows.some(e => e.kind === 'unknown')) legend.append(label('unknown', '类型未明'));
+    const wrapper = box('calendar', weekdays, grid);
+    const scroller = box('heatmap', wrapper);
+    return { head, scroller, legend };
+  }
+
+  let postKind                             = 'all';
+  function select(key        ) {
+    selected = key;
+    limit = announcements = 3;
+    postKind = 'all';
+    if (radar) {
+      renderHistory(radar);
+      renderTimeline(radar);
+    }
+  }
+  function filterPosts(key                 ) {
+    if (selected) select('');
+    postKind = key;
+    announcements = 3;
+    if (radar) renderTimeline(radar);
+  }
+  function renderHistory(data           ) {
+    const rows = data.history;
+    const previous = history.querySelector('.heatmap')?.scrollLeft;
+    const { head, scroller, legend } = calendar(rows);
+    const source = box('sources', span(data.complete ? '完整历史' : '已收录样本 · 非全量'));
+    for (const item of new Set(rows.map(e => e.source))) source.append(provider(item));
+    const note = box('note', source, span('公告与观测时间已转为本地时间。统计含发卡，不含预告。'));
+    const entries = selected ? rows.filter(item => dateKey(item.at) === selected) : rows;
+    const list = box('list');
+    if (selected) list.append(box('row', el('b', 'fill', selected), button('清除筛选', 'flat', () => select(''))));
+    for (const item of entries.slice(0, limit)) {
+      list.append(box('record', span(dateTime(item.at)), span(kind(item), item.kind),
+        span(item.observed ? '第三方观测' : '公告记录'), post(item)));
+    }
+    if (!entries.length) list.append(span('暂无记录'));
+    if (entries.length > limit || limit > 3) list.append(button(entries.length > limit ? '查看更多记录' : '收起记录', 'more',
+      () => { limit = entries.length > limit ? limit + 10 : 3; renderHistory(data); }));
+    history.replaceChildren(head, note, scroller, legend, list);
+    scroller.scrollLeft = previous ?? scroller.scrollWidth;
+  }
+  // Filter at display time so cached announcements use the same text when expanded.
+  function announcementText(text        ) {
+    return text.replace(/https?:\/\/t\.co\/[\w-]*\/?(?:[?#][\w%&=+#/-]+)?/gi, '')
+      .replace(/[ \t]{2,}/g, ' ').replace(/ +([，。！？、；：,.!;:])/g, '$1').trim();
+  }
+  function renderTimeline(data           ) {
+    const items = [...data.history];
+    if (data.announcement) items.push(data.announcement);
+    const plan = data.scheduled;
+    if (plan) items.push(plan);
+    items.sort((a, b) => b.at - a.at);
+    const choices = box('pill');
+    choices.setAttribute('aria-label', '公告类型');
+    choices.setAttribute('role', 'group');
+    for (const [key, text] of [['all', '全部'], ['regular', '自动重置'], ['banked', '重置卡']]         ) {
+      const pick = button(text, '', () => filterPosts(key));
+      pick.setAttribute('aria-pressed', String(postKind === key));
+      choices.append(pick);
+    }
+    const filtered = items.filter(item => (!selected || dateKey(item.at) === selected) &&
+      (postKind === 'all' || postKind === item.kind));
+    timeline.replaceChildren(box('row', el('h2', 'fill', '重置公告'), choices));
+    if (selected) timeline.append(box('row', selected, button('清除日期', 'flat', () => select(''))));
+    for (const item of filtered.slice(0, announcements)) {
+      const tag = item === plan ? '预告' : item.observed ? '第三方观测' : '公告记录';
+      const meta = box('meta', el('b', '', kind(item)), span(tag), span(dateTime(item.at), 'fill'));
+      if (item.url) meta.append(post(item));
+      const text = announcementText(item.text);
+      const entry = box('post ' + item.kind, dot(eventColor[item.kind]), meta);
+      timeline.append(entry);
+      if (!text && item.url) continue;
+      const body = el('p', '', text || (item.observed ? '来源仅提供观测时间。' : '请查看来源记录。'));
+      entry.append(body);
+      if (text.length > 220) {
+        const preview = text.slice(0, 220) + '…';
+        body.textContent = preview;
+        const expand = button('展开', 'flat', () => {
+          const collapsed = body.textContent === preview;
+          body.textContent = collapsed ? text : preview;
+          expand.textContent = collapsed ? '收起' : '展开';
+        });
+        entry.append(expand);
+      }
+    }
+    if (!filtered.length) timeline.append(el('p', '', '暂无公告或观测记录。'));
+    if (filtered.length > announcements || announcements > 3) {
+      timeline.append(button(filtered.length > announcements ? '查看更多公告' : '收起公告', 'more',
+        () => { announcements = filtered.length > announcements ? announcements + 10 : 3; renderTimeline(data); }));
+    }
+  }
+
+  let lastStats = '';
+  function tick() {
+    const now = Date.now();
+    renderHero(now);
+    renderProfile(now);
+    verify.disabled = now - lastManual < 2500;
+    sync.setAttribute('aria-busy', String(!!radar?.loading));
+    sync.disabled = !radar || radar.loading || now - lastSync < 2500;
+    if (now - lastSync < 2500 && !radar?.loading) stamp.textContent = '已检查同步周期';
+    else if (lastSync !== -Infinity && now - lastSync >= 2500) {
+      lastSync = -Infinity;
+      lastStatus = '';
+      renderHero(now);
+    }
+    const signature = radar?.revision + '/' + Math.floor(now / 60000);
+    if (radar && lastStats !== signature) {
+      lastStats = signature;
+      renderStats(radar, now);
+    }
+  }
+  function clearAccount(visible         ) {
+    saved = personal = undefined;
+    quota = { state: 'loading' };
+    lastManual = -Infinity;
+    if (visible) renderProfile(Date.now());
+    else {
+      profile.replaceChildren();
+      checked.textContent = evidence.textContent = lastAccount = '';
+    }
+  }
+  function close() {
+    const summary = saved;
+    clearAccount(false);
+    saved = summary;
+    lastHero = lastStatus = lastStats = '';
+    countdown = undefined;
+    history.replaceChildren();
+    timeline.replaceChildren();
+    stats.replaceChildren();
+    hero.replaceChildren();
+  }
+  function open() {
+    selected = '';
+    postKind = 'all';
+    limit = announcements = 3;
+    year = new Date().getFullYear();
+    quota = { state: 'loading' };
+    personal = saved && { ...saved, credits: [], details: 'missing', recovered: [], countChange: null };
+  }
+  function renderPublic(previous            ) {
+    stats.hidden = history.hidden = timeline.hidden = !radar;
+    if (!radar) return;
+    const newHistory = !previous || JSON.stringify(previous.history) !== JSON.stringify(radar.history);
+    if (newHistory || previous?.complete !== radar.complete) renderHistory(radar);
+    if (newHistory || JSON.stringify([previous?.scheduled, previous?.announcement]) !==
+        JSON.stringify([radar.scheduled, radar.announcement])) renderTimeline(radar);
+  }
+  function preload(next           , visible         ) {
+    if (radar && next.revision <= radar.revision) return;
+    const previous = radar;
+    radar = next;
+    if (visible || hero.childElementCount) renderPublic(previous);
+  }
+  return {
+    pane, sync, tick, open, close, clearAccount, preload, revision: () => radar?.revision,
+    show() { if (!hero.childElementCount) renderPublic(); },
+    remember(next                  ) {
+      saved = next;
+      if (!next) personal = undefined;
+    },
+    update(view               ) {
+      personal = view.personal;
+      quota = view.quota;
+    },
+  };
+}
+return (function installBridge(leaseMs        , mount                     , place                        , css        ,
     createQuota                      , describe                      , gitMount                 , gitCSS        ,
     overlap                       , watchQuota                          , bindingSalt         ,
-    navigationMount                         , trackerMount                      , trackerCSS = '',
+    navigationMount                         , dashboardMount                        , dashboardCSS = '',
     initialRadar            , overviewMount                       , watchTask                          , metricsTemplate = '')       {
-  // 挂载标记 p1 与页面桥接句柄沿用旧版值：旧快照回退到同一桌面时，新旧代码需互相清理。
-  const scope = globalThis                                                        ;
-  scope.__codexPowertoolsP1?.dispose();
+  const scope = globalThis                                                            ;
+  scope.__codexPowertoolsBridge?.dispose();
   const rootSelector = '[data-codex-composer-root]';
   const editorSelector = '[contenteditable="true"][data-codex-composer],.ProseMirror[contenteditable="true"],[contenteditable="true"][role="textbox"]';
   const idAttribute = 'data-above-composer-conversation-id';
@@ -273,7 +817,7 @@ function install() {
   const turnAttribute = 'data-content-search-turn-key';
   const timelineSelector = '[data-app-action-timeline-scroll]';
   const threadIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-  const markerSelector = '[data-codex-powertools="p1"]';
+  const markerSelector = '[data-codex-powertools="metrics"]';
   let reading          = { state: 'no-composer', revision: 0, threadId: null };
   let owner                     = null;
   let editor                     = null;
@@ -289,8 +833,8 @@ function install() {
   let shownMetrics                         ;
   let shownQuota            = { state: 'loading' };
   let navigation                                                ;
-  let tracker                                             ;
-  const trackerActions                  = [];
+  let tracker                                               ;
+  const trackerActions                    = [];
   let serial = 0;
   let suppressedRevision = -1;
   let pendingChange = false;
@@ -442,7 +986,7 @@ function install() {
         copy.remove();
       }
       marker = document.createElement('span');
-      marker.dataset.codexPowertools = 'p1';
+      marker.dataset.codexPowertools = 'metrics';
       widget = mount(marker, css, createQuota, describe, () => { refreshQuota = true; notify(); }, metricsTemplate);
       owner.appendChild(marker);
       widget.update(undefined, shownQuota);
@@ -580,7 +1124,7 @@ function install() {
     removeEventListener('codex-powertools-usage-changed', notify);
     cancelAnimationFrame(frame);
     clear();
-    delete scope.__codexPowertoolsP1;
+    delete scope.__codexPowertoolsBridge;
   }
   function accountView(view           , canMirror          )            {
     if (view.state === 'ready' && view.fromCache) return account.local(view);
@@ -655,7 +1199,7 @@ function install() {
   // Only remove our own marker on a new connection, never native controls.
   for (const old of document.querySelectorAll(rootSelector + ' > ' + markerSelector)) old.remove();
   for (const old of document.querySelectorAll(rootSelector + ' > [data-codex-powertools-git]')) old.remove();
-  if (navigationMount && trackerMount && overviewMount) {
+  if (navigationMount && dashboardMount && overviewMount) {
     navigation = navigationMount(open => {
       if (stopped) return;
       serial++;
@@ -673,13 +1217,13 @@ function install() {
       notify();
       schedule();
     }, schedule);
-    tracker = trackerMount(navigation.root, trackerCSS, describe, action => {
+    tracker = dashboardMount(navigation.root, dashboardCSS, describe, action => {
       if (!trackerActions.includes(action)) trackerActions.push(action);
       notify();
     }, overviewMount, notify);
     if (initialRadar) tracker.preload(initialRadar);
   }
-  scope.__codexPowertoolsP1 = {
+  scope.__codexPowertoolsBridge = {
     waitForChange,
     sample() {
       if (stopped) return { state: 'no-composer', revision: reading.revision, threadId: null };
@@ -723,22 +1267,7 @@ function install() {
   const shadow = host.attachShadow({ mode: 'open' });
   const controller = new AbortController();
   const { signal } = controller;
-  function html                                       (tag   , cls = '', text = '') {
-    const node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text) node.textContent = text;
-    return node;
-  }
-  const box = (cls        , ...children                   ) => {
-    const node = html('div', cls);
-    node.append(...children);
-    return node;
-  };
-  function svg                                      (tag   , attrs                                 ) {
-    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
-    return node;
-  }
+  const { el: html, box, svg } = createDom();
   const icon = () => svg('svg', { viewBox: '0 0 18 18', width: 16, height: 16, fill: 'none',
     stroke: 'currentColor', 'stroke-width': 1.65, 'stroke-linecap': 'round', 'aria-hidden': 'true' });
   const dot = (color        , width        , height        , rx        ) => {
@@ -1270,23 +1799,8 @@ function install() {
   const chip = document.createElement('button');
   chip.type = 'button';
   chip.className = 'chip quota-chip';
-  const html = (cls        , text = '') => {
-    const el = document.createElement('div');
-    el.className = cls;
-    el.textContent = text;
-    return el;
-  };
-  const span = (cls        , text = '') => {
-    const el = document.createElement('span');
-    el.className = cls;
-    el.textContent = text;
-    return el;
-  };
-  function svg                                      (tag   , attrs                                 ) {
-    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
-    for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, String(value));
-    return el;
-  }
+  const { box: html, el, svg } = createDom();
+  const span = (cls        , text = '') => el('span', cls, text);
 
 
   const isLow = (item      ) => item.remaining < 20;
@@ -1621,12 +2135,7 @@ function install() {
   };
 },function mountGit(owner             , metrics             , css        ,
     send                                            , overlap                       ) {
-  function html                                       (tag   , cls = '', value = '') {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (value) el.textContent = value;
-    return el;
-  }
+  const { el: html, svg } = createDom();
   const paths = {
     folder: 'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18',
     branch: 'M6 3v12m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6Zm12-6a3 3 0 1 0 0-6 3 3 0 1 0 0 6Zm0 0c0 8-9 3-10 7',
@@ -1635,15 +2144,10 @@ function install() {
     info: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 16v-5m0-3v-.1',
   };
   function icon(key                    ) {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    const path = document.createElementNS(svg.namespaceURI, 'path');
-    for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
-      'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'stroke-width': '1.85', 'aria-hidden': 'true' })) {
-      svg.setAttribute(k, v);
-    }
-    path.setAttribute('d', paths[key]);
-    svg.append(path);
-    return svg;
+    const symbol = svg('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'stroke-width': 1.85, 'aria-hidden': 'true' });
+    symbol.append(svg('path', { d: paths[key] }));
+    return symbol;
   }
   function button(key        , css        , label        , symbol                     ) {
     const b = html('button', css);
@@ -2724,156 +3228,30 @@ function install() {
     style.remove();
   }
   return { root, reconcile, isOpen: () => !!active, available: () => button.isConnected, close, dispose };
-},function mountTracker(root             , css        , describe                      ,
-    dispatch                                 , overviewMount                      ,
+},function mountDashboard(root             , css        , describe                      ,
+    dispatch                                   , overviewMount                      ,
     changed            ) {
-  function el                                       (tag   , cls = '', ...children                   ) {
-    const node = document.createElement(tag);
-    if (cls) node.className = cls;
-    node.append(...children);
-    return node;
-  }
-  const box = (cls        , ...children                   ) => el('div', cls, ...children);
-  const span = (text        , cls = '') => el('span', cls, text);
-  const paths = {
-    back: 'm14 5-7 7 7 7', next: 'm10 5 7 7-7 7',
-    logo: 'M3 5h9m5 0h4M3 12h4m5 0h9M3 19h10m5 0h3M16 2v6M8 9v6M14 16v6',
-    refresh: 'M3 10a9.2 9.2 0 0 1 15.5-4.5L21 8M21 3v5h-5 M21 14a9.2 9.2 0 0 1-15.5 4.5L3 16M3 21v-5h5',
-    clock: 'M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9 M12 7v5l3 2',
-    card: 'M5 5h14q3 0 3 3v8q0 3-3 3H5q-3 0-3-3V8q0-3 3-3 M2 10h20M6 15h4',
-    external: 'M6 18 18 6M7 6h11v11',
-  };
-  function svg                                      (tag   , attrs                                 ) {
-    const item = document.createElementNS('http://www.w3.org/2000/svg', tag);
-    for (const [name, value] of Object.entries(attrs)) item.setAttribute(name, String(value));
-    return item;
-  }
-  function icon(name                    ) {
-    const symbol = svg('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor',
-      'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
-    symbol.append(svg('path', { d: paths[name] }));
-    return symbol;
-  }
-  function dot(fill        , square = false) {
-    const mark = svg('svg', { class: 'dot', width: 8, height: 8, fill, 'aria-hidden': 'true' });
-    mark.append(square ? svg('rect', { width: 8, height: 8, rx: 2 }) : svg('circle', { cx: 4, cy: 4, r: 4 }));
-    return mark;
-  }
-  const eventColor = { regular: 'var(--auto)', banked: 'var(--banked)', unknown: 'var(--unknown)' };
-  function dial(fraction               , label        ) {
-    const face = svg('svg', { viewBox: '0 0 124 124', fill: 'none', role: 'img' });
-    const polar = (r        , n        ) => {
-      const angle = (135 + n * 270) * Math.PI / 180;
-      return { x: 62 + r * Math.cos(angle), y: 62 + r * Math.sin(angle) };
-    };
-    function arc(n        , color        ) {
-      const a = polar(52, 0), b = polar(52, n);
-      face.append(svg('path', { d: 'M' + a.x + ' ' + a.y + ' A52 52 0 ' + (n > 2 / 3 ? 1 : 0) +
-        ' 1 ' + b.x + ' ' + b.y, stroke: color, 'stroke-width': 3.5, 'stroke-linecap': 'round' }));
-    }
-    arc(1, 'var(--line)');
-    for (let i = 0; i <= 36; i++) {
-      const a = polar(48, i / 36), b = polar(i % 6 ? 46 : 42, i / 36);
-      face.append(svg('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: 'currentColor', opacity: i % 6 ? .19 : .42 }));
-    }
-    if (fraction != null) {
-      const t = Math.min(1, Math.max(0, fraction));
-      arc(t, 'var(--accent)');
-      const p = polar(52, t);
-      face.append(svg('circle', { cx: p.x, cy: p.y, r: 9, fill: 'var(--glow)' }),
-        svg('circle', { cx: p.x, cy: p.y, r: 5, fill: 'var(--accent)', stroke: 'var(--paper)' }));
-    }
-    const value = svg('text', { x: 62, y: 68, 'text-anchor': 'middle' });
-    value.textContent = fraction == null ? '—' : Math.round(fraction * 100) + '%';
-    face.setAttribute('aria-label', label + ' ' + value.textContent);
-    face.append(value);
-    return box('dial', face, label);
-  }
-  function button(text        , cls        , click             , glyph                     ) {
-    const node = el('button', cls, text);
-    node.type = 'button';
-    if (glyph) node.prepend(icon(glyph));
-    if (click) node.onclick = e => { if (e.isTrusted) click(); };
-    return node;
-  }
-  function link(label        , url        ) {
-    const node = el('a', '', label, icon('external'));
-    node.href = url;
-    node.target = '_blank';
-    node.rel = 'noopener noreferrer';
-    return node;
-  }
-  function provider(source                             ) {
-    return source === 'backup' ? link('Reset Beacon', 'https://resetbeacon.com/') :
-      link('Codex Resets', 'https://codex-resets.com/');
-  }
-  const post = (item            ) => item.url ? link(item.observed ? '关联帖' : '原帖', item.url) : provider(item.source);
-  const kind = (item            ) => item.kind === 'regular' ? '自动重置' : item.kind === 'banked' ? '发放重置卡' : '重置类型未明';
-  const day = 86400000;
-  const pad = (n        ) => String(n).padStart(2, '0');
-  const clock = (ms        , seconds = false) => {
-    const date = new Date(ms);
-    return pad(date.getHours()) + ':' + pad(date.getMinutes()) + (seconds ? ':' + pad(date.getSeconds()) : '');
-  };
-  function dateKey(ms        ) {
-    const d = new Date(ms);
-    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-  }
-  const dateTime = (ms        ) => dateKey(ms).replaceAll('-', '/') + ' ' + clock(ms);
-  function local(ms        , now        ) {
-    const d = new Date(ms);
-    return (dateKey(ms) === dateKey(now) ? '今天' : (d.getFullYear() === new Date(now).getFullYear() ? '' :
-      d.getFullYear() + '年') + (d.getMonth() + 1) + '月' + d.getDate() + '日') + ' ' + clock(ms);
-  }
-  function zone(ms        ) {
-    const mins = -new Date(ms).getTimezoneOffset();
-    return 'UTC' + (mins >= 0 ? '+' : '−') + Math.floor(Math.abs(mins) / 60) +
-      (mins % 60 ? ':' + pad(Math.abs(mins % 60)) : '');
-  }
-
-  let radar                       , personal                               ;
-  let saved                             ;
+  const { el, box } = createDom();
+  const controls = dashboardControls();
+  const { icon, button, roundButton, dial } = controls;
+  const radar = mountRadar(describe, dispatch, controls);
+  const { sync } = radar;
+  let timer                    ;
   let quota            = { state: 'loading' };
-  let timer                    , year = new Date().getFullYear(), selected = '', limit = 3, announcements = 3;
-  let lastAccount = '', lastHero = '', lastStatus = '', lastManual = -Infinity, lastSync = -Infinity;
   let page                       = 'overview';
   let overview                                              ;
   let usageRevision                    ;
   let localRevision                    , supportsLocal = false;
-  function roundButton(name        , click            ) {
-    const btn = button('', 'border round', click, 'refresh');
-    btn.setAttribute('aria-label', name);
-    btn.title = name;
-    return btn;
-  }
-  const sync = roundButton('同步雷达', () => {
-    lastSync = Date.now();
-    dispatch('refresh');
-    tick();
-  });
-  sync.title = '按数据源缓存周期同步，最快每分钟一次';
   const reload = roundButton('刷新本机统计', () => overview?.reload());
   const tabs = box('pill tabs');
   tabs.setAttribute('role', 'tablist');
   tabs.setAttribute('aria-label', 'Powertools 视图');
   const toolbar = box('toolbar', box('brand', box('tile', icon('logo')), 'Powertools'),
     box('controls', tabs, reload, sync));
-  const verify = button('核验账号', 'border', () => {
-    lastManual = Date.now();
-    dispatch('verify');
-    tick();
-  });
-  const stamp = span('', 'stamp'), checked = span('', 'stamp'), error = box('warning');
-  const cacheError = box('warning', '未能保存本地公共缓存，本次仍可查看同步结果。');
-  const hero = el('section', 'card banner hero');
-  const stats = el('section', 'stats');
-  const profile = box('profile');
-  const evidence = span('', 'evidence');
-  const history = el('section', 'card history'), timeline = el('section', 'card timeline');
-  const account = box('card account', box('row account-title', el('h2', '', '我的账号'), evidence, checked, verify), profile);
-  const blue = box('overview'), green = box('radar', cacheError, error, hero, stats, history, timeline, account);
-  const scroll = box('scroll', box('content', blue, green));
-  const views = { overview: blue, radar: green };
+  const overviewPane = box('overview');
+  const radarPane = radar.pane;
+  const scroll = box('scroll', box('content', overviewPane, radarPane));
+  const views = { overview: overviewPane, radar: radarPane };
   for (const key of ['overview', 'radar']         ) {
     const tab = button(key === 'overview' ? '概览' : '重置雷达', '', () => switchPage(key));
     const pane = views[key];
@@ -2896,14 +3274,14 @@ function install() {
     if (!opening && page === next) return;
     page = next;
     root.dataset.page = page;
-    blue.hidden = reload.hidden = page !== 'overview';
-    green.hidden = sync.hidden = page !== 'radar';
+    overviewPane.hidden = reload.hidden = page !== 'overview';
+    radarPane.hidden = sync.hidden = page !== 'radar';
     for (const tab of tabs.querySelectorAll('button')) {
       const active = tab.getAttribute('aria-controls') === views[page].id;
       tab.setAttribute('aria-selected', String(active));
       tab.tabIndex = active ? 0 : -1;
     }
-    if (page === 'radar' && !hero.childElementCount) renderPublic();
+    if (page === 'radar') radar.show();
     if (page === 'overview') overview?.update(quota);
     tick();
     scroll.scrollTop = 0;
@@ -2911,416 +3289,39 @@ function install() {
   }
   root.append(el('style', '', css), box('head', toolbar), scroll);
 
-  let countdown                         ;
-  function renderHero(now        ) {
-    const s = radar?.scheduled;
-    const watch = radar?.watch && radar.watch.expiresAt > now ? radar.watch : null;
-    const due = s?.deadline;
-    const late = due != null && now >= due;
-    const stale = radar?.stale || (radar?.expiresAt != null && now >= radar.expiresAt);
-    const statusKey = JSON.stringify([radar?.revision, stale, dateKey(now)]);
-    if (statusKey !== lastStatus) {
-      lastStatus = statusKey;
-      stamp.hidden = !radar;
-      cacheError.hidden = !radar?.cacheFailed;
-      stamp.textContent = radar?.updatedAt ?
-        (radar.source === 'backup' ? '备用源 · ' : '') + (stale ? '上次同步 ' + local(radar.updatedAt, now) :
-          '更新于 ' + clock(radar.updatedAt, true)) : radar?.loading ? '正在同步…' : '';
-      error.hidden = !radar?.error && !stale;
-      error.textContent = radar?.error || (stale ? '公共数据已过期，等待重新同步。' : '');
-    }
-    const latest = radar?.history[0], average = radar?.stats.averageMs;
-    const until = s && due != null && !late && !stale && !s.conflict ? due : null;
-    const elapsed = latest && latest.at <= now ? now - latest.at : null;
-    const fraction = until && s && until > s.at && s.at <= now ? (now - s.at) / (until - s.at) :
-      !s && elapsed != null && average ? elapsed / average : null;
-    const signature = JSON.stringify([!!radar, radar?.source, !!radar?.updatedAt,
-      !radar?.updatedAt && radar?.loading, s, stale, late, watch, dateKey(now), latest, radar?.announcement,
-      fraction != null && Math.round(fraction * 100), (!s || late) && Math.floor(now / 60000)]);
-    if (signature !== lastHero) {
-      lastHero = signature;
-      countdown = undefined;
-      const status = !radar ? '正在加载预告…' :
-        !radar.updatedAt ? radar.loading ? '正在同步预告…' : '暂无可用数据' :
-        stale ? '预告已过期，等待同步' : s?.conflict ? '时间待核实' : late ? '超时待确认' :
-        s ? s.kind === 'banked' ? '已安排发卡' : '已安排重置' : watch ? '可能重置' : '暂无预告';
-      const detail = !radar ? '等待预告和历史记录。' :
-        s ? (late ? '预告时间已到，等待新的执行记录。' : '公开计划尚待执行。') + '个人到账情况以账号核验为准。' :
-        watch && !stale ? watch.text + (watch.chance == null ? '' : ' · 上游估计 ' + watch.chance + '%') :
-        '';
-      const intro = box('intro', box('signal', status, stamp),
-        el('h2', '', span('Codex'), ' 重置雷达'));
-      if (detail) intro.append(el('p', '', detail));
-      hero.replaceChildren(intro);
-      hero.classList.toggle('pending', !!(stale || s?.conflict || late));
-      if (!radar) return;
-      const deadline = s && /\bby\s+(?:\d|noon|midnight|end of|eod)/i.test(s.text);
-      const title = s ? s.conflict ? '来源时间不一致' : due == null ? '时间未定' :
-        (stale ? '原预告 ' : '预告 ') + dateTime(due) + ' · ' + zone(due) : latest ? '上次重置 ' + dateTime(latest.at) : '暂无执行记录';
-      const label = !s ? '距上次重置已过' : late ? '已超过预告时间' : deadline ? '距预告截止' : '距预告时间';
-      const digits = box('timer');
-      if (until) {
-        countdown = el('strong', 'digits');
-        countdown.setAttribute('role', 'timer');
-        digits.append(countdown);
-      } else {
-        const ms = !s ? elapsed : late && due && !s.conflict && !stale ? now - due : null;
-        if (ms == null) digits.append('—');
-        else {
-          const days = Math.floor(ms / day);
-          const hours = Math.floor(ms / 3600000) % 24;
-          if (days) digits.append(String(days), el('small', '', '天'));
-          digits.append(days ? pad(hours) : String(hours), el('small', '', '时'),
-            pad(Math.floor(ms / 60000) % 60), el('small', '', '分'));
-        }
-      }
-      hero.append(box('dialbox', box('dial-time', span(label), digits, el('p', '', title)),
-        dial(fraction, s ? '预告进度' : '占平均间隔')));
-      const item = s ?? (radar?.announcement && radar.announcement.at > (latest?.at ?? 0) ? radar.announcement : latest);
-      const links = box('sources', provider(radar?.source ?? null));
-      if (watch?.url && !stale) links.append(link('线索原帖', watch.url));
-      if (item?.url) links.append(post(item));
-      if (item) {
-        const jump = button('查看公告', 'flat', () => {
-          filterPosts('all');
-          timeline.scrollIntoView({ block: 'start' });
-        });
-        const tag = item === s ? '重置预告' : item === radar?.announcement ? '公告' : kind(item);
-        hero.append(box('bulletin', box('row', span(tag, 'tag ' + item.kind), span(local(item.at, now)), links, jump),
-          el('p', '', announcementText(item.text) || '请查看来源记录。')));
-      } else intro.append(links);
-    }
-    if (countdown && until) {
-      const sec = Math.ceil((until - now) / 1000);
-      countdown.textContent = [Math.floor(sec / 3600), Math.floor(sec / 60) % 60, sec % 60].map(pad).join(':');
-    }
-  }
-
-  function renderProfile(now        ) {
-    const model = describe(quota, now);
-    const stale = personal?.checkedAt != null && (now < personal.checkedAt ||
-      now >= (saved?.validUntil ?? personal.checkedAt + 900_000));
-    const card = stale ? undefined : personal, first = card?.credits[0];
-    const expired = stale || card?.state === 'expired' || (first?.expiresAt != null && first.expiresAt * 1000 <= now);
-    const signature = JSON.stringify([quota, personal, model.items.length, expired, dateKey(now)]);
-    if (lastAccount === signature) return;
-    lastAccount = signature;
-    profile.replaceChildren();
-    const changes           = [];
-    if (card?.countChange) changes.push('可用卡' + (card.countChange > 0 ? '增加 ' : '减少 ') + Math.abs(card.countChange) + ' 张');
-    const gauge = svg('svg', { class: 'gauge', viewBox: '0 0 80 80', fill: 'none', 'aria-hidden': 'true' });
-    const windows = box('windows');
-    model.items.forEach((item, i) => {
-      const color = item.remaining < 20 ? 'var(--red)' :
-        item.minutes === 10080 ? 'var(--weekly-quota)' : i ? 'var(--blue)' : 'var(--auto)';
-      const circle = svg('circle', { cx: 40, cy: 40, r: 35 - i * 12, 'stroke-width': 7, stroke: color,
-        pathLength: 100, transform: 'rotate(-90 40 40)' });
-      circle.setAttribute('opacity', '.17');
-      gauge.append(circle);
-      if (item.remaining) {
-        const arc = circle.cloneNode()                    ;
-        arc.setAttribute('opacity', '1');
-        arc.setAttribute('stroke-linecap', 'round');
-        arc.setAttribute('stroke-dasharray', item.remaining + ' 100');
-        gauge.append(arc);
-      }
-      const percent = el('b', item.remaining < 20 ? 'red' : '', item.percent);
-      const date = item.resetsAt == null ? item.reset : local(item.resetsAt * 1000, now) + ' 刷新';
-      windows.append(box('window', dot(color), el('b', '', item.title), span(date), percent));
-      if (card?.recovered.includes(item.minutes)) changes.push(item.title + '已回升');
-    });
-    if (model.items.length) profile.append(gauge, windows);
-    else profile.append(box('windows', model.message));
-    const failed = card && !['ready', 'loading', 'idle', 'expired'].includes(card.state);
-    const status = expired ? '已过期' : card?.state === 'network' ? '网络异常' :
-      card?.state === 'identity' ? '待核验' : failed ? '核验失败' : card?.state === 'loading' ? '核验中…' : '';
-    checked.textContent = [status, personal?.checkedAt == null ? '' :
-      (failed ? '上次成功 ' : '上次核验 ') + local(personal.checkedAt, now)].filter(Boolean).join(' · ');
-    evidence.textContent = changes.join(' · ');
-    const missing = !card || card.state === 'loading' || card.state === 'idle' || card.state === 'identity' ? '待核验' : '未提供';
-    const count = expired ? '待核验' : card?.availableCount == null ? missing : card.availableCount + ' 张';
-    const permission = expired ? '待核验' : card?.ordinaryUsageAllowed == null ? missing : card.ordinaryUsageAllowed ? '可用' : '暂不可用';
-    const info = box('info', box('pair', span('可用重置卡'), el('b', '', count)), box('pair', span('普通额度'), el('b', '', permission)));
-    const expiry = card?.details === 'partial' ? '仅有部分明细' : expired ? '已到期，等待核验' :
-      first?.expiresAt ? local(first.expiresAt * 1000, now) + ' 到期' : '';
-    if (card?.credits.length) {
-      const arrow = svg('svg', { class: 'disclosure', width: 4.75, height: 15, fill: 'currentColor', 'aria-hidden': 'true' });
-      arrow.append(svg('path', { d: 'M.7 7h1.5l2.4 2.5L2.2 12H.7l2.4-2.5Z' }));
-      const details = el('details', 'credit', el('summary', '', icon('card'), expiry || '发放明细', arrow));
-      for (const entry of card.credits) details.append(el('p', '', dateTime(entry.grantedAt * 1000) + ' 发放 · ' +
-        (entry.expiresAt === null ? '无到期日' : dateTime(entry.expiresAt * 1000) + ' 到期')));
-      info.append(details);
-    } else if (expiry) info.append(span(expiry));
-    profile.append(info);
-  }
-
-  function renderStats(data           , now        ) {
-    const { stats: values, history: rows } = data;
-    const auto = rows.filter(item => item.kind === 'regular').length;
-    const cards = rows.filter(item => item.kind === 'banked').length;
-    const known = data.complete || rows.length > 0;
-    const days = (ms               ) => ms == null ? '—' : (ms / day).toFixed(1);
-    const elapsed = rows[0] && rows[0].at <= now ? now - rows[0].at : null;
-    const interval = box('card stat',
-      box('row', span('平均重置间隔', 'fill'), span('最长等待 ' + days(values.longestMs) + ' 天')),
-      box('value', el('strong', '', days(values.averageMs)), '天'));
-    if (values.averageMs && elapsed != null) {
-      const passed = el('i');
-      passed.style.width = Math.min(100, elapsed / values.averageMs * 66.667) + '%';
-      interval.append(box('ruler', box('track', passed), span('平均', 'tick')));
-    }
-    interval.append(span(elapsed == null ? '暂无记录' : '距上次已过 ' + days(elapsed) + ' 天'));
-    const track = box('track'), legend = box('legend');
-    for (const [name, n, color] of [['自动重置', auto, eventColor.regular], ['重置卡', cards, eventColor.banked],
-      ['类型未明', rows.length - auto - cards, eventColor.unknown]]         ) {
-      if (!known || (name === '类型未明' && !n)) continue;
-      if (n) {
-        const part = el('i');
-        part.style.flex = String(n);
-        part.style.background = color;
-        track.append(part);
-      }
-      legend.append(el('span', '', dot(color), name + ' ' + n));
-    }
-    const total = box('card stat', span(data.complete ? '累计重置' : '累计重置 · 样本'),
-      box('value', el('strong', '', known ? String(values.count) : '—'), '次'),
-      box('bottom', track, legend));
-    const countMonth = (end        ) => rows.filter(item => item.at <= end && item.at > end - 30 * day).length;
-    const previous = countMonth(now - 30 * day);
-    const month = box('card stat', span(data.complete ? '近 30 天' : '近 30 天 · 样本'),
-      box('value', el('strong', '', known ? String(countMonth(now)) : '—'), '次'),
-      span(data.complete ? '再往前 30 天是 ' + previous + ' 次' :
-        '再往前 30 天记录 ' + (previous || '—') + ' 次', 'bottom'));
-    stats.replaceChildren(interval, total, month);
-  }
-
-  // Build in local calendar days, not 24-hour increments across DST changes.
-  function calendar(rows              ) {
-    const byDay = new Map                      ();
-    for (const item of rows) {
-      const key = dateKey(item.at);
-      if (!byDay.has(key)) byDay.set(key, []);
-      byDay.get(key) .push(item);
-    }
-    const prev = button('', 'flat', () => { year--; select(''); }, 'back');
-    const next = button('', 'flat', () => { year++; select(''); }, 'next');
-    prev.setAttribute('aria-label', '上一年');
-    next.setAttribute('aria-label', '下一年');
-    prev.disabled = !rows.length || year <= new Date(rows.at(-1) .at).getFullYear();
-    next.disabled = year >= new Date().getFullYear();
-    const head = box('row', el('h2', 'fill', 'Codex 重置历史'), box('year', prev, el('b', '', year + ' 年'), next));
-    const grid = box('grid');
-    const weekdays = box('weekdays', ...['', '一', '', '三', '', '五', '', '日'].map(s => span(s)));
-    const start = new Date(year, 0, 1, 12);
-    const offset = (start.getDay() + 6) % 7;
-    let count = 0, column = 0;
-    for (let i = 0; i < 366; i++) {
-      const date = new Date(year, 0, i + 1, 12);
-      if (date.getFullYear() !== year) break;
-      const key = dateKey(date.getTime()), items = byDay.get(key);
-      column = Math.floor((i + offset) / 7) + 1;
-      if (date.getDate() === 1) {
-        const month = span(date.getMonth() + 1 + '月', 'month');
-        month.style.gridArea = '1 / ' + column;
-        grid.append(month);
-      }
-      const cell = items ? button('', 'cell', () => select(selected === key ? '' : key)) : span('', 'cell');
-      cell.style.gridArea = ((i + offset) % 7 + 2) + ' / ' + column;
-      if (items) {
-        count += items.length;
-        cell.dataset.kind = items.some(x => x.kind === 'banked') ? 'banked' : items[0] .kind;
-        cell.setAttribute('aria-pressed', String(selected === key));
-        cell.title = key + ' · ' + items.map(kind).join('、');
-        cell.setAttribute('aria-label', cell.title);
-      } else if (key > dateKey(Date.now())) cell.classList.add('future');
-      grid.append(cell);
-    }
-    grid.style.gridTemplateColumns = 'repeat(' + column + ', minmax(0, 1fr))';
-    const yearly = !rows.length && !radar?.complete ? '等待历史记录' : '本年收录 ' + count + ' 次';
-    const label = (type                    , text        ) => el('span', type, dot(eventColor[type], true), text);
-    const legend = box('legend', span(yearly, 'fill'), label('regular', '自动重置'), label('banked', '发放重置卡'));
-    if (rows.some(e => e.kind === 'unknown')) legend.append(label('unknown', '类型未明'));
-    const wrapper = box('calendar', weekdays, grid);
-    const scroller = box('heatmap', wrapper);
-    return { head, scroller, legend };
-  }
-
-  let postKind                             = 'all';
-  function select(key        ) {
-    selected = key;
-    limit = announcements = 3;
-    postKind = 'all';
-    if (radar) {
-      renderHistory(radar);
-      renderTimeline(radar);
-    }
-  }
-  function filterPosts(key                 ) {
-    if (selected) select('');
-    postKind = key;
-    announcements = 3;
-    if (radar) renderTimeline(radar);
-  }
-  function renderHistory(data           ) {
-    const rows = data.history;
-    const previous = history.querySelector('.heatmap')?.scrollLeft;
-    const { head, scroller, legend } = calendar(rows);
-    const source = box('sources', span(data.complete ? '完整历史' : '已收录样本 · 非全量'));
-    for (const item of new Set(rows.map(e => e.source))) source.append(provider(item));
-    const note = box('note', source, span('公告与观测时间已转为本地时间。统计含发卡，不含预告。'));
-    const entries = selected ? rows.filter(item => dateKey(item.at) === selected) : rows;
-    const list = box('list');
-    if (selected) list.append(box('row', el('b', 'fill', selected), button('清除筛选', 'flat', () => select(''))));
-    for (const item of entries.slice(0, limit)) {
-      list.append(box('record', span(dateTime(item.at)), span(kind(item), item.kind),
-        span(item.observed ? '第三方观测' : '公告记录'), post(item)));
-    }
-    if (!entries.length) list.append(span('暂无记录'));
-    if (entries.length > limit || limit > 3) list.append(button(entries.length > limit ? '查看更多记录' : '收起记录', 'more',
-      () => { limit = entries.length > limit ? limit + 10 : 3; renderHistory(data); }));
-    history.replaceChildren(head, note, scroller, legend, list);
-    scroller.scrollLeft = previous ?? scroller.scrollWidth;
-  }
-  // Filter at display time so cached announcements use the same text when expanded.
-  function announcementText(text        ) {
-    return text.replace(/https?:\/\/t\.co\/[\w-]*\/?(?:[?#][\w%&=+#/-]+)?/gi, '')
-      .replace(/[ \t]{2,}/g, ' ').replace(/ +([，。！？、；：,.!;:])/g, '$1').trim();
-  }
-  function renderTimeline(data           ) {
-    const items = [...data.history];
-    if (data.announcement) items.push(data.announcement);
-    const plan = data.scheduled;
-    if (plan) items.push(plan);
-    items.sort((a, b) => b.at - a.at);
-    const choices = box('pill');
-    choices.setAttribute('aria-label', '公告类型');
-    choices.setAttribute('role', 'group');
-    for (const [key, text] of [['all', '全部'], ['regular', '自动重置'], ['banked', '重置卡']]         ) {
-      const pick = button(text, '', () => filterPosts(key));
-      pick.setAttribute('aria-pressed', String(postKind === key));
-      choices.append(pick);
-    }
-    const filtered = items.filter(item => (!selected || dateKey(item.at) === selected) &&
-      (postKind === 'all' || postKind === item.kind));
-    timeline.replaceChildren(box('row', el('h2', 'fill', '重置公告'), choices));
-    if (selected) timeline.append(box('row', selected, button('清除日期', 'flat', () => select(''))));
-    for (const item of filtered.slice(0, announcements)) {
-      const tag = item === plan ? '预告' : item.observed ? '第三方观测' : '公告记录';
-      const meta = box('meta', el('b', '', kind(item)), span(tag), span(dateTime(item.at), 'fill'));
-      if (item.url) meta.append(post(item));
-      const text = announcementText(item.text);
-      const entry = box('post ' + item.kind, dot(eventColor[item.kind]), meta);
-      timeline.append(entry);
-      if (!text && item.url) continue;
-      const body = el('p', '', text || (item.observed ? '来源仅提供观测时间。' : '请查看来源记录。'));
-      entry.append(body);
-      if (text.length > 220) {
-        const preview = text.slice(0, 220) + '…';
-        body.textContent = preview;
-        const expand = button('展开', 'flat', () => {
-          const collapsed = body.textContent === preview;
-          body.textContent = collapsed ? text : preview;
-          expand.textContent = collapsed ? '收起' : '展开';
-        });
-        entry.append(expand);
-      }
-    }
-    if (!filtered.length) timeline.append(el('p', '', '暂无公告或观测记录。'));
-    if (filtered.length > announcements || announcements > 3) {
-      timeline.append(button(filtered.length > announcements ? '查看更多公告' : '收起公告', 'more',
-        () => { announcements = filtered.length > announcements ? announcements + 10 : 3; renderTimeline(data); }));
-    }
-  }
-
-  let lastStats = '';
   function tick() {
-    const now = Date.now();
-    if (page === 'overview') {
-      overview?.tick(new Date(now));
-      return;
-    }
-    renderHero(now);
-    renderProfile(now);
-    verify.disabled = now - lastManual < 2500;
-    sync.setAttribute('aria-busy', String(!!radar?.loading));
-    sync.disabled = !radar || radar.loading || now - lastSync < 2500;
-    if (now - lastSync < 2500 && !radar?.loading) stamp.textContent = '已检查同步周期';
-    else if (lastSync !== -Infinity && now - lastSync >= 2500) {
-      lastSync = -Infinity;
-      lastStatus = '';
-      renderHero(now);
-    }
-    const signature = radar?.revision + '/' + Math.floor(now / 60000);
-    if (radar && lastStats !== signature) {
-      lastStats = signature;
-      renderStats(radar, now);
-    }
-  }
-  function remember(next                  ) {
-    saved = next;
-    if (!next && timer != null) personal = undefined;
+    if (page === 'overview') overview?.tick(new Date());
+    else radar.tick();
   }
   function clearAccount() {
-    saved = undefined;
+    radar.clearAccount(timer != null);
     quota = { state: 'loading' };
-    personal = undefined;
-    lastManual = -Infinity;
-    usageRevision = undefined;
-    localRevision = undefined;
+    usageRevision = localRevision = undefined;
     overview?.update(quota, { state: 'identity' }, supportsLocal ? { state: 'identity' } : undefined);
-    if (timer != null) renderProfile(Date.now());
-    else {
-      profile.replaceChildren();
-      checked.textContent = evidence.textContent = lastAccount = '';
-    }
   }
   function toggle(open         ) {
     window.clearInterval(timer);
     timer = undefined;
+    quota = { state: 'loading' };
     if (!open) {
-      const summary = saved;
       overview = undefined;
-      blue.replaceChildren();
-      clearAccount();
-      saved = summary;
-      // No detached copy of the account UI or credit details.
-      lastHero = lastStatus = lastStats = '';
-      countdown = undefined;
-      history.replaceChildren();
-      timeline.replaceChildren();
-      stats.replaceChildren();
-      hero.replaceChildren();
+      overviewPane.replaceChildren();
+      usageRevision = localRevision = undefined;
+      radar.close();
       return;
     }
-    selected = '';
-    postKind = 'all';
-    limit = announcements = 3;
-    year = new Date().getFullYear();
-    quota = { state: 'loading' };
-    personal = saved && { ...saved, credits: [], details: 'missing', recovered: [], countChange: null };
-    overview = overviewMount(blue, dial, dispatch, reload);
+    radar.open();
+    overview = overviewMount(overviewPane, dial, dispatch, reload);
     switchPage('overview', true);
     timer = window.setInterval(tick, 1000);
   }
-  function renderPublic(previous            ) {
-    stats.hidden = history.hidden = timeline.hidden = !radar;
-    if (!radar) return;
-    const newHistory = !previous || JSON.stringify(previous.history) !== JSON.stringify(radar.history);
-    if (newHistory || previous?.complete !== radar.complete) renderHistory(radar);
-    if (newHistory || JSON.stringify([previous?.scheduled, previous?.announcement]) !==
-        JSON.stringify([radar.scheduled, radar.announcement])) renderTimeline(radar);
-  }
   function preload(next           ) {
-    if (!radar || next.revision > radar.revision) {
-      const previous = radar;
-      radar = next;
-      if (timer != null && (page === 'radar' || hero.childElementCount)) renderPublic(previous);
-    }
+    radar.preload(next, timer != null && page === 'radar');
     if (timer != null) tick();
   }
-  function update(view             ) {
+  function update(view               ) {
     if (timer == null) return;
-    personal = view.personal;
+    radar.update(view);
     quota = view.quota;
     let usage                       , local                       ;
     if (view.local && (view.localRevision === undefined || localRevision === undefined || view.localRevision > localRevision)) {
@@ -3336,20 +3337,13 @@ function install() {
     if (view.radar) preload(view.radar);
     else tick();
   }
-  return { update, toggle, clearAccount, remember, preload, revision: () => radar?.revision,
+  return { update, toggle, clearAccount, remember: radar.remember, preload, revision: radar.revision,
     page: () => page,
     usageRevision: () => usageRevision, localRevision: () => localRevision,
     dispose() { window.clearInterval(timer); root.replaceChildren(); } };
 },":host([hidden]),[hidden]{display:none!important}\n[data-pt-root]{\n  color-scheme:light;--paper:var(--pt-card,#fff);\n  --pale:#f7f8fa;--empty:#eff0f2;--blue:#216ed5;\n  --forest:#0d6637;--fern:#147641;--mint:#e7f3eb;--gold:#d89221;\n  --grey:#505e56;--fir:#0e1913;--moss:rgba(13,102,55,.13);\n  --shadow:0 1px 0 #ffffffec inset,0 1px 2px #0c18120a,0 8px 22px -12px #0c181214;\n  --face:\"Segoe UI Variable\",\"Segoe UI\",\"Microsoft YaHei UI\",\"PingFang SC\",system-ui,sans-serif;\n}\n[data-pt-root].dark{\n  color-scheme:dark;--paper:var(--pt-card,#212326);\n  --pale:#272a2e;--empty:#32363c;--blue:#78b4ff;\n  --forest:#83dca6;--fern:#51b47b;--mint:#233e30;--gold:#eda846;\n  --grey:#a8b8b0;--fir:#f1f7f4;--moss:rgba(71,173,113,.16);\n  --shadow:0 1px 2px #0002,0 8px 22px -12px #0003;\n}\n[data-pt-root][data-page=overview]{\n --fir:#101d30;--grey:#516176;--forest:#145fb8;--fern:var(--blue);--mint:#e7f1ff;\n --moss:rgba(36,117,220,.125);--empty:#eef1f5;--pale:#f2f5f9;\n --shadow:0 1px 0 #ffffffed inset,0 1px 2px #122a4c09,0 8px 22px -12px #122a4c16;\n}\n[data-pt-root].dark[data-page=overview]{\n --fir:#f0f5ff;--grey:#b2c0d3;--forest:#83bfff;--mint:#243a53;--moss:rgba(61,140,246,.17);\n --empty:#303741;--pale:#252b34;--shadow:0 1px 2px #0002,0 8px 22px -12px #0003;\n}\n[data-pt-root] {\n  --ink:var(--fir);--muted:var(--grey);--line:color-mix(in srgb,var(--ink) 10%,transparent);--subtle:var(--line);\n  --glow:var(--moss);--edge:var(--line);--fill:var(--pale);--auto:var(--fern);--banked:var(--gold);--accent:var(--forest);\n  --red:#bf3445;--warning:#995510;--unknown:#9a829d;--future:color-mix(in srgb,var(--empty) 32%,transparent);\n  container:tracker / inline-size;isolation:isolate;font:400 14px/1.5 var(--face);\n  font-variant-numeric:tabular-nums;letter-spacing:normal;text-align:left;\n  display:flex;flex-direction:column;background-color:var(--pt-surface);color:var(--ink);outline:none;overflow:hidden;\n  -webkit-app-region:no-drag;user-select:text;cursor:default;\n}\n[data-pt-root].dark{--red:#ff929b;--warning:#ffc27a;--unknown:#ceafcf}\n*{box-sizing:border-box;min-width:0}\nh1,h2,p{margin:0}\nh1{font-size:25px;line-height:1.3;letter-spacing:-.7px}\nh2{font-size:16px;line-height:1.4;letter-spacing:-.25px}\nh1,h2,b,strong,.brand{font-weight:600}\nsvg{flex:none}\nbutton,a,summary{font:inherit;cursor:pointer;outline-offset:3px;color:inherit}\nbutton,a{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;white-space:nowrap}\nbutton{border:0;background:none;border-radius:8px;padding:6px 10px;line-height:18px;user-select:none}\nbutton:hover:not(:disabled){background:var(--fill);color:var(--ink)}\nbutton:disabled{opacity:.52;cursor:default}\nbutton:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--blue);outline-offset:1px}\nbutton:focus:not(:focus-visible){outline:none}\na,.more{color:var(--blue);text-decoration:none}\na{gap:2px}\na:hover{text-decoration:underline}\na svg{width:13px;height:13px}\n.flat{color:var(--muted)}\n.border{border:1px solid var(--line);padding:6px 12px;background:var(--paper)}\n@media (prefers-reduced-motion:no-preference){\n  @keyframes radar-sync{to{transform:rotate(1turn)}}\n  .border[aria-busy=true] svg{animation:radar-sync 1.2s linear infinite}\n}\n.toolbar,.brand,.controls,.row,.signal,.sources,.account-title,.profile,.pair,.year,.legend,.meta,.note,.dialbox,.filters{\n  display:flex;align-items:center;gap:10px\n}\n.row,.signal{flex-wrap:wrap}\n.head{flex:none;padding:24px 36px 14px}\n.toolbar,.content{width:100%;max-width:1088px;margin-inline:auto}\n.controls,.pair b{margin-left:auto}\n.brand{font-size:22px;line-height:1.3;letter-spacing:-.65px}\n.tile{width:29px;height:29px;display:grid;place-items:center;color:var(--accent);background:var(--mint);border-radius:8px}\n.tile svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}\n.brand .tile{width:34px;height:34px;border-radius:9px}\n.brand svg{width:19px;height:19px}\n.pill{--pill-gap:2px;--pill-selection-shadow:0 1px 4px #10244818;--pill-motion:180ms cubic-bezier(.22,.61,.36,1);\n  display:inline-flex;align-items:center;\n  border-radius:50px;background:var(--fill);border:1px solid var(--line);padding:2px;gap:var(--pill-gap)}\n.pill button{height:27px;padding:0 11px;font-size:13px;border-radius:50px}\n.pill button:hover:not(:disabled){background:var(--line)}\n.pill button:is([aria-pressed=true],[aria-selected=true]){background:var(--paper);color:var(--accent);font-weight:500;box-shadow:var(--pill-selection-shadow)}\n.tabs button{height:29px;padding-inline:15px;font-size:14px}\n@supports (anchor-scope:--overview-tab) and (left:anchor(--overview-tab left)){\n  .tabs{position:relative;isolation:isolate;anchor-scope:--overview-tab,--radar-tab}\n  .tabs button:first-child{anchor-name:--overview-tab}\n  .tabs button:last-child{anchor-name:--radar-tab}\n  /* 两个标签宽度不同，底片的左右边缘分别对齐目标按钮。 */\n  .tabs::after{content:\"\";position:absolute;inset-block:2px;z-index:-1;pointer-events:none;\n    border-radius:inherit;background:var(--paper);box-shadow:var(--pill-selection-shadow);\n    left:anchor(--overview-tab left);right:anchor(--overview-tab right)}\n  .tabs:has(>button:last-child[aria-selected=true])::after{\n    left:anchor(--radar-tab left);right:anchor(--radar-tab right)\n  }\n  .pill.tabs button[aria-selected=true]{background:transparent;box-shadow:none}\n  @media (prefers-reduced-motion:no-preference){\n    .tabs::after{transition:left var(--pill-motion),right var(--pill-motion)}\n  }\n}\n.round{border-radius:50%;width:31px;height:31px;color:var(--muted);padding:0;background:none}\n.scroll{flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:9px 36px 44px}\n.overview,.radar,.stats,.metrics{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}\n.card{padding:23px 26px;background:var(--paper);border-radius:16px;border:1px solid var(--line);box-shadow:var(--shadow)}\n.card h2{font:600 17px/1.35 \"Source Serif 4\",\"Noto Serif SC\",\"Songti SC\",SimSun,serif;letter-spacing:-.17px}\n.fill,.windows{flex:1}\n.stamp,.note,.legend,.post,.info,.window span,.windows,.sources,.record,.evidence,.muted,.detail,.day-readout{color:var(--muted);font-size:12.5px}\n.stamp{font-size:12px}\n.window b,.pair b,.record span:first-child,.meta b{color:var(--ink)}\n.warning{color:var(--warning);font-size:13px}\n.banner{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px 32px;position:relative;isolation:isolate;overflow:hidden;\n  border-radius:20px;padding:20px 28px;min-height:240px;align-items:center;\n  background:radial-gradient(480px at 80% 42%,var(--moss),transparent 72%),radial-gradient(52% 92% at 84% 50%,var(--moss),transparent 74%),radial-gradient(44% 89% at 0% 0%,var(--mint),transparent 78%),var(--paper);\n  box-shadow:var(--shadow),0 34px 46px -38px var(--moss)}\n.banner:before{content:\"\";position:absolute;inset:0;z-index:-1;background-image:linear-gradient(90deg,var(--forest) 1px,transparent 1px),linear-gradient(var(--forest) 1px,transparent 1px);background-size:28px 28px;mask-image:radial-gradient(ellipse 51% 85% at 86% 50%,#000,transparent);opacity:.07}\n.signal{color:var(--grey);font-size:12px;display:flex;align-items:center;gap:7px}\n.signal:before{background:var(--fern);box-shadow:0 0 0 3px var(--moss)}\n.banner h2{font-family:var(--face);font-size:clamp(28px,3.65cqw,36px);line-height:1.13;font-weight:650;letter-spacing:-.04em;margin:9px 0 7px}\n.banner h2 span{color:var(--forest)}\n.hero:has(.intro h2:last-child){min-height:0}\n.hero .intro h2:last-child{margin-bottom:0}\n.banner p{overflow-wrap:anywhere;max-width:570px;font-size:13px;color:var(--grey);line-height:1.65}\n.signal:before{content:\"\";width:6px;height:6px;border-radius:50%}\n.signal .stamp:not(:empty):before{content:\"· \";margin-right:2px}\n.pending .signal{color:var(--warning)}\n.pending .signal:before{background:var(--banked)}\n.dialbox{grid-row:1/3;grid-column:2;padding:0 0 0 32px;gap:26px;align-self:stretch;border-left:1px solid var(--edge)}\n.timer{font-size:clamp(28px,3.85cqw,44px);font-weight:650;line-height:1.15;letter-spacing:-.04em;margin:4px 0 8px;white-space:nowrap}\n.timer small{font-size:.36em;margin:0 10px 0 3px;font-weight:500;letter-spacing:0}\n.dial{width:124px;text-align:center;font-size:12px;color:var(--grey)}\n.dial svg{width:100%;margin-bottom:-6px}\n.dial text{font:600 19px var(--face);fill:var(--ink)}\n.dialbox{color:var(--muted);font-size:12px}\n.dial-time p{font-size:12px}\n.timer{color:var(--ink)}\n.timer small{color:var(--muted)}\n.timer small:last-child{margin-right:0}\n.dial{flex:none}\n.dial svg{display:block}\n.cycle{min-height:212px;gap:6px 24px}\n.cycle .timer{font-size:clamp(28px,3.45cqw,42px)}\n.filters{gap:8px;flex-wrap:wrap}\n.field{display:flex;position:relative;align-items:center}\n.field select{font:inherit;font-size:13px;color:inherit;appearance:none;border-radius:40px;border:1px solid var(--line);\n  height:37px;padding:0 32px 0 12px;background:color-mix(in srgb,var(--paper) 88%,transparent);max-width:100%;cursor:pointer}\n.field select:disabled{padding-right:14px;color:var(--muted);cursor:help;background:color-mix(in srgb,var(--fill) 68%,transparent)}\n.field select:enabled:hover{border-color:color-mix(in srgb,var(--blue) 40%,var(--line));background:var(--paper)}\n.field select:focus-visible{outline:2px solid var(--blue)}\n.field:has(select:enabled):after{content:\"\";position:absolute;right:14px;width:6px;height:6px;transform:rotate(45deg);\n  margin-top:-3px;border-right:1.5px solid;border-bottom:1.5px solid;pointer-events:none}\n@supports (appearance:base-select){\n  .field select:enabled,.field select::picker(select){appearance:base-select}\n  .field select:enabled{width:178px;align-items:center;white-space:nowrap}\n  .field select::picker-icon{display:none}\n  .field select:open{outline:none;border-color:var(--blue);background:var(--paper);box-shadow:0 0 0 3px var(--glow)}\n  .field:has(select:open):after{transform:rotate(225deg);margin-top:3px;color:var(--accent)}\n  .field select::picker(select){\n    margin-block:6px;padding:5px;min-width:max(178px,anchor-size(width));border:1px solid var(--line);\n    border-radius:14px;background:var(--paper);color:var(--ink);font:400 13px/1.5 var(--face);\n    box-shadow:var(--shadow),0 10px 28px -8px light-dark(#122a4c38,#0009);scrollbar-width:thin\n  }\n  .field option{padding:7px 10px;border-radius:9px;gap:12px;cursor:pointer}\n  .field option:hover,.field option:focus-visible{background:var(--fill)}\n  .field option:checked{background:var(--mint);color:var(--accent);font-weight:600}\n  .field option:focus-visible{outline:1px solid var(--blue);outline-offset:-1px}\n  .field option::checkmark{order:1;margin-left:auto;color:var(--accent)}\n}\n.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}\n.metric{display:flex;flex-direction:column;padding:16px 20px;gap:7px;color:var(--muted);font-size:13px}\n.value{display:flex;align-items:baseline;gap:6px;line-height:1.15;font-size:14px;margin-bottom:2px}\n.value strong,.metric .value{font-size:34px;font-weight:600;letter-spacing:-.04em;color:var(--ink)}\n.detail{margin-top:auto}\n.local .metric{background:linear-gradient(155deg,color-mix(in srgb,var(--blue) 5%,var(--paper)),var(--paper) 70%)}\n.local .metric .value{overflow-wrap:anywhere;font-size:clamp(23px,3.45cqw,34px)}\n.local .detail{margin-top:0;line-height:1.65}\n.local .detail .done{color:var(--done)}\n.local .detail .failed{color:var(--red)}\n.local .detail .unpriced,.local .detail .low-hit{color:var(--warning)}\n.local .detail .done,.local .detail .low-hit{font-weight:600}\n.request-counts{display:flex;flex-wrap:wrap;gap:0 14px}\n.request-counts span:first-child:before,.request-counts .failed:before{\n  content:\"\";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin:0 6px 1px 0}\n@container tracker (min-width:651px){\n  .local .metric .spark{margin-top:auto}\n}\n.local-scope{display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between;color:var(--muted);font-size:12px;margin-top:-6px}\n.local-scope .warning{flex-basis:100%}\n.local-scope span:last-child{margin-left:auto}\n.spark{width:100%;height:34px;color:var(--blue);overflow:visible}\n.spark polygon{fill:currentColor;opacity:.08}\n.spark polyline{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}\n.health p,.heat-body{margin-top:14px}\n.shortcut{color:var(--accent);background:var(--mint);margin-top:10px;border-radius:16px;font-size:12px;padding:5px 12px}\n.daily-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(55px,1fr));gap:5px}\n.daily-grid .day-cell{font-size:11px;padding:6px 3px;background:var(--empty);border-radius:6px}\n.day-cell.missing{background:repeating-linear-gradient(135deg,var(--line) 0 2px,transparent 2px 4px)}\n.day-cell[data-level=\"1\"]{background:#cce7ff;color:#14243d}\n.day-cell[data-level=\"2\"]{background:#65b5ff;color:#10213b}\n.day-cell[data-level=\"3\"]{background:#176acc;color:white}\n.day-cell[data-level=\"4\"]{background:#124d94;color:white}\n.daily-grid .day-cell:hover:not(:disabled){outline:1.5px solid var(--accent)}\n.usage-heat{padding:16px 20px 18px;border-radius:14px}\n.usage-heat h2{font:500 16px/1.4 var(--face)}\n.usage-heat .pill{display:inline-grid;grid-template-columns:repeat(3,1fr);position:relative;isolation:isolate}\n.usage-heat .pill::before{content:\"\";position:absolute;grid-area:1/1/2/2;inset:0;z-index:-1;pointer-events:none;\n  border-radius:inherit;background:var(--paper);box-shadow:var(--pill-selection-shadow);\n  translate:calc(var(--selection-index,0) * (100% + var(--pill-gap))) 0}\n.usage-heat .pill:has(>button:nth-child(2)[aria-pressed=true]){--selection-index:1}\n.usage-heat .pill:has(>button:nth-child(3)[aria-pressed=true]){--selection-index:2}\n.usage-heat .pill button{height:29px;font-size:14px}\n.usage-heat .pill button[aria-pressed=true]{background:transparent;box-shadow:none}\n@media (prefers-reduced-motion:no-preference){\n  .usage-heat .pill::before{transition:translate var(--pill-motion)}\n}\n.heat-body{position:relative}\n.local-heat{display:grid;grid-template-rows:repeat(7,1fr);grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);\n  gap:clamp(1px,calc(.48cqw - .75px),4px);aspect-ratio:53/7;width:100%;\n  --cold:light-dark(#f1f1f1,#34383e);--hot:light-dark(#2876cb,#81bbff)}\n.local-heat button.heat-cell{padding:0;border-radius:clamp(1px,.34cqw,3.5px);background:var(--cold)}\n.local-heat .heat-cell[data-level]{background:color-mix(in srgb,var(--hot) var(--strength),var(--paper))}\n.heat-cell[data-level=\"1\"]{--strength:40%}\n.heat-cell[data-level=\"2\"]{--strength:60%}\n.heat-cell[data-level=\"3\"]{--strength:80%}\n.heat-cell[data-level=\"4\"]{--strength:100%}\n.local-heat .heat-cell[data-state=unpriced]{background:repeating-linear-gradient(135deg,var(--line) 0 2px,var(--cold) 2px 4px)}\n.local-heat .heat-cell[data-state=partial]{background-image:repeating-linear-gradient(135deg,#fff5 0 2px,transparent 2px 5px)}\n.local-heat .heat-cell:is([data-state=known],[data-state=partial]):not([data-level]){box-shadow:inset 0 0 0 1px var(--hot)}\n.local-heat .heat-cell:is(:hover,:focus-visible){outline:1.5px solid var(--ink);outline-offset:0}\n.heat-axis{display:flex;justify-content:space-between;gap:2px;margin-top:6px;font-size:10.5px;color:var(--muted)}\n.heat-tip{position:absolute;transform:translateY(calc(-100% - 6px));pointer-events:none;z-index:1;\n  width:max-content;max-width:100%;padding:5px 9px;border-radius:7px;background:var(--ink);color:var(--paper);font-size:12px}\n.daily-caption{justify-content:space-between;font-size:12px;margin-top:12px;color:var(--muted)}\n.overview{--done:light-dark(#178045,#73d99d)}\n.health-rows{display:grid;gap:10px;padding-top:15px}\n.health-row,.turn-row{display:grid;grid-template-columns:135px minmax(0,1fr) 76px;align-items:center;gap:10px;font-size:12px}\n.health-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.rail-total{text-align:right;color:var(--muted)}\n.health-rail{display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:3px}\n.health-rail button.health-cell{width:100%;padding:0;height:16px;border-radius:3px;background:var(--empty)}\n.health-rail .health-cell[data-state=recorded]{background:color-mix(in srgb,var(--blue) 45%,var(--empty))}\n.health-rail .health-cell[data-state=completed],.turn-counts .done:before{background:var(--done)}\n.health-rail .health-cell[data-state=failed],.turn-counts .failed:before{background:var(--red)}\n.health-rail .health-cell[data-state=interrupted],.turn-counts .interrupted:before{background:var(--gold)}\n.health-cell:is(:hover,:focus-visible){outline:1.5px solid var(--ink);outline-offset:1px}\n.turn-row{padding-top:12px;border-top:1px solid var(--line)}\n.turn-rate{color:var(--ink);font-size:14px;font-weight:600}\n.turn-counts{margin-top:10px;gap:6px 16px;font-size:12px}\n.turn-counts span:before{content:\"\";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}\n.health-readout{display:block;margin-top:10px;overflow-wrap:anywhere}\n.day-readout:empty,.health-readout:empty{display:none}\n.turn-errors{margin-top:12px;border-top:1px solid var(--line);padding-top:12px;font-size:13px}\n.turn-errors summary{color:var(--red);width:fit-content}\n.turn-error{display:grid;grid-template-columns:1.5fr 1.3fr 1.3fr .7fr;gap:4px 12px;padding-top:10px;overflow-wrap:anywhere}\n.turn-error span:first-child,.turn-error span:last-child{color:var(--muted)}\n.bulletin{border-radius:16px;background:color-mix(in srgb,var(--paper) 84%,transparent);border:1px solid var(--line);padding:10px 14px;font-size:12px;color:var(--muted)}\n.bulletin button,.account-title .stamp{margin-left:auto}\n.bulletin p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--ink);margin-top:4px}\n.tag{background:var(--mint);color:var(--accent);border-radius:9px;padding:3px 8px}\n.tag.banked{color:var(--warning);background:color-mix(in srgb,var(--banked) 18%,transparent)}\n.stats{grid-template-columns:1.6fr 1fr 1fr}\n.stat{display:flex;flex-direction:column;gap:8px;min-height:163px;padding:16px 20px;color:var(--muted);font-size:13px}\n.stat .row{row-gap:4px}\n.bottom,.ruler{margin-top:auto}\n.track{display:flex;background:var(--empty);border-radius:12px;overflow:hidden;gap:2px;height:8px;margin-bottom:10px}\n.ruler{position:relative;margin-bottom:11px}\n.tick{position:absolute;left:66.66%;top:-4px;display:flex;align-items:center;flex-direction:column;transform:translateX(-50%);font-size:11px;gap:3px}\n.tick:before{content:\"\";width:2px;height:16px;background:var(--muted);border-radius:3px}\n.ruler i{background:linear-gradient(90deg,var(--moss),var(--auto));border-radius:12px}\n.profile{--weekly-quota:light-dark(#78c8a1,#96dbb6);gap:24px;padding-top:16px;margin-top:14px;border-top:1px solid var(--line)}\n.gauge{width:74px}\n.windows,.info{display:grid;gap:12px}\n.windows{margin-right:12px}\n.window{display:grid;align-items:center;grid-template-columns:9px 1fr auto auto;gap:9px;font-size:13px}\n.window b:last-child{font-size:17px;text-align:right;min-width:55px}\n.window .red{color:var(--red)}\n.info{width:33%;gap:6px;border-left:1px solid var(--line);padding-left:24px}\n.pair b{font-size:14px}\n.credit summary{display:flex;align-items:center;gap:5px}\n.disclosure{margin-left:auto}\n.credit[open] .disclosure{transform:rotate(90deg)}\n.credit p{padding-top:7px;overflow-wrap:anywhere}\n.credit p+p{border-top:1px solid var(--line);margin-top:7px}\n.year{gap:5px}\n.year button{padding:5px}\n.note,.legend,.meta,.sources{flex-wrap:wrap;row-gap:5px}\n.note{justify-content:space-between;margin:6px 0 14px;line-height:1.6}\n.heatmap{overflow-x:auto;scrollbar-width:thin;overscroll-behavior:contain}\n.calendar{display:flex;gap:8px;min-width:595px;padding:4px 3px 5px 0}\n.grid,.weekdays{display:grid;gap:clamp(2px,.36cqw,4px);grid-template-rows:18px repeat(7,clamp(8px,1.23cqw,13px));color:var(--muted);font-size:11px;line-height:1}\n.grid{flex:1}\n.weekdays{align-items:center;font-size:10px}\n.month{white-space:nowrap}\n.cell{background:var(--empty);padding:0;min-width:0;border-radius:3px;width:100%;height:100%}\n.cell.future{background:var(--future)}\n.cell[data-kind=regular]{background:var(--auto)}\n.cell[data-kind=banked]{background:var(--banked)}\n.cell[data-kind=unknown]{background:var(--unknown)}\nbutton.cell:hover:not(:disabled),button.cell[aria-pressed=true]{outline:1.5px solid var(--ink);outline-offset:1px}\nbutton.cell[data-kind]:hover{background:var(--ink)}\n.legend{gap:16px;margin-top:9px}\n.legend .dot{margin-right:6px}\n.list{margin-top:15px}\n.record{display:grid;align-items:center;grid-template-columns:2fr 1.3fr 1.2fr 1fr;gap:8px;padding:10px 12px;border-bottom:1px solid var(--subtle)}\n.record a{justify-self:end}\n.record span:first-child{font-size:13px}\n.record .regular{color:var(--accent)}\n.record .banked{color:var(--blue)}\n.more{margin-top:6px;font-size:12px}\n.timeline>.row:first-child{margin-bottom:18px}\n.post{position:relative;padding:0 0 22px 20px;margin-left:5px;overflow-wrap:anywhere}\n.post .dot{position:absolute;top:6px;left:-4px}\n.post:has(+.post):after{content:\"\";position:absolute;left:0;top:17px;bottom:-3px;width:1px;background:var(--line)}\n.meta b,.post p{font-size:13px}\n.post p{margin-top:5px;line-height:1.65}\n@container tracker (max-width:960px){\n  .scroll,.head{padding-inline:24px}\n  .stats{grid-template-columns:1fr 1fr}\n  .stat:first-child{grid-column:span 2}\n  .banner{gap:12px 18px;padding:20px}\n  .dialbox{gap:12px;padding-left:16px}\n  .dial{width:102px}\n  .timer,.cycle .timer{font-size:30px}\n  .metric{padding:14px}\n}\n@container tracker (max-width:790px){\n  .banner{grid-template-columns:minmax(0,1fr);gap:16px}\n  .dialbox{grid-area:auto;padding:12px 0 0;border:0;border-top:1px solid var(--line);justify-content:space-between}\n  .cycle .filters{grid-row:2}\n  .timer,.cycle .timer{font-size:34px}\n  .metric .value{font-size:25px}\n  .profile{gap:16px}\n  .windows{margin-right:0}\n  .window{grid-template-columns:9px 1fr auto;gap:0 7px}\n  .window span{grid-area:2 / 2 / 3 / 4}\n  .info{width:37%;padding-left:16px}\n  .gauge{width:64px}\n  .account-title .stamp{order:4}\n  .account-title .border{margin-left:auto}\n  .controls{gap:6px}\n  .toolbar{gap:6px;flex-wrap:wrap}\n}\n@container tracker (max-width:650px){\n  .scroll{padding:10px 16px 36px}\n  .head{padding:16px 16px 8px}\n  .controls{width:100%}\n  .controls .tabs,.tabs button{flex:1}\n  .brand{font-size:19px}\n  .overview,.radar,.stats,.metrics{gap:12px}\n  .card{padding:16px}\n  .metrics{grid-template-columns:minmax(0,1fr)}\n  .metric{display:grid;grid-template-columns:1fr auto;align-items:center;padding:12px 15px;gap:5px;border-radius:13px}\n  .metric .row{flex-direction:row-reverse;gap:7px}\n  .metric .detail{grid-column:1/-1;font-size:12px}\n  .metric .tile{width:23px;height:23px}\n  .metric .value{font-size:23px;margin:0}\n  .local .metric{grid-template-columns:minmax(0,1fr) minmax(0,34%)}\n  .local .metric .value,.local .metric .detail{grid-column:1}\n  .metric .spark{grid-area:1/2/4/3}\n  .health-row,.turn-row{grid-template-columns:minmax(0,1fr) auto;gap:5px}\n  .health-rail{grid-area:2/1/3/3;gap:2px}\n  .turn-error{grid-template-columns:1.3fr 1fr}\n  .turn-error+.turn-error{border-top:1px solid var(--line);margin-top:10px}\n  .stat{padding:14px;font-size:12px;min-height:146px}\n  .value strong{font-size:30px}\n  .filters{gap:6px}\n  .field select{font-size:12px;height:33px;padding:0 26px 0 10px}\n  .profile{flex-wrap:wrap}\n  .info{width:100%;border-left:0;border-top:1px solid var(--line);padding:12px 0 0}\n  .row{gap:6px}\n  .record{grid-template-columns:1fr 1fr auto;gap:3px;padding-inline:0}\n  .record span:first-child{grid-column:1/3;width:100%}\n  .record a{grid-area:1/3/3/4}\n  .meta .fill{flex:auto}\n  .note{align-items:flex-start;flex-direction:column}\n  .pill button{padding-inline:8px;font-size:12px}\n  .tabs button{font-size:13px}\n  .legend,.stat .legend{gap:7px;font-size:11px}\n}\n@container tracker (max-width:505px){\n  .filters{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}\n  .usage-heat .pill button{font-size:12px;height:25px}\n  .field select,.field select:enabled{width:100%}\n  .dialbox{gap:4px}\n  .dial{width:88px;font-size:11px}\n  .timer,.cycle .timer{font-size:clamp(21px,7.1cqw,30px)}\n  .timer small{margin-right:5px}\n  .dial-time p{font-size:11px}\n  .gauge{width:54px}\n  .legend .fill,.year,.account-title .stamp{flex-basis:100%}\n  .stat{padding:12px}\n  .banner h2{font-size:27px}\n}\n@container tracker (max-width:365px){\n  .gauge{display:none}\n  .head,.scroll{padding-inline:10px}\n  .dial{width:71px}\n  .card{padding:12px}\n  .field select{font-size:11px;padding-inline:8px 20px}\n  .field:has(select:enabled):after{right:9px}\n  .tabs button,.pill button{padding-inline:6px}\n  .stats{grid-template-columns:minmax(0,1fr)}\n  .stat:first-child{grid-column:1}\n  .stat{min-height:136px}\n}\n@container tracker (max-width:285px){\n  .filters{display:flex;flex-direction:column}\n  .dialbox{flex-wrap:wrap}\n  .controls{flex-wrap:wrap}\n  .controls .tabs{flex-basis:100%}\n  .card h2.fill{flex-basis:100%}\n  .brand{font-size:16px}\n}\n@media (forced-colors:active){\n  .dot{fill:CanvasText}\n  .pill button[aria-selected=true]{outline:2px solid}\n  .usage-heat .pill::before{outline:1px solid Highlight;outline-offset:-1px}\n}\n",undefined,function mountOverview(root             , dial                                                         ,
     dispatch                                     , reload                   ) {
-  function el                                       (tag   , cls        , ...items                   ) {
-    const node = document.createElement(tag);
-    node.className = cls;
-    node.append(...items);
-    return node;
-  }
-  const box = (cls        , ...items                   ) => el('div', cls, ...items);
-  const span = (text        , cls = '') => el('span', cls, text);
+  const { el, box, span } = createDom();
   const pad = (n        ) => String(n).padStart(2, '0');
   const date = (d      ) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
   const stamp = (d      ) => date(d).replaceAll('-', '/') + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
@@ -3884,10 +3878,10 @@ function install() {
     read()              { return { task, epoch }; },
     dispose() { window.removeEventListener('message', receive); },
   };
-},"<div class=\"bar\" role=\"group\" aria-label=\"输入框指标\">\n  <button class=\"chip\" data-metric=\"context\"><span></span></button>\n  <button class=\"chip\" data-metric=\"speed\" data-tone=\"healthy\"><span></span></button>\n</div>\n<div class=\"panel\" id=\"powertools-metrics\" role=\"dialog\" aria-labelledby=\"metrics-title\" hidden>\n  <div class=\"header\">\n    <h2 id=\"metrics-title\"></h2>\n    <span class=\"tag\"></span>\n    <button class=\"close\" type=\"button\" aria-label=\"关闭详情\"></button>\n  </div>\n  <div class=\"main\"></div>\n</div>\n");true
+},"<div class=\"bar\" role=\"group\" aria-label=\"输入框指标\">\n  <button class=\"chip\" data-metric=\"context\"><span></span></button>\n  <button class=\"chip\" data-metric=\"speed\" data-tone=\"healthy\"><span></span></button>\n</div>\n<div class=\"panel\" id=\"powertools-metrics\" role=\"dialog\" aria-labelledby=\"metrics-title\" hidden>\n  <div class=\"header\">\n    <h2 id=\"metrics-title\"></h2>\n    <span class=\"tag\"></span>\n    <button class=\"close\" type=\"button\" aria-label=\"关闭详情\"></button>\n  </div>\n  <div class=\"main\"></div>\n</div>\n"); })();true
 }
 function pulse() {
-  const bridge = globalThis.__codexPowertoolsP1;
+  const bridge = globalThis.__codexPowertoolsBridge;
   if (!bridge) return;
   const reading = bridge.sample(), action = reading.tracker?.action;
   if (action==='refresh') {changed=Date.now();version++}
@@ -3902,10 +3896,10 @@ if (!params.has('manual')) {
   install();
   pulse();
   (async () => {
-    const bridge = globalThis.__codexPowertoolsP1;
-    while (bridge && globalThis.__codexPowertoolsP1===bridge) {
+    const bridge = globalThis.__codexPowertoolsBridge;
+    while (bridge && globalThis.__codexPowertoolsBridge===bridge) {
       await bridge.waitForChange();
-      if (globalThis.__codexPowertoolsP1===bridge) pulse();
+      if (globalThis.__codexPowertoolsBridge===bridge) pulse();
     }
   })();
 }

@@ -1,4 +1,4 @@
-// For the temporary, otherwise empty Owl profile from isolated-start.ps1 only.
+// For the temporary, otherwise empty desktop profile from start-isolated-desktop.ps1 only.
 // The editor, portals and files are artificial. No actions on user windows.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -20,77 +20,72 @@ const results: string[] = [];
 const latencyMs: Record<string, number> = {};
 let stage = 'profile';
 
-// Real CLI and change watcher, restricted to copies in the temporary profile.
-async function checkWatcher(root: string, home: string, port: string, revision: () => Promise<unknown>,
-    count: () => Promise<unknown>, draftOkay: () => Promise<unknown>) {
+// Exercise the same host update path with a disposable profile and a pinned endpoint.
+async function checkWatcher(root: string, connection: { home: string; port: number; expectedPath: string },
+    revision: () => Promise<unknown>, count: () => Promise<unknown>, draftOkay: () => Promise<unknown>) {
   stage = 'watch-fixture';
   const files = ['scripts', 'package.json', 'tsconfig.json', 'node_modules/typescript', 'node_modules/@types/node', 'node_modules/undici-types'];
   for (const file of files) await cp(join(project, file), join(root, file), { recursive: true });
-  const env = { ...process.env, CODEX_HOME: home, POWERTOOLS_VERIFIED_PORT: port };
-  const child = (entry: string, op: string) => {
-    const processHandle = spawn(process.execPath, [join(root, 'scripts', entry), op], {
-      cwd: root, env, windowsHide: true, stdio: 'pipe',
-    });
-    let output = '';
-    for (const stream of [processHandle.stdout, processHandle.stderr]) {
-      stream.setEncoding('utf8').on('data', line => { output = (output + line).slice(-8000); });
+  const app = await createAssistant(connection, root);
+  const watcher = spawn(process.execPath, [join(root, 'scripts/publish-local-update.ts'), '--watch'], {
+    cwd: root, env: { ...process.env, CODEX_HOME: connection.home }, windowsHide: true, stdio: 'pipe',
+  });
+  let output = '';
+  for (const stream of [watcher.stdout, watcher.stderr]) {
+    stream.setEncoding('utf8').on('data', line => { output = (output + line).slice(-8000); });
+  }
+  async function seen(text: string) {
+    for (let i = 0; i < 225 && watcher.exitCode === null; i++) {
+      if (output.includes(text)) return;
+      if (text === '已发布' && output.includes('未发布本次变更')) {
+        const failure = output.match(/error TS\d+|[\w-]+\.test\.(?:ts|mjs):\d+/)?.[0];
+        if (failure) stage += '-' + failure;
+        throw new Error('Isolated update failed');
+      }
+      await app.tick();
+      await wait(200);
     }
-    return {
-      processHandle,
-      async seen(text: string) {
-        for (let i = 0; i < 450 && processHandle.exitCode === null; i++) {
-          if (output.includes(text)) return;
-          await wait(100);
-        }
-        throw new Error('Timed out waiting for isolated child');
-      },
-      async finish(graceful: boolean) {
-        if (processHandle.exitCode !== null || processHandle.signalCode) return;
-        const exit = once(processHandle, 'exit');
-        if (graceful) processHandle.stdin.end('\n');
-        else processHandle.kill();
-        const timeout = setTimeout(() => processHandle.kill(), 5000);
-        try { await exit; } finally { clearTimeout(timeout); }
-      },
-    };
-  };
-  const cli = child('legacy-debug-port-cli.ts', 'run');
-  const watcher = child('publish-local-update.ts', '--watch');
+    throw new Error('Timed out waiting for isolated watcher');
+  }
   try {
-    stage = 'cli-ready';
-    await cli.seen('"bound":1');
-    await watcher.seen('正在监视');
+    stage = 'watch-ready';
+    assert.equal((await app.start()).counts.bound, 1);
+    await seen('正在监视');
     assert.equal(await revision(), 'v2');
     stage = 'watch-reject';
     const renderer = join(root, 'src/frontend/shell/desktop-renderer.ts');
     const original = await readFile(renderer, 'utf8');
     await writeFile(renderer, original + '\nconst invalidBuild: string = 1;\n');
-    await watcher.seen('未发布本次变更');
+    await seen('未发布本次变更');
     assert.equal(await revision(), 'v2');
     assert.equal(await count(), 1);
     results.push(stage);
     stage = 'watch-publish-apply';
+    output = '';
     await writeFile(renderer, original.replace("'v2'", "'v3'"));
-    await watcher.seen('已发布');
-    await cli.seen('热更新已生效');
+    await seen('已发布');
+    assert.equal(await app.update(), 'updated');
     assert.equal(await revision(), 'v3');
     assert.equal(await count(), 1);
     assert.equal(await draftOkay(), true);
     results.push(stage);
   } finally {
-    await watcher.finish(false);
-    await cli.finish(true);
+    if (watcher.exitCode === null && !watcher.signalCode) {
+      const exit = once(watcher, 'exit');
+      watcher.kill();
+      await exit;
+    }
+    await app.stop();
   }
-  assert.equal(cli.processHandle.exitCode, 0);
   assert.equal(await count(), 0);
 }
-
 
 async function isolatedCheck() {
   const folder = await realpath(process.argv[2] ?? '');
   assert.match(relative(await realpath(tmpdir()), folder), /^codex-powertools-mount-test-[\da-f]{32}[\\/]profile$/i);
   const [port, expectedPath] = (await readFile(join(folder, 'DevToolsActivePort'), 'utf8')).split(/\r?\n/);
-  assert.match(expectedPath ?? '', /^\/devtools\/browser\/[a-f\d-]+$/i);
+  assert.ok(expectedPath);
+  assert.match(expectedPath, /^\/devtools\/browser\/[a-f\d-]+$/i);
   const root = join(dirname(folder), 'desktop-mount-fixture');
   const home = join(root, 'test-home');
   await mkdir(root);
@@ -164,14 +159,14 @@ import { writeFile } from 'node:fs/promises';
 import { createQuotaSource as original } from '../adapters/app-server/account-source.ts';
 import { readResetSummary } from '../backend/quota/personal-reset.ts';
 export { createUsageReader } from '../adapters/app-server/account-source.ts';
-import type { QuotaSource, QuotaResult } from '../backend/quota/quota-controller.ts';
+import type { QuotaSource, QuotaRead } from '../backend/quota/quota-controller.ts';
 export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?: string): QuotaSource {
   let index = 0;
   const now = ${fixtureNow};
   const week = { minutes: 10080, remaining: 76, resetsAt: now + 302400 };
   const fastWeek = { ...week, remaining: 74 };
   const newMemberWeek = { ...week, remaining: 63 };
-  const responses: QuotaResult[] = [
+  const responses: QuotaRead[] = [
     { state: 'ready', windows: [{ minutes: 300, remaining: 61, resetsAt: now + 3600 }, { ...week, remaining: 35 }] },
     { state: 'ready', windows: [week] },
     { state: 'ready', windows: [{ ...week, remaining: 12 }] }, // delayed old account
@@ -1111,6 +1106,17 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
       }
       assert.fail('No Git state transition');
     }
+    // A tick schedules the guarded folder action, it does not await the filesystem write.
+    async function expectOpened(directory: string) {
+      for (let i = 0; i < 60; i++) {
+        const value = await readFile(opened, 'utf8').catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+        if (value === directory) return;
+        await wait(50);
+      }
+      assert.fail('Expected folder was not opened');
+    }
     const clickGit = (selector: string) => clickFixture(selector, 'git');
     const ready = feature + '?.disabled === false && !' + gitUI('.git-list') + '.hidden';
     const review = '!' + gitUI('.git-summary') + '.hidden';
@@ -1123,7 +1129,7 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     await assert.rejects(readFile(opened));
     await clickGit(gitKey('folder'));
     await assistant.tick();
-    assert.equal(await readFile(opened, 'utf8'), alpha.cwd);
+    await expectOpened(alpha.cwd);
     results.push(stage);
     const nativeTask = (type: 'idle' | 'active') => evaluate('window.dispatchEvent(new MessageEvent("fixture-task-message", ' +
       '{origin:location.origin,source:window,data:' + JSON.stringify({ hostId: 'local', type: 'mcp-notification',
@@ -1226,8 +1232,8 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await count(), 1);
     await clickGit(gitKey('branches'));
     const main = gitUI('[data-git=branch][aria-label="main"]');
-    // Remounting invalidates the previous task state. The new binding
-    // needs its own idle notification before it can offer a switch.
+    // Remounting increments the page revision, invalidating the previous task signal.
+    await untilGit(main + '?.disabled === true');
     await nativeTask('idle');
     await untilGit(main + '?.disabled === false');
     await clickGit(main);
@@ -1321,7 +1327,7 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await evaluate('fixture.git("[data-git=branches]").hidden'), true);
     await clickGit(gitKey('folder'));
     await assistant.tick();
-    assert.equal(await readFile(opened, 'utf8'), bravo.cwd);
+    await expectOpened(bravo.cwd);
     assert.equal(git('branch', '--show-current'), 'feature/search');
     results.push(stage);
 
@@ -1463,7 +1469,7 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     await writeFile(worker, originalWorker);
     await unlink(quotaFixture);
     await writeFile(taskListener, taskSource);
-    await checkWatcher(root, home, String(port), revision, count, draftOkay);
+    await checkWatcher(root, connection, revision, count, draftOkay);
     stage = 'lost-connection-cleanup';
     const transient = await connect(connection.port, expectedPath);
     try {

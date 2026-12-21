@@ -1,12 +1,9 @@
 import { resetStatistics } from './radar-view.ts';
 export { resetStatistics } from './radar-view.ts';
 import type { ResetEvent, RadarView } from '../../contracts/reset-radar.ts';
-export type { ResetEvent, RadarView } from '../../contracts/reset-radar.ts';
 import { ResetSources, RetryLater } from '../../adapters/reset-radar/radar-sources.ts';
 import type { Bulletin, FetchResult } from '../../adapters/reset-radar/radar-sources.ts';
 import type { RadarCache } from '../../adapters/reset-radar/radar-cache.ts';
-
-
 
 type Options = { now?: () => number; fetch?: typeof fetch; onChange?: () => void; cache?: RadarCache };
 type RequestState = {

@@ -1,3 +1,4 @@
+import { createDom } from '../shell/dom.ts';
 import type { QuotaView } from '../../contracts/quota.ts';
 import type { UsageView } from '../../contracts/account-usage.ts';
 import type { LocalBucket, LocalPeriod, LocalSummary, LocalView } from '../../contracts/local-usage.ts';
@@ -5,14 +6,7 @@ import type { LocalBucket, LocalPeriod, LocalSummary, LocalView } from '../../co
 // Serialized into the desktop world. Older hosts can supply daily usage only.
 export function mountOverview(root: HTMLElement, dial: (fraction: number | null, label: string) => HTMLElement,
     dispatch: (action: 'local' | 'usage') => void, reload: HTMLButtonElement) {
-  function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, ...items: (Node | string)[]) {
-    const node = document.createElement(tag);
-    node.className = cls;
-    node.append(...items);
-    return node;
-  }
-  const box = (cls: string, ...items: (Node | string)[]) => el('div', cls, ...items);
-  const span = (text: string, cls = '') => el('span', cls, text);
+  const { el, box, span } = createDom();
   const pad = (n: number) => String(n).padStart(2, '0');
   const date = (d: Date) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
   const stamp = (d: Date) => date(d).replaceAll('-', '/') + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());

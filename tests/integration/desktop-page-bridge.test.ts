@@ -14,8 +14,8 @@ test('opening a folder omits the task epoch while branch checks retain it, inclu
     assert.equal(method, 'Runtime.evaluate');
     const expression = String(params?.expression);
     // Exercise the call sent to the renderer, without installing the UI.
-    const value = expression.startsWith('globalThis.__codexPowertoolsP1.validGit(')
-      ? runInNewContext(expression, { __codexPowertoolsP1: bridge }) : true;
+    const value = expression.startsWith('globalThis.__codexPowertoolsBridge.validGit(')
+      ? runInNewContext(expression, { __codexPowertoolsBridge: bridge }) : true;
     return { result: { value } } as T;
   }).attach('test');
   t.after(() => page.dispose());

@@ -7,7 +7,7 @@ import type { QuotaMonitor } from '../quota/quota-controller.ts';
 import type { QuotaOwner, QuotaStatus } from '../../contracts/quota.ts';
 import { cacheReading } from '../quota/quota-controller.ts';
 import type { ResetRadar } from '../reset-radar/radar-controller.ts';
-import type { TrackerView } from '../../contracts/tracker.ts';
+import type { DashboardView } from '../../contracts/dashboard.ts';
 import type { UsageReader } from '../../contracts/account-usage.ts';
 import { UsageSession } from '../overview/account-usage-session.ts';
 import { LocalSession } from '../overview/local-usage-controller.ts';
@@ -127,7 +127,7 @@ export class Companion {
 
   // Construct both surfaces synchronously after the final metadata check.
   // Never authorize a slot with the worker-wide generation alone.
-  #account(slot: Slot, tracker: Reading['tracker'], sampled?: TrackerView['quota'],
+  #account(slot: Slot, tracker: Reading['tracker'], sampled?: DashboardView['quota'],
       waiting: 'loading' | QuotaStatus = 'identity') {
     const radar = tracker?.open ? this.#radar?.view() : undefined;
     const allowed = !!slot.quotaEligible && this.#allowed(slot);
@@ -138,9 +138,9 @@ export class Companion {
       personalState(waiting);
     this.#usage?.observe(this.#quota?.generation ?? 0);
     this.#local?.observe(this.#quota?.generation ?? 0);
-    let local: Pick<TrackerView, 'local' | 'localRevision'> | undefined =
+    let local: Pick<DashboardView, 'local' | 'localRevision'> | undefined =
       this.#local?.withdrawal(tracker?.localRevision);
-    let workspace: Pick<TrackerView, 'usage' | 'usageRevision'> | undefined =
+    let workspace: Pick<DashboardView, 'usage' | 'usageRevision'> | undefined =
       this.#usage?.withdrawal(tracker?.usageRevision);
     if (tracker?.open && (tracker.page === 'overview' || tracker.action === 'usage' || tracker.action === 'local')) {
       // A recovered CLI identity may restore the quota rings. Usage has no

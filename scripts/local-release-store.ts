@@ -6,11 +6,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const project = fileURLToPath(new URL('../', import.meta.url));
 
-// Match control-desktop-plugin.ps1 so an upgrade can still talk to a running host.
 export function desktopStateDir(root: string) {
-  const current = join(root, '.runtime', 'desktop-host');
-  const legacy = join(root, '.runtime', 'p5');
-  return !existsSync(current) && existsSync(legacy) ? legacy : current;
+  return join(root, '.runtime', 'desktop-host');
 }
 
 const releasePattern = /^[a-f0-9]{64}-[a-f0-9]{8}$/;
@@ -19,17 +16,6 @@ const workerEntry = 'bootstrap/desktop-plugin-worker.ts';
 const runtimeDirectories = new Set(['adapters', 'backend', 'bootstrap', 'contracts', 'frontend']);
 const safeSegment = /^[a-z0-9-]+$/i;
 const runtimeFile = /^[a-z0-9-]+\.(ts|css|html)$/i;
-
-async function hasLayout(dir: string) {
-  try {
-    // A partial new tree must fail validation instead of falling back.
-    await lstat(join(dir, 'bootstrap'));
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw error;
-  }
-}
 
 async function runtimeNames(dir: string, strict: boolean) {
   const names: string[] = [];
@@ -56,14 +42,10 @@ async function runtimeNames(dir: string, strict: boolean) {
 }
 
 async function snapshot(dir: string, strict = false) {
-  const nested = await hasLayout(dir);
-  const entry = nested ? workerEntry : 'worker.ts';
+  const entry = workerEntry;
   const files = new Map<string, Buffer>();
   const hash = createHash('sha256');
-  const names = nested ? await runtimeNames(dir, strict) :
-    (await readdir(dir, { withFileTypes: true }))
-      .filter(item => item.isFile() && /^[a-z0-9-]+\.ts$/i.test(item.name))
-      .map(item => item.name).sort();
+  const names = await runtimeNames(dir, strict);
   if (!names.includes(entry)) throw new Error('Missing entry point');
   for (const name of names) {
     const bytes = await readFile(join(dir, name));
@@ -128,12 +110,10 @@ export function releases(root = project) {
         if (!key) continue;
         const entry = await resolve(key);
         if (!entry) continue;
-        const nested = entry.pathname.endsWith('/' + workerEntry);
-        const pipe = nested ? '../adapters/desktop/worker-pipe-client.ts' : 'pipe-client.ts';
-        if (!requirePipe || existsSync(new URL(pipe, entry))) return { entry, request: key };
+        if (!requirePipe || existsSync(new URL('../adapters/desktop/worker-pipe-client.ts', entry))) return { entry, request: key };
       }
       if (requirePipe) throw new Error('Publish a compatible build before using the private launcher');
-      return { entry: pathToFileURL(join(source, await hasLayout(source) ? workerEntry : 'worker.ts')), request: null };
+      return { entry: pathToFileURL(join(source, workerEntry)), request: null };
     },
   };
 }

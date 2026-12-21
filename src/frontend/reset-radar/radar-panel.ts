@@ -1,90 +1,22 @@
-import type { TrackerAction, TrackerView } from '../../contracts/tracker.ts';
-export type { TrackerAction, TrackerView } from '../../contracts/tracker.ts';
+import { createDom } from '../shell/dom.ts';
+import type { dashboardControls } from '../shell/dashboard-controls.ts';
+import type { DashboardAction, DashboardView } from '../../contracts/dashboard.ts';
 import type { describeQuota } from '../quota/quota-display.ts';
 import type { QuotaView } from '../../contracts/quota.ts';
 import type { PersonalPreview, PersonalResetView } from '../../contracts/personal-reset.ts';
 import type { RadarView, ResetEvent } from '../../contracts/reset-radar.ts';
 
-import type { UsageView } from '../../contracts/account-usage.ts';
-import type { LocalView } from '../../contracts/local-usage.ts';
-import type { mountOverview } from '../overview/usage-overview.ts';
 
-
-
-// Serialized into the same isolated world as mountMetrics. All external text
-// is inert textContent. Source links are fixed or rebuilt by the worker.
-export function mountTracker(root: HTMLElement, css: string, describe: typeof describeQuota,
-    dispatch: (action: TrackerAction) => void, overviewMount: typeof mountOverview,
-    changed: () => void) {
-  function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', ...children: (Node | string)[]) {
-    const node = document.createElement(tag);
-    if (cls) node.className = cls;
-    node.append(...children);
-    return node;
-  }
-  const box = (cls: string, ...children: (Node | string)[]) => el('div', cls, ...children);
-  const span = (text: string, cls = '') => el('span', cls, text);
-  const paths = {
-    back: 'm14 5-7 7 7 7', next: 'm10 5 7 7-7 7',
-    logo: 'M3 5h9m5 0h4M3 12h4m5 0h9M3 19h10m5 0h3M16 2v6M8 9v6M14 16v6',
-    refresh: 'M3 10a9.2 9.2 0 0 1 15.5-4.5L21 8M21 3v5h-5 M21 14a9.2 9.2 0 0 1-15.5 4.5L3 16M3 21v-5h5',
-    clock: 'M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9 M12 7v5l3 2',
-    card: 'M5 5h14q3 0 3 3v8q0 3-3 3H5q-3 0-3-3V8q0-3 3-3 M2 10h20M6 15h4',
-    external: 'M6 18 18 6M7 6h11v11',
-  };
-  function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>) {
-    const item = document.createElementNS('http://www.w3.org/2000/svg', tag);
-    for (const [name, value] of Object.entries(attrs)) item.setAttribute(name, String(value));
-    return item;
-  }
-  function icon(name: keyof typeof paths) {
-    const symbol = svg('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor',
-      'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
-    symbol.append(svg('path', { d: paths[name] }));
-    return symbol;
-  }
+export function mountRadar(describe: typeof describeQuota, dispatch: (action: DashboardAction) => void,
+    controls: ReturnType<typeof dashboardControls>) {
+  const { el, box, span, svg } = createDom();
+  const { icon, dial, button, roundButton } = controls;
   function dot(fill: string, square = false) {
     const mark = svg('svg', { class: 'dot', width: 8, height: 8, fill, 'aria-hidden': 'true' });
     mark.append(square ? svg('rect', { width: 8, height: 8, rx: 2 }) : svg('circle', { cx: 4, cy: 4, r: 4 }));
     return mark;
   }
   const eventColor = { regular: 'var(--auto)', banked: 'var(--banked)', unknown: 'var(--unknown)' };
-  function dial(fraction: number | null, label: string) {
-    const face = svg('svg', { viewBox: '0 0 124 124', fill: 'none', role: 'img' });
-    const polar = (r: number, n: number) => {
-      const angle = (135 + n * 270) * Math.PI / 180;
-      return { x: 62 + r * Math.cos(angle), y: 62 + r * Math.sin(angle) };
-    };
-    function arc(n: number, color: string) {
-      const a = polar(52, 0), b = polar(52, n);
-      face.append(svg('path', { d: 'M' + a.x + ' ' + a.y + ' A52 52 0 ' + (n > 2 / 3 ? 1 : 0) +
-        ' 1 ' + b.x + ' ' + b.y, stroke: color, 'stroke-width': 3.5, 'stroke-linecap': 'round' }));
-    }
-    arc(1, 'var(--line)');
-    for (let i = 0; i <= 36; i++) {
-      const a = polar(48, i / 36), b = polar(i % 6 ? 46 : 42, i / 36);
-      face.append(svg('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: 'currentColor', opacity: i % 6 ? .19 : .42 }));
-    }
-    if (fraction != null) {
-      const t = Math.min(1, Math.max(0, fraction));
-      arc(t, 'var(--accent)');
-      const p = polar(52, t);
-      face.append(svg('circle', { cx: p.x, cy: p.y, r: 9, fill: 'var(--glow)' }),
-        svg('circle', { cx: p.x, cy: p.y, r: 5, fill: 'var(--accent)', stroke: 'var(--paper)' }));
-    }
-    const value = svg('text', { x: 62, y: 68, 'text-anchor': 'middle' });
-    value.textContent = fraction == null ? '—' : Math.round(fraction * 100) + '%';
-    face.setAttribute('aria-label', label + ' ' + value.textContent);
-    face.append(value);
-    return box('dial', face, label);
-  }
-  function button(text: string, cls: string, click?: () => void, glyph?: keyof typeof paths) {
-    const node = el('button', cls, text);
-    node.type = 'button';
-    if (glyph) node.prepend(icon(glyph));
-    if (click) node.onclick = e => { if (e.isTrusted) click(); };
-    return node;
-  }
   function link(label: string, url: string) {
     const node = el('a', '', label, icon('external'));
     node.href = url;
@@ -123,30 +55,14 @@ export function mountTracker(root: HTMLElement, css: string, describe: typeof de
   let radar: RadarView | undefined, personal: PersonalResetView | undefined;
   let saved: PersonalPreview | undefined;
   let quota: QuotaView = { state: 'loading' };
-  let timer: number | undefined, year = new Date().getFullYear(), selected = '', limit = 3, announcements = 3;
+  let year = new Date().getFullYear(), selected = '', limit = 3, announcements = 3;
   let lastAccount = '', lastHero = '', lastStatus = '', lastManual = -Infinity, lastSync = -Infinity;
-  let page: 'overview' | 'radar' = 'overview';
-  let overview: ReturnType<typeof mountOverview> | undefined;
-  let usageRevision: number | undefined;
-  let localRevision: number | undefined, supportsLocal = false;
-  function roundButton(name: string, click: () => void) {
-    const btn = button('', 'border round', click, 'refresh');
-    btn.setAttribute('aria-label', name);
-    btn.title = name;
-    return btn;
-  }
   const sync = roundButton('同步雷达', () => {
     lastSync = Date.now();
     dispatch('refresh');
     tick();
   });
   sync.title = '按数据源缓存周期同步，最快每分钟一次';
-  const reload = roundButton('刷新本机统计', () => overview?.reload());
-  const tabs = box('pill tabs');
-  tabs.setAttribute('role', 'tablist');
-  tabs.setAttribute('aria-label', 'Powertools 视图');
-  const toolbar = box('toolbar', box('brand', box('tile', icon('logo')), 'Powertools'),
-    box('controls', tabs, reload, sync));
   const verify = button('核验账号', 'border', () => {
     lastManual = Date.now();
     dispatch('verify');
@@ -160,45 +76,7 @@ export function mountTracker(root: HTMLElement, css: string, describe: typeof de
   const evidence = span('', 'evidence');
   const history = el('section', 'card history'), timeline = el('section', 'card timeline');
   const account = box('card account', box('row account-title', el('h2', '', '我的账号'), evidence, checked, verify), profile);
-  const blue = box('overview'), green = box('radar', cacheError, error, hero, stats, history, timeline, account);
-  const scroll = box('scroll', box('content', blue, green));
-  const views = { overview: blue, radar: green };
-  for (const key of ['overview', 'radar'] as const) {
-    const tab = button(key === 'overview' ? '概览' : '重置雷达', '', () => switchPage(key));
-    const pane = views[key];
-    pane.id = 'pt-' + key;
-    tab.id = pane.id + '-tab';
-    pane.setAttribute('role', 'tabpanel');
-    pane.setAttribute('aria-labelledby', tab.id);
-    tab.setAttribute('role', 'tab');
-    tab.setAttribute('aria-controls', pane.id);
-    tabs.append(tab);
-  }
-  tabs.onkeydown = event => {
-    if (!event.isTrusted || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const first = event.key === 'Home' || (event.key !== 'End' && page === 'radar');
-    switchPage(first ? 'overview' : 'radar');
-    tabs.querySelector<HTMLElement>('[aria-selected=true]')?.focus();
-  };
-  function switchPage(next: typeof page, opening = false) {
-    if (!opening && page === next) return;
-    page = next;
-    root.dataset.page = page;
-    blue.hidden = reload.hidden = page !== 'overview';
-    green.hidden = sync.hidden = page !== 'radar';
-    for (const tab of tabs.querySelectorAll('button')) {
-      const active = tab.getAttribute('aria-controls') === views[page].id;
-      tab.setAttribute('aria-selected', String(active));
-      tab.tabIndex = active ? 0 : -1;
-    }
-    if (page === 'radar' && !hero.childElementCount) renderPublic();
-    if (page === 'overview') overview?.update(quota);
-    tick();
-    scroll.scrollTop = 0;
-    if (!opening) changed();
-  }
-  root.append(el('style', '', css), box('head', toolbar), scroll);
+  const pane = box('radar', cacheError, error, hero, stats, history, timeline, account);
 
   let countdown: HTMLElement | undefined;
   function renderHero(now: number) {
@@ -524,10 +402,6 @@ export function mountTracker(root: HTMLElement, css: string, describe: typeof de
   let lastStats = '';
   function tick() {
     const now = Date.now();
-    if (page === 'overview') {
-      overview?.tick(new Date(now));
-      return;
-    }
     renderHero(now);
     renderProfile(now);
     verify.disabled = now - lastManual < 2500;
@@ -545,51 +419,34 @@ export function mountTracker(root: HTMLElement, css: string, describe: typeof de
       renderStats(radar, now);
     }
   }
-  function remember(next?: PersonalPreview) {
-    saved = next;
-    if (!next && timer != null) personal = undefined;
-  }
-  function clearAccount() {
-    saved = undefined;
+  function clearAccount(visible: boolean) {
+    saved = personal = undefined;
     quota = { state: 'loading' };
-    personal = undefined;
     lastManual = -Infinity;
-    usageRevision = undefined;
-    localRevision = undefined;
-    overview?.update(quota, { state: 'identity' }, supportsLocal ? { state: 'identity' } : undefined);
-    if (timer != null) renderProfile(Date.now());
+    if (visible) renderProfile(Date.now());
     else {
       profile.replaceChildren();
       checked.textContent = evidence.textContent = lastAccount = '';
     }
   }
-  function toggle(open: boolean) {
-    window.clearInterval(timer);
-    timer = undefined;
-    if (!open) {
-      const summary = saved;
-      overview = undefined;
-      blue.replaceChildren();
-      clearAccount();
-      saved = summary;
-      // No detached copy of the account UI or credit details.
-      lastHero = lastStatus = lastStats = '';
-      countdown = undefined;
-      history.replaceChildren();
-      timeline.replaceChildren();
-      stats.replaceChildren();
-      hero.replaceChildren();
-      return;
-    }
+  function close() {
+    const summary = saved;
+    clearAccount(false);
+    saved = summary;
+    lastHero = lastStatus = lastStats = '';
+    countdown = undefined;
+    history.replaceChildren();
+    timeline.replaceChildren();
+    stats.replaceChildren();
+    hero.replaceChildren();
+  }
+  function open() {
     selected = '';
     postKind = 'all';
     limit = announcements = 3;
     year = new Date().getFullYear();
     quota = { state: 'loading' };
     personal = saved && { ...saved, credits: [], details: 'missing', recovered: [], countChange: null };
-    overview = overviewMount(blue, dial, dispatch, reload);
-    switchPage('overview', true);
-    timer = window.setInterval(tick, 1000);
   }
   function renderPublic(previous?: RadarView) {
     stats.hidden = history.hidden = timeline.hidden = !radar;
@@ -599,34 +456,22 @@ export function mountTracker(root: HTMLElement, css: string, describe: typeof de
     if (newHistory || JSON.stringify([previous?.scheduled, previous?.announcement]) !==
         JSON.stringify([radar.scheduled, radar.announcement])) renderTimeline(radar);
   }
-  function preload(next: RadarView) {
-    if (!radar || next.revision > radar.revision) {
-      const previous = radar;
-      radar = next;
-      if (timer != null && (page === 'radar' || hero.childElementCount)) renderPublic(previous);
-    }
-    if (timer != null) tick();
+  function preload(next: RadarView, visible: boolean) {
+    if (radar && next.revision <= radar.revision) return;
+    const previous = radar;
+    radar = next;
+    if (visible || hero.childElementCount) renderPublic(previous);
   }
-  function update(view: TrackerView) {
-    if (timer == null) return;
-    personal = view.personal;
-    quota = view.quota;
-    let usage: UsageView | undefined, local: LocalView | undefined;
-    if (view.local && (view.localRevision === undefined || localRevision === undefined || view.localRevision > localRevision)) {
-      supportsLocal = true;
-      localRevision = view.localRevision;
-      local = view.local;
-    }
-    if (view.usage && (view.usageRevision === undefined || usageRevision === undefined || view.usageRevision > usageRevision)) {
-      usageRevision = view.usageRevision;
-      usage = view.usage;
-    }
-    if (usage || local || page === 'overview') overview?.update(quota, usage, local);
-    if (view.radar) preload(view.radar);
-    else tick();
-  }
-  return { update, toggle, clearAccount, remember, preload, revision: () => radar?.revision,
-    page: () => page,
-    usageRevision: () => usageRevision, localRevision: () => localRevision,
-    dispose() { window.clearInterval(timer); root.replaceChildren(); } };
+  return {
+    pane, sync, tick, open, close, clearAccount, preload, revision: () => radar?.revision,
+    show() { if (!hero.childElementCount) renderPublic(); },
+    remember(next?: PersonalPreview) {
+      saved = next;
+      if (!next) personal = undefined;
+    },
+    update(view: DashboardView) {
+      personal = view.personal;
+      quota = view.quota;
+    },
+  };
 }

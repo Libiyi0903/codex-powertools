@@ -3,12 +3,13 @@
 function Get-PowertoolsLoginSpec {
     $folder=[Environment]::GetFolderPath('Startup')
     if (!$folder -or !(Test-Path -LiteralPath $folder -PathType Container)) { throw '无法定位本用户的启动文件夹。' }
+    $legacy=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'legacy-desktop.json') -Encoding UTF8 -Raw | ConvertFrom-Json
     $command='-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File "{0}" -Action Follow'
     return @{
         file=(Join-Path $folder 'Codex Powertools.lnk')
         target=(Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
         arguments=($command -f (Join-Path $PSScriptRoot 'control-desktop-plugin.ps1'))
-        legacyArguments=($command -f (Join-Path $PSScriptRoot 'p5.ps1'))
+        legacyArguments=($command -f (Join-Path $PSScriptRoot $legacy.loginScript))
         directory=(Split-Path -Parent $PSScriptRoot)
         description='Codex Powertools · 跟随 ChatGPT 启动，缺少连接时自动重开一次'
     }
@@ -85,7 +86,9 @@ function Get-PowertoolsFollowStatus {
     }
     $last=$null
     try {
-        $record=[IO.File]::ReadAllText((Join-Path $desktopStateDir 'follow.json')) | ConvertFrom-Json
+        $followPath=Join-Path $desktopStateDir 'follow.json'
+        if (!(Test-Path -LiteralPath $followPath)) { $followPath=Join-Path $legacyStateDir 'follow.json' }
+        $record=[IO.File]::ReadAllText($followPath) | ConvertFrom-Json
         if ($record.result -in 'waiting','existing','managed','checking','repaired','arguments','unsafe','changed',
             'unready','not-closed','launch-failed','cooldown','busy','stopped','failed') { $last=$record.result }
     } catch {}

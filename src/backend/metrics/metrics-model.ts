@@ -1,6 +1,6 @@
+import { usageCount } from '../../contracts/usage-count.ts';
 import { portions } from './metrics-view.ts';
 import type { Metrics, Portions, Trend, Usage } from '../../contracts/metrics.ts';
-export type { Trend, Metrics, MetricsView } from '../../contracts/metrics.ts';
 // All input is untrusted JSONL. Keep only counters and the few identifiers
 // needed to pair events. Never retain messages, tool results or raw records.
 type Row = Record<string, unknown>;
@@ -10,12 +10,8 @@ const emptyPortions = {
 };
 type UsageRecord = { usage: Usage; weights: Portions; identified: boolean };
 
-
 function object(value: unknown): Row | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Row : null;
-}
-function natural(value: unknown): NumberOrNull {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 function identifier(value: unknown) {
   return typeof value === 'string' && value.length <= 160 && value.trim() ? value : null;
@@ -23,10 +19,10 @@ function identifier(value: unknown) {
 function usage(raw: unknown): Usage | null {
   const value = object(raw);
   if (!value) return null;
-  const input = natural(value.input_tokens);
-  const cached = natural(value.cached_input_tokens);
-  const output = natural(value.output_tokens);
-  const total = natural(value.total_tokens);
+  const input = usageCount(value.input_tokens);
+  const cached = usageCount(value.cached_input_tokens);
+  const output = usageCount(value.output_tokens);
+  const total = usageCount(value.total_tokens);
   if (input === null && output === null && total === null) return null;
   return { input, cached: input !== null && cached !== null && cached <= input ? cached : null, output, total };
 }
@@ -190,7 +186,7 @@ export class MetricAccumulator {
   // Completion order can differ from start order. Maintain the union of
   // measured command intervals, including late intervals bridging two runs.
   #onCommand(p: Row) {
-    let start = natural(p.started_at_ms), end = natural(p.completed_at_ms);
+    let start = usageCount(p.started_at_ms), end = usageCount(p.completed_at_ms);
     if (start === null || end === null || end < start) return;
     const ranges = this.#commandRanges;
     let first = ranges.length;
@@ -248,8 +244,8 @@ export class MetricAccumulator {
   }
 
   #onMessage(p: Row) {
-    const start = natural(p.started_at_ms), end = natural(p.completed_at_ms);
-    const count = natural(p.content_token_count);
+    const start = usageCount(p.started_at_ms), end = usageCount(p.completed_at_ms);
+    const count = usageCount(p.content_token_count);
     if (!this.#hasText) {
       this.#hasText = true;
       if (this.#userMs !== null && start !== null && start >= this.#userMs) this.#turnFirstMs = start - this.#userMs;
@@ -315,7 +311,7 @@ export class MetricAccumulator {
         this.#turnId = turn;
         this.#beforeOutput = null;
         this.#record = null;
-        this.#window = natural(p.model_context_window) || this.#window;
+        this.#window = usageCount(p.model_context_window) || this.#window;
         this.#hasText = false;
         this.#userMs = null;
         this.#turnFirstMs = null;
@@ -324,7 +320,7 @@ export class MetricAccumulator {
         if (otherTurn) return;
         const info = object(p.info);
         if (!info) return; // a limits-only event carries no usage
-        this.#window = natural(info.model_context_window) || this.#window;
+        this.#window = usageCount(info.model_context_window) || this.#window;
         const latest = usage(info.last_token_usage);
         const total = usage(info.total_token_usage);
         if (latest) {
@@ -337,7 +333,7 @@ export class MetricAccumulator {
       } else if (p.type === 'task_complete') {
         if (turn && !this.#remember('done:' + turn)) return;
         this.#turns++;
-        this.#firstTokenMs = natural(p.time_to_first_token_ms);
+        this.#firstTokenMs = usageCount(p.time_to_first_token_ms);
         if (this.#firstTokenMs !== null) {
           this.#firstTokenSum += this.#firstTokenMs;
           this.#firstTokenSamples++;
@@ -363,7 +359,7 @@ export class MetricAccumulator {
           this.#steps++;
         }
         if (item.type === 'UserMessage' && this.#userMs === null && !this.#hasText) {
-          this.#userMs = natural(p.completed_at_ms) ?? natural(p.started_at_ms);
+          this.#userMs = usageCount(p.completed_at_ms) ?? usageCount(p.started_at_ms);
         } else if (item.type === 'AgentMessage') {
           this.#onMessage(p);
         } else if (item.type === 'CommandExecution') {

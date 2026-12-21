@@ -15,6 +15,8 @@ import { radarCache } from '../adapters/reset-radar/radar-cache.ts';
 // module graph, including dependencies, without reloading the client page.
 const parent = parentPort;
 if (!parent) throw new Error('Worker entry only');
+// Only isolated desktop tests have both a temporary home and a pinned browser endpoint.
+if (!workerData.channel && (!workerData.home || !workerData.expectedPath)) throw new Error('Private pipe required');
 const link = workerData.channel ? pipeClient(workerData.channel) : await connect(workerData.port, workerData.expectedPath);
 let running: Companion | undefined;
 let radar: ResetRadar | undefined;

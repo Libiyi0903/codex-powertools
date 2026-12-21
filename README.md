@@ -171,6 +171,8 @@ npm.cmd run update
 
 只有 `git pull` 会下载仓库更新。`npm.cmd run update` 和双击 `scripts\launchers\Publish-LocalUpdate.cmd` 都只发布本地代码。用 `npm.cmd run status` 核对运行中的插件版本。
 
+当前版本只加载分目录发布的插件，升级时请务必执行上面的本地发布命令。已连接的旧宿主会继续使用原运行目录，下次正常启动时会自动切换到 `.runtime/desktop-host`。日常启动请使用 `Start-DesktopPlugin.cmd`，旧调试端口启动器已移除。
+
 从旧版升级时，如果已开启自动挂载，请在下次登录 Windows 前双击一次 [`Enable-DesktopAutoFollow.cmd`](scripts/launchers/Enable-DesktopAutoFollow.cmd)，更新登录项的脚本路径。自建的旧快捷方式请改指向 [`scripts/launchers/`](scripts/launchers/) 下的同用途脚本。启动器或宿主有改动时，等任务结束并保存草稿，从托盘完全退出后再启动。
 
 ### 2、管理本地热更新

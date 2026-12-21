@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Companion } from '../../src/backend/session/session-binding-controller.ts';
-import type { Page } from '../../src/adapters/desktop/desktop-page-bridge.ts';
-import type { Presentation, Reading } from '../../src/frontend/shell/desktop-renderer.ts';
+import type { Page, Presentation, Reading } from '../../src/contracts/desktop-bridge.ts';
 import { resolveThread } from '../../src/adapters/local-session/thread-index.ts';
 import type { Resolution } from '../../src/adapters/local-session/thread-index.ts';
 import { localEndpoint } from '../../src/adapters/desktop/desktop-debug-transport.ts';
@@ -10,7 +9,7 @@ import { makeSession, tempdir, threadA, threadB } from '../fixtures/metrics-fixt
 import { appendFile } from 'node:fs/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { makeRepo } from '../fixtures/git-fixtures.ts';
-import type { GitAction } from '../../src/backend/git/git-controller.ts';
+import type { GitAction } from '../../src/contracts/git.ts';
 import { QuotaService } from '../../src/backend/quota/quota-controller.ts';
 
 const owner = { binding: 'workspace', member: 'user' };

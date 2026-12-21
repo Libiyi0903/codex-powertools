@@ -13,14 +13,10 @@ if ($Action -eq 'AutoOff') {
     Disable-PowertoolsFollow
     return
 }
-# 与 local-release-store.ts 保持一致，升级时继续使用旧宿主的状态和命令目录。
+# 新宿主只写正式目录。已连接的旧宿主继续持有原互斥体，退出后不再读旧命令。
+$legacyDesktop=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'legacy-desktop.json') -Encoding UTF8 -Raw | ConvertFrom-Json
 $desktopStateDir=Join-Path $root '.runtime\desktop-host'
-$legacyStateDir=Join-Path $root '.runtime\p5'
-if (!(Test-Path -LiteralPath $desktopStateDir) -and (Test-Path -LiteralPath $legacyStateDir)) {
-    $desktopStateDir=$legacyStateDir
-}
-$statePath=Join-Path $desktopStateDir 'state.json'
-$commandPath=Join-Path $desktopStateDir 'command.json'
+$legacyStateDir=Join-Path (Join-Path $root '.runtime') $legacyDesktop.stateDirectory
 $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
 $package=@(Get-AppxPackage -Name OpenAI.Codex)
 if ($package.Count -ne 1 -or $package[0].PackageFamilyName -ne 'OpenAI.Codex_2p2nqsd0c76g0') { throw '未找到唯一的当前用户 Codex 安装包。' }
@@ -31,8 +27,7 @@ $hostEntry=Join-Path $PSScriptRoot 'desktop-plugin-host.ts'
 $node=(Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 $version=if ($node) { & $node --version }
 $nodeReady=$version -match '^v(\d+)\.' -and [int]$Matches[1] -ge 24
-# 与旧版共用互斥体，避免两个宿主同时启动。
-$lockName='Local\CodexPowertoolsP1'
+$lockName='Local\CodexPowertoolsDesktopHost'
 
 function Get-PowertoolsClients {
     Get-CimInstance -ClassName Win32_Process -Filter "Name='ChatGPT.exe'" | Where-Object {
@@ -41,11 +36,18 @@ function Get-PowertoolsClients {
 }
 
 function Read-PowertoolsState {
+    $statePath=Join-Path (Get-PowertoolsHostDirectory) 'state.json'
     try { return [IO.File]::ReadAllText($statePath) | ConvertFrom-Json } catch { return $null }
 }
 
-function Test-PowertoolsHost {
-    $mutex=[Threading.Mutex]::new($false,$lockName)
+function Get-PowertoolsHostDirectory {
+    if (Test-PowertoolsHost $legacyDesktop.hostMutex) { return $legacyStateDir }
+    return $desktopStateDir
+}
+
+function Test-PowertoolsHost([string]$Name) {
+    $mutex=$null
+    if (![Threading.Mutex]::TryOpenExisting($Name,[ref]$mutex)) { return $false }
     $own=$false
     try {
         try { $own=$mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $own=$true }
@@ -73,7 +75,7 @@ function Get-PowertoolsMountReason($counts) {
 
 function Get-PowertoolsStatus([switch]$Report) {
     $clients=@(Get-PowertoolsClients)
-    $active=Test-PowertoolsHost
+    $active=(Test-PowertoolsHost $lockName) -or (Test-PowertoolsHost $legacyDesktop.hostMutex)
     $data=Read-PowertoolsState
     $recent=$active -and (Test-PowertoolsLiveState $data)
     $piped=@($clients | Where-Object {
@@ -214,6 +216,7 @@ if ($Action -in 'Pause','Resume','Stop') {
         Write-Host '未连接私有管道助手，没有更改当前窗口。'; exit 2
     }
     $command=@{ run=$data.run; action=$Action.ToLowerInvariant() } | ConvertTo-Json -Compress
+    $commandPath=Join-Path (Get-PowertoolsHostDirectory) 'command.json'
     [IO.File]::WriteAllText($commandPath,$command,[Text.UTF8Encoding]::new($false))
     $goal=@{Pause='paused';Resume='connected';Stop='stopped'}[$Action]
     for ($i=0;$i -lt 60;$i++) {
@@ -260,7 +263,7 @@ $mutex=[Threading.Mutex]::new($false,$lockName)
 $own=$false
 try {
     try { $own=$mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $own=$true }
-    if (!$own -or @(Get-PowertoolsClients).Count) { exit 2 }
+    if (!$own -or (Test-PowertoolsHost $legacyDesktop.hostMutex) -or @(Get-PowertoolsClients).Count) { exit 2 }
     $code=2
     if ($nodeReady -and (Test-Path -LiteralPath $hostEntry -PathType Leaf)) {
         $env:POWERTOOLS_CODEX_CLI=Join-Path $package.InstallLocation 'app\resources\codex.exe'

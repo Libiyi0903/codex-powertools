@@ -1,5 +1,4 @@
 import type { Reading, Presentation, RenderResult } from '../../contracts/desktop-bridge.ts';
-export type { Reading, Presentation, RenderResult } from '../../contracts/desktop-bridge.ts';
 import type { MetricsView } from '../../contracts/metrics.ts';
 import type { mountMetrics } from '../metrics/metrics-panel.ts';
 import type { positionMetrics, overlapsNative } from './composer-toolbar-placement.ts';
@@ -10,13 +9,12 @@ import type { describeQuota } from '../quota/quota-display.ts';
 import type { GitAction } from '../../contracts/git.ts';
 import type { mountGit } from '../git/branch-menu.ts';
 import type { mountNavigation } from './sidebar-navigation.ts';
-import type { mountTracker } from '../reset-radar/reset-tracker.ts';
-import type { TrackerAction } from '../../contracts/tracker.ts';
+import type { mountDashboard } from './dashboard.ts';
+import type { DashboardAction } from '../../contracts/dashboard.ts';
 import type { RadarView } from '../../contracts/reset-radar.ts';
 import type { TaskReading } from '../../contracts/desktop-task.ts';
 import type { watchDesktopTask } from './desktop-task-observer.ts';
 import type { mountOverview } from '../overview/usage-overview.ts';
-
 
 type Bridge = {
   sample: () => Reading;
@@ -30,11 +28,10 @@ type Bridge = {
 export function installBridge(leaseMs: number, mount: typeof mountMetrics, place: typeof positionMetrics, css: string,
     createQuota: typeof createQuotaUI, describe: typeof describeQuota, gitMount: typeof mountGit, gitCSS: string,
     overlap: typeof overlapsNative, watchQuota: typeof watchDesktopQuota, bindingSalt?: string,
-    navigationMount?: typeof mountNavigation, trackerMount?: typeof mountTracker, trackerCSS = '',
+    navigationMount?: typeof mountNavigation, dashboardMount?: typeof mountDashboard, dashboardCSS = '',
     initialRadar?: RadarView, overviewMount?: typeof mountOverview, watchTask?: typeof watchDesktopTask, metricsTemplate = ''): void {
-  // 挂载标记 p1 与页面桥接句柄沿用旧版值：旧快照回退到同一桌面时，新旧代码需互相清理。
-  const scope = globalThis as typeof globalThis & { __codexPowertoolsP1?: Bridge };
-  scope.__codexPowertoolsP1?.dispose();
+  const scope = globalThis as typeof globalThis & { __codexPowertoolsBridge?: Bridge };
+  scope.__codexPowertoolsBridge?.dispose();
   const rootSelector = '[data-codex-composer-root]';
   const editorSelector = '[contenteditable="true"][data-codex-composer],.ProseMirror[contenteditable="true"],[contenteditable="true"][role="textbox"]';
   const idAttribute = 'data-above-composer-conversation-id';
@@ -47,7 +44,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
   const turnAttribute = 'data-content-search-turn-key';
   const timelineSelector = '[data-app-action-timeline-scroll]';
   const threadIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-  const markerSelector = '[data-codex-powertools="p1"]';
+  const markerSelector = '[data-codex-powertools="metrics"]';
   let reading: Reading = { state: 'no-composer', revision: 0, threadId: null };
   let owner: HTMLElement | null = null;
   let editor: HTMLElement | null = null;
@@ -63,8 +60,8 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
   let shownMetrics: MetricsView | undefined;
   let shownQuota: QuotaView = { state: 'loading' };
   let navigation: ReturnType<typeof mountNavigation> | undefined;
-  let tracker: ReturnType<typeof mountTracker> | undefined;
-  const trackerActions: TrackerAction[] = [];
+  let tracker: ReturnType<typeof mountDashboard> | undefined;
+  const trackerActions: DashboardAction[] = [];
   let serial = 0;
   let suppressedRevision = -1;
   let pendingChange = false;
@@ -216,7 +213,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
         copy.remove();
       }
       marker = document.createElement('span');
-      marker.dataset.codexPowertools = 'p1';
+      marker.dataset.codexPowertools = 'metrics';
       widget = mount(marker, css, createQuota, describe, () => { refreshQuota = true; notify(); }, metricsTemplate);
       owner.appendChild(marker);
       widget.update(undefined, shownQuota);
@@ -354,7 +351,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     removeEventListener('codex-powertools-usage-changed', notify);
     cancelAnimationFrame(frame);
     clear();
-    delete scope.__codexPowertoolsP1;
+    delete scope.__codexPowertoolsBridge;
   }
   function accountView(view: QuotaView, canMirror?: boolean): QuotaView {
     if (view.state === 'ready' && view.fromCache) return account.local(view);
@@ -429,7 +426,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
   // Only remove our own marker on a new connection, never native controls.
   for (const old of document.querySelectorAll(rootSelector + ' > ' + markerSelector)) old.remove();
   for (const old of document.querySelectorAll(rootSelector + ' > [data-codex-powertools-git]')) old.remove();
-  if (navigationMount && trackerMount && overviewMount) {
+  if (navigationMount && dashboardMount && overviewMount) {
     navigation = navigationMount(open => {
       if (stopped) return;
       serial++;
@@ -447,13 +444,13 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
       notify();
       schedule();
     }, schedule);
-    tracker = trackerMount(navigation.root, trackerCSS, describe, action => {
+    tracker = dashboardMount(navigation.root, dashboardCSS, describe, action => {
       if (!trackerActions.includes(action)) trackerActions.push(action);
       notify();
     }, overviewMount, notify);
     if (initialRadar) tracker.preload(initialRadar);
   }
-  scope.__codexPowertoolsP1 = {
+  scope.__codexPowertoolsBridge = {
     waitForChange,
     sample() {
       if (stopped) return { state: 'no-composer', revision: reading.revision, threadId: null };

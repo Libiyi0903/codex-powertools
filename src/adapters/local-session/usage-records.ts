@@ -1,3 +1,4 @@
+import { isUsageCount } from '../../contracts/usage-count.ts';
 import { closeSync, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { createZstdDecompress } from 'node:zlib';
 import { pipeline } from 'node:stream/promises';
@@ -19,9 +20,6 @@ const lineLimit = 16 * 1024 * 1024;
 const chunkSize = 256 * 1024;
 function id(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 192 && !/\s/.test(value);
-}
-function natural(n: unknown): n is number {
-  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
 }
 function object(x: unknown) {
   return x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : undefined;
@@ -94,7 +92,7 @@ function parser(thread: string, creator: Creator) {
     }
     const u = object(p.usage);
     if (!id(p.turn_id) || !u ||
-        !natural(u.input_tokens) || !natural(u.output_tokens) || !natural(u.cached_input_tokens) ||
+        !isUsageCount(u.input_tokens) || !isUsageCount(u.output_tokens) || !isUsageCount(u.cached_input_tokens) ||
         u.cached_input_tokens > u.input_tokens || !Number.isSafeInteger(u.input_tokens + u.output_tokens) ||
         (u.total_tokens != null && u.total_tokens !== u.input_tokens + u.output_tokens)) {
       data.invalidUsage.push({ id: p.response_id, at, endByte });
@@ -102,7 +100,7 @@ function parser(thread: string, creator: Creator) {
     }
     data.rows.push({ id: p.response_id, turn: p.turn_id, at, endByte, model: modelName(p.model), child,
       input: u.input_tokens, cache: u.cached_input_tokens, output: u.output_tokens,
-      writes: natural(u.cache_write_input_tokens) ? u.cache_write_input_tokens : null });
+      writes: isUsageCount(u.cache_write_input_tokens) ? u.cache_write_input_tokens : null });
   }
   let pieces: Buffer[] = [], length = 0;
   function consume(chunk: Buffer) {

@@ -8,7 +8,7 @@ export type Resolution =
   | { state: 'bound'; workspace: Workspace }
   | { state: 'unsupported-id' | 'not-found' | 'ambiguous-file' | 'invalid-meta' | 'unavailable' };
 
-export const threadPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+const threadPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 
 function under(root: string, path: string): boolean {
   const rel = relative(root, path);

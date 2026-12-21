@@ -1,7 +1,5 @@
 import type { Task } from '../../contracts/desktop-task.ts';
-export type { Task } from '../../contracts/desktop-task.ts';
 import { isAbsolute, normalize } from 'node:path';
-
 
 export type Activity = { cwd: string; roots: string[]; task: Task; latestTask: Task; epoch: number };
 
