@@ -3,6 +3,7 @@
 /START-HERE.md
 /docs/*
 !/docs/p[2-5]-preview.html
+!/docs/tracker-preview.html
 !/docs/p2-context.png
 !/docs/p2-session.png
 !/docs/p3-both.png
@@ -14,6 +15,8 @@
 !/docs/p5-layout.png
 !/docs/p5-small.png
 /tests/desktop/acceptance.md
+# 独立克隆的参考项目
+/agy-powertools/
 
 # 本地数据库、事务日志、数据库备份和导出（任意层级）
 *.db
@@ -117,6 +120,7 @@ node_modules/
 *.tsbuildinfo
 
 # 测试输出、截图、录屏和诊断转储
+/output/
 coverage/
 p0/result-*.json
 reports/

@@ -25,7 +25,6 @@ button:hover,.switches button[aria-pressed=true]{background:var(--hover);border-
 main{max-width:1090px;margin:0 auto;padding:0 38px;display:grid;grid-template-columns:290px minmax(0,1fr);gap:48px;align-items:center;min-height:calc(100svh - 144px)}
 aside{padding:24px 0 38px}
 .example-tag{color:var(--green);font-weight:600;font-size:12px;gap:8px}
-.example-tag i {width:7px;height:7px;border-radius:50%;background:var(--green)}
 h1{font-size:32px;margin:12px 0 8px;line-height:1.35;letter-spacing:-1px}
 p{color:var(--muted);margin:0 0 24px;text-wrap:pretty;line-height:1.8}
 .choice{gap:14px;width:100%;text-align:left;border:0;padding:15px 12px;border-radius:13px;margin-top:5px}
@@ -64,6 +63,7 @@ footer{color:var(--muted);font-size:12px;padding:16px clamp(16px,4vw,58px)}
 @media(max-width:620px){.switches button{padding:5px 10px}.left,.right{gap:8px}.choice b{font-size:12px;white-space:nowrap}.choice{padding:8px 1px}.choice svg{display:none}}
 @media(max-width:470px){.left span em,.right em,.right .mic{display:none}}
 @media(max-width:380px){header{gap:7px}.switches select{max-width:132px}.choice b{font-size:11px}.switches{gap:4px}}
+@media(max-width:320px){.native{padding-inline:8px}main{padding-inline:12px}}
 </style>
 <header>
   <div class="brand"><svg viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><path d="M24 14a10 10 0 1 1-10-10M14 14l9-9"/><circle cx="14" cy="14" r="2"/></svg>Codex Powertools</div>
@@ -83,6 +83,14 @@ footer{color:var(--muted);font-size:12px;padding:16px clamp(16px,4vw,58px)}
       <option value="week">仅每周</option>
       <option value="short">仅 5 小时</option>
       <option value="low">额度不足</option>
+      <option value="early">周期前 6 小时</option>
+      <option value="lightUse">已耗不足 2%</option>
+      <option value="steady">节奏平稳</option>
+      <option value="final">最后一天</option>
+      <option value="full">本周尚未使用</option>
+      <option value="zero">本周额度用完</option>
+      <option value="unknown">未提供重置时间</option>
+      <option value="expired">已到重置时间</option>
       <option value="network">网络异常</option>
     </select>
     <button id="theme" aria-pressed="false">深色</button>
@@ -91,24 +99,24 @@ footer{color:var(--muted);font-size:12px;padding:16px clamp(16px,4vw,58px)}
 </header>
 <main>
   <aside>
-    <div class="example-tag"><i></i> P5 · 本地交互预览</div>
+    <div class="example-tag"><svg width="7" height="7" viewBox="0 0 7 7" aria-hidden="true"><circle cx="3.5" cy="3.5" r="3.5" fill="currentColor"/></svg> P8 · 本地交互预览</div>
     <h1>输入框内统计</h1>
-    <p id="help">点输入框上方的分支名，搜索本地分支或工作树路径。选中可用分支后，核对仓库路径和切换方向。</p>
+    <p id="help">点输入框上方的分支名，查看本地分支和工作树占用情况。选中可用分支后，核对仓库路径和切换方向。</p>
     <button class="choice" data-card="git">
       <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 3v12m12-6c0 8-9 3-10 7"/></svg>
       <span><b>Git 栏</b><small>本地分支、工作树占用与切换</small></span>
     </button>
     <button class="choice" data-card="quota">
       <svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9" opacity=".25"/><path d="M12 3a9 9 0 1 1-9 9" stroke="var(--green)"/><path d="M12 7a5 5 0 1 1-3 9"/></svg>
-      <span><b>剩余额度</b><small>周期、重置倒计时与匀速参考</small></span>
+      <span><b>账号额度</b><small>剩余比例、每日预算与消耗预测</small></span>
     </button>
     <button class="choice" data-card="context">
       <svg viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round"><circle cx="12" cy="12" r="9" opacity=".25"/><path d="M12 3a9 9 0 1 1-9 9"/></svg>
-      <span><b>上下文用量</b><small>剩余空间、分类占比与压缩</small></span>
+      <span><b>上下文窗口</b><small>分类占比、剩余空间与缓存复用</small></span>
     </button>
     <button class="choice" data-card="session">
       <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><path d="M3.5 18a10 10 0 1 1 17 0M12 14l5-6"/><circle cx="12" cy="14" r="1"/></svg>
-      <span><b>会话统计</b><small>速度、缓存趋势与首字耗时</small></span>
+      <span><b>会话统计</b><small>片段速度、缓存和首 Token 延迟</small></span>
     </button>
   </aside>
   <div class="stage">
@@ -138,20 +146,28 @@ owner.append(host);
 const widget = mountMetrics(host,css,createQuotaUI,describeQuota,simulateRefresh);
 const buttons = [...document.querySelectorAll('.choice')];
 const state = new URLSearchParams(location.search);
+if (location.pathname.endsWith('/p8-preview.html') && !state.has('card')) state.set('card','quota');
 const has = key => document.getElementById(key).getAttribute('aria-pressed') === 'true';
 const mode = document.getElementById('mode');
 const limits = document.getElementById('limits');
 if ([...limits.options].some(o => o.value === state.get('limits'))) limits.value = state.get('limits');
-limits.onchange = () => { layout(); };
+limits.onchange = () => {
+  clearTimeout(refreshTimer);
+  loading = false;
+  refreshed = 0;
+  checkedAt = Date.now();
+  layout();
+  open('quota');
+};
 const help = document.getElementById('help');
 const notes = {
   branches:help.textContent,
   draft:'新会话只显示账号额度。点击圆环查看重置时间或手动刷新。切回「本地分支与工作树」，可预览有上下文用量和生成速度时的布局。',
   plain:'当前工作目录没有仓库，输入框上方只显示目录入口。点击可查看模拟路径。',
-  multi:'这个目录中有两个仓库。先选择要操作的仓库，再搜索本地分支。点菜单顶部的路径可以重新选择。',
+  multi:'这个目录中有两个仓库。选择仓库后即可查看本地分支。点菜单顶部的路径可以重新选择仓库。',
   review:'核对完整仓库路径、当前分支和目标分支。点击“确认切换”只会修改预览数据。',
-  busy:'任务执行期间仍可查看、搜索分支和工作树路径。等任务结束后，助手会重新核对状态。',
-  dirty:'工作区有未提交或未跟踪的文件。可以搜索分支，切换操作已禁用。',
+  busy:'任务执行期间仍可查看分支和工作树路径。等任务结束后，助手会重新核对状态。',
+  dirty:'工作区有未提交或未跟踪的文件。可以查看分支，暂时无法切换。',
   detached:'当前工作树处于分离 HEAD 状态，可以查看本地分支及其他工作树的占用情况。'
 };
 if ([...mode.options].some(o => o.value === state.get('mode'))) mode.value = state.get('mode');
@@ -209,19 +225,24 @@ function handleGit(action) {
   return ack;
 }
 model = gitSample();
-let refreshed = 0, loading = false, checkedAt = Date.now();
-const epoch = Math.floor(Date.now()/1000);
+let refreshed = 0, loading = false, checkedAt = Date.now(), refreshTimer;
+const epoch = Math.floor(checkedAt/1000);
 function quotaSample() {
   if (limits.value==='network') return {state:loading?'loading':'network'};
-  const short = {minutes:300,remaining:88-refreshed,resetsAt:epoch+8193};
-  const week = {minutes:10080,remaining:74-refreshed,resetsAt:epoch+205500};
-  const windows = {both:[short,week],week:[week],short:[short],low:[{...short,remaining:0},{...week,remaining:9}]};
+  const short = {minutes:300,remaining:88-refreshed,resetsAt:epoch+178*60};
+  const week = (remaining,hours) => ({minutes:10080,remaining,resetsAt:hours===null?null:epoch+hours*3600});
+  const windows = {
+    both:[short,week(74-refreshed,150)],week:[week(57-refreshed,72)],short:[short],
+    low:[{...short,remaining:0},week(9-refreshed,57)],early:[week(90,165)],lightUse:[week(99,120)],
+    steady:[week(50,84)],final:[week(12,14)],full:[week(100,150)],zero:[week(0,30)],
+    unknown:[week(74,null)],expired:[week(74,0)]
+  };
   return {state:'ready',windows:windows[limits.value],checkedAt,refreshing:loading};
 }
 function simulateRefresh() {
   loading = true;
   layout();
-  setTimeout(() => {
+  refreshTimer = setTimeout(() => {
     loading = false;
     refreshed = (refreshed+1)%5;
     checkedAt = Date.now();
@@ -233,10 +254,11 @@ function reflect() {
     if(button(b.dataset.card).getAttribute('aria-expanded') === 'true') card = b.dataset.card;
     b.setAttribute('aria-pressed', button(b.dataset.card).getAttribute('aria-expanded'));
   }
+  help.textContent = button('quota').getAttribute('aria-expanded') === 'true' ?
+    '用顶部菜单切换额度示例。横条表示实际剩余，竖线表示匀速参考。预算和可用时长在本地估算，刷新只更新模拟数据。' : notes[mode.value];
 }
 function layout() {
   const draft = mode.value === 'draft';
-  if (help.textContent !== notes[mode.value]) help.textContent = notes[mode.value];
   document.documentElement.classList.toggle('dark',has('theme'));
   owner.classList.toggle('narrow',has('width'));
   gitHost.hidden = draft;
@@ -253,6 +275,7 @@ function layout() {
     demo.locate();
     buttons[0].disabled = mode.value==='plain';
   }
+  reflect();
 }
 function open(key) {
   if(button(key).hidden || (key==='git' && gitHost.hidden)) return;
