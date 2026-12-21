@@ -8,7 +8,8 @@ import { MetricsReader } from '../src/metrics-reader.ts';
 import { SessionActivity, localPath } from '../src/activity.ts';
 import { makeSession, tempdir, threadA } from './fixtures.ts';
 import { makeRepo } from './git-fixtures.ts';
-import { resolveThread } from '../src/session.ts';
+import { resolveThread, verifyWorkspaceIndex } from '../src/session.ts';
+import { DatabaseSync } from 'node:sqlite';
 import type { TestContext } from 'node:test';
 
 const event = (type: string, turn_id?: string) => ({ type: 'event_msg', payload: { type, turn_id } });
@@ -50,6 +51,42 @@ test('lifecycle only proves idle after a complete matched task, and never infers
   }
 });
 
+test('a completed latest turn can corroborate desktop idle despite an older unresolved start', () => {
+  const log = new SessionActivity(process.cwd());
+  log.add(event('task_started', 'older'));
+  log.add(event('task_started', 'latest'));
+  log.add(event('task_complete', 'latest'));
+  assert.equal(log.snapshot(true).latestTask, 'idle');
+  assert.equal(log.snapshot(true).task, 'busy');
+  assert.equal(log.snapshot(false).latestTask, 'unknown');
+
+  log.add(event('task_started', 'new'));
+  log.add(event('turn_aborted', 'older'));
+  assert.equal(log.snapshot(true).latestTask, 'busy');
+  log.add(event('turn_aborted', 'new'));
+  assert.equal(log.snapshot(true).latestTask, 'idle');
+});
+
+test('workspace index must still point to the exact active rollout', async t => {
+  const home = await tempdir(t);
+  const { file } = await makeSession(home, threadA, 'repo');
+  const bound = await resolveThread(threadA, home);
+  assert.equal(bound.state, 'bound');
+  if (bound.state !== 'bound') return;
+  assert.equal(await verifyWorkspaceIndex(bound.workspace, home), false);
+
+  const db = new DatabaseSync(join(home, 'state_5.sqlite'));
+  try {
+    db.exec('CREATE TABLE threads(id TEXT PRIMARY KEY, rollout_path TEXT, archived INTEGER)');
+    db.prepare('INSERT INTO threads VALUES (?, ?, 0)').run(threadA, file);
+    assert.equal(await verifyWorkspaceIndex(bound.workspace, home), true);
+    db.prepare('UPDATE threads SET archived=1 WHERE id=?').run(threadA);
+    assert.equal(await verifyWorkspaceIndex(bound.workspace, home), false);
+    db.prepare('UPDATE threads SET archived=0, rollout_path=? WHERE id=?').run(join(home, 'other.jsonl'), threadA);
+    assert.equal(await verifyWorkspaceIndex(bound.workspace, home), false);
+  } finally { db.close(); }
+});
+
 test('freshness guard rejects appends before the next poll, partial lines, corrupt records and a replaced rollout', async t => {
   const home = await tempdir(t);
   const { file } = await makeSession(home, threadA, 'Alpha');
@@ -85,7 +122,7 @@ async function scenario(t: TestContext, multi = false) {
   const path = multi ? join(cwd, 'repo-a') : cwd;
   const git = await makeRepo(path);
   if (multi) await makeRepo(join(cwd, 'repo-b'));
-  const state: Parameters<GitController['sample']>[0] = { cwd, roots: [], task: 'idle', busy: false, generation: 1, epoch: 1 };
+  const state: Parameters<GitController['sample']>[0] = { cwd, roots: [], task: 'idle', desktopEpoch: 1, generation: 1, epoch: 1 };
   let seq = 0;
   const opened: string[] = [];
   const gate = { check: async (_seq: number, _path?: string) => true };
@@ -109,6 +146,14 @@ async function scenario(t: TestContext, multi = false) {
   await act();
   return { git, opened, state, ctl, act, prepare, gate, path, parent };
 }
+
+test('an idle repository with only the current branch explains why there is no target', async t => {
+  const s = await scenario(t);
+  s.git('branch', '-d', 'feature/search', '修复/菜单');
+  const menu = await s.act('list');
+  assert.deepEqual(menu.branches?.map(branch => branch.name), ['main']);
+  assert.equal(menu.blocked, '没有其他本地分支可切换');
+});
 
 test('multiple repositories require an explicit choice and opener only receives the verified folder', async t => {
   const s = await scenario(t, true);
@@ -151,7 +196,7 @@ test('one-time confirmation handles cancel, replay, missing tokens and checks th
   assert.equal(s.git('branch', '--show-current'), 'main');
 });
 
-test('unknown tasks, live stop signals, a new completed turn and expired confirmations never switch', async t => {
+test('unknown tasks, active tasks, a new completed turn and expired confirmations never switch', async t => {
   const s = await scenario(t);
   s.state.task = 'unknown';
   let menu = await s.act('list');
@@ -160,10 +205,6 @@ test('unknown tasks, live stop signals, a new completed turn and expired confirm
   s.state.task = 'busy';
   assert.match((await s.act('list')).blocked!, /执行中/);
   s.state.task = 'idle';
-  s.state.busy = true;
-  menu = await s.act('list');
-  assert.match(menu.blocked!, /执行中/);
-  s.state.busy = false;
   const first = await s.prepare();
   s.state.epoch += 2;
   await s.act('confirm', first);

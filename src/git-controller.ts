@@ -16,7 +16,7 @@ export type GitView = {
   review?: { id: string; root: string; from: string; to: string };
 };
 
-type Live = Activity & { generation: number; busy: boolean };
+type Live = Omit<Activity, 'latestTask'> & { generation: number; desktopEpoch: number };
 type Listing = {
   found: Discovery; choices: Map<string, Repository>; selected?: Repository; head?: string;
   details?: Inspection; branches: Map<string, Branch>;
@@ -24,7 +24,7 @@ type Listing = {
 type Review = {
   id: string; repo: Repository; from: string; oid: string; target: Branch; expires: number; context: string;
 };
-type Guard = (seq: number, root?: string) => Promise<boolean | string>;
+type Guard = (seq: number, root?: string, taskEpoch?: number) => Promise<boolean | string>;
 const switching = new Set<string>();
 const changed = '仓库、分支或任务状态已变化，请重新选择';
 const unavailable = '暂时无法核对仓库状态，请重新打开分支菜单重试';
@@ -35,8 +35,11 @@ export function inside(root: string, cwd: string) {
 }
 
 function blocked(state: Live, listing: Listing) {
-  if (state.busy || state.task === 'busy') return '任务执行中，仅可查看分支';
-  if (state.task !== 'idle') return '无法确认任务已结束，仅可查看分支';
+  if (listing.details?.branches.length === 1 && listing.details.branches[0]?.name === listing.details.head) {
+    return '没有其他本地分支可切换';
+  }
+  if (state.task === 'busy') return '任务执行中，仅可查看分支';
+  if (state.task !== 'idle') return '无法确认任务状态，仅可查看分支';
   if (listing.found.incomplete) return '未能核对所有工作目录，仅可查看分支';
   if (!listing.details) return unavailable;
   return listing.details.blocked;
@@ -196,7 +199,7 @@ export class GitController {
     if (target.occupied) { this.#notice = '目标分支已被其他工作树占用'; return; }
     const key = process.platform === 'win32' ? repo.common.toLowerCase() : repo.common;
     if (switching.has(key)) { this.#notice = '另一窗口正在切换分支'; return; }
-    const allowed = await this.#guard(action.seq, repo.root);
+    const allowed = await this.#guard(action.seq, repo.root, state.desktopEpoch);
     if (!valid()) return;
     if (allowed !== true) {
       if (typeof allowed === 'string') this.#notice = allowed;

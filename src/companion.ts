@@ -20,7 +20,7 @@ type WindowStatus = Exclude<Reading['state'], 'identified'> | Resolution['state'
   'bound-hidden' | 'bound-covered' | 'quota-only' | 'quota-hidden' | 'switching' | 'reconnecting';
 type Cached = { id: string; revision: number; result: Resolution; until: number; misses: number };
 type Slot = {
-  page: Page; cached?: Cached; reader?: MetricsReader; turns?: number; git?: GitController; busy?: boolean;
+  page: Page; cached?: Cached; reader?: MetricsReader; turns?: number; git?: GitController;
   suspended?: { cwd: string; root?: string };
   quotaEpoch?: number; owner?: QuotaOwner; checking?: boolean; quotaEligible?: boolean; mirrored?: boolean;
   trackerSerial?: number; radarEligible?: boolean; desktopOwner?: 'account' | 'subscription';
@@ -43,6 +43,7 @@ const rolloutRetries = [120, 300, 600];
 export class Companion {
   readonly #desktop: Desktop;
   readonly #resolve: Resolver;
+  readonly #verifyWorkspace?: (workspace: MetricsReader['workspace']) => Promise<boolean>;
   readonly #quota?: QuotaMonitor;
   readonly #radar?: TrackerRadar;
   readonly #usage?: UsageSession;
@@ -61,9 +62,11 @@ export class Companion {
   #wakeAt = Infinity;
 
   constructor(desktop: Desktop, resolve: Resolver, quota?: QuotaMonitor,
-      radar?: TrackerRadar, usage?: UsageReader, local?: LocalSource) {
+      radar?: TrackerRadar, usage?: UsageReader, local?: LocalSource,
+      verifyWorkspace?: (workspace: MetricsReader['workspace']) => Promise<boolean>) {
     this.#desktop = desktop;
     this.#resolve = resolve;
+    this.#verifyWorkspace = verifyWorkspace;
     this.#quota = quota;
     this.#radar = radar;
     if (usage) this.#usage = new UsageSession(usage, () => this.requestTick());
@@ -213,7 +216,6 @@ export class Companion {
     else if (slot.reader) slot.suspended = { cwd: slot.reader.activity().cwd, root: slot.git?.root };
     slot.reader = undefined;
     slot.turns = undefined;
-    slot.busy = undefined;
     const git = slot.git;
     slot.git = undefined;
     await git?.stop();
@@ -221,25 +223,29 @@ export class Companion {
 
   #controller(slot: Slot, reader: MetricsReader, revision: number) {
     const { threadId, rollout, cwd } = reader.workspace;
-    return new GitController(async (seq, root) => {
+    return new GitController(async (seq, root, taskEpoch) => {
       const current = () => !this.#closed && slot.reader === reader && slot.cached?.revision === revision;
       if (!current() || !slot.page.validGit) return false;
       const match = await this.#resolve(threadId);
       if (match.state !== 'bound' || match.workspace.rollout !== rollout || match.workspace.cwd !== cwd ||
           match.workspace.threadId !== threadId || !current()) return false;
       if (root) {
+        if (this.#verifyWorkspace && !await this.#verifyWorkspace(reader.workspace)) return '无法核对当前会话索引';
         for (const other of this.#slots.values()) {
           if (other === slot) continue;
           const activity = other.reader?.activity();
           const cwd = activity?.cwd ?? other.suspended?.cwd;
           if ((other.git?.root ?? other.suspended?.root) !== root && (!cwd || !inside(root, cwd))) continue;
-          if (!other.reader || other.busy || activity?.task !== 'idle' || !await other.reader.isCurrent()) {
+          const otherReader = other.reader, otherRevision = other.cached?.revision;
+          if (!otherReader || otherRevision === undefined || activity?.latestTask !== 'idle' ||
+              (await other.page.taskStatus?.(otherReader.workspace.threadId, otherRevision))?.task !== 'idle' ||
+              !await otherReader.isCurrent() || other.reader !== otherReader) {
             return '另一窗口正在使用该工作区，或无法确认它是否空闲';
           }
         }
       }
-      if (!await slot.page.validGit(threadId, revision, seq, !!root)) return false;
-      return (!root || await reader.isCurrent()) && current();
+      if (root && (taskEpoch === undefined || reader.activity().latestTask !== 'idle' || !await reader.isCurrent())) return false;
+      return await slot.page.validGit(threadId, revision, seq, taskEpoch) && current();
     });
   }
 
@@ -263,7 +269,7 @@ export class Companion {
         tracker, radarRevision, radarAvailable } = page.reading;
       // During a handover a renderer may still send composer fields alongside
       // an open page. Never let those fields drive a lookup or a quota refresh.
-      const { state, threadId: portalId, pending, refreshQuota, gitAction, composerBusy }: Reading =
+      const { state, threadId: portalId, pending, refreshQuota, gitAction, desktopTask }: Reading =
         tracker?.open ? { state: 'no-composer', threadId: null, revision } : page.reading;
       const hint = state === 'no-thread' && portalId === null ? pending : undefined;
       const threadId = hint?.threadId ?? portalId;
@@ -448,9 +454,10 @@ export class Companion {
       const verified = !hint || (typeof metrics === 'object' && slot.reader?.matchesTurn(hint.turnId));
       if (!hint && slot.reader && slot.page.validGit && current()) {
         const first = !slot.git;
-        slot.busy = composerBusy !== false;
         slot.git ??= this.#controller(slot, slot.reader, revision);
-        slot.git.sample({ ...slot.reader.activity(), busy: slot.busy }, gitAction);
+        const { latestTask, cwd, roots, generation, epoch } = slot.reader.activity();
+        const task = desktopTask?.task === 'idle' && latestTask !== 'idle' ? 'unknown' : desktopTask?.task ?? 'unknown';
+        slot.git.sample({ cwd, roots, generation, epoch, task, desktopEpoch: desktopTask?.epoch ?? -1 }, gitAction);
         // Publish metrics without waiting for Git discovery on navigation.
         if (first || gitAction) {
           const git = slot.git;

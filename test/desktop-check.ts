@@ -146,6 +146,11 @@ async function isolatedCheck() {
   const isolatedListener = listenerSource.replaceAll("'message', receive", "'fixture-account-message', receive");
   assert.notEqual(isolatedListener, listenerSource);
   await writeFile(quotaListener, isolatedListener);
+  const taskListener = join(root, 'src', 'desktop-task.ts');
+  const taskSource = await readFile(taskListener, 'utf8');
+  const isolatedTask = taskSource.replaceAll("'message', receive", "'fixture-task-message', receive");
+  assert.notEqual(isolatedTask, taskSource);
+  await writeFile(taskListener, isolatedTask);
   // Point only this temporary worker at a synthetic provider. Leave the
   // installed app's React root and QueryClient completely untouched.
   const cacheModule = join(root, 'src', 'usage-cache.ts');
@@ -1122,7 +1127,11 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     await assistant.tick();
     assert.equal(await readFile(opened, 'utf8'), alpha.cwd);
     results.push(stage);
+    const nativeTask = (type: 'idle' | 'active') => evaluate('window.dispatchEvent(new MessageEvent("fixture-task-message", ' +
+      '{origin:location.origin,source:window,data:' + JSON.stringify({ hostId: 'local', type: 'mcp-notification',
+        method: 'thread/status/changed', params: { threadId: threadA, status: { type } } }) + '}))');
     stage = 'git-branch-menu';
+    await nativeTask('idle');
     await clickGit(gitKey('branches'));
     await untilGit(ready);
     assert.equal(await within(gitMenu), true);
@@ -1171,13 +1180,16 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await readFile(pendingFile, 'utf8'), 'preserve');
     await unlink(pendingFile);
     results.push(stage);
-    stage = 'git-composer-busy';
+    stage = 'git-structured-task-state';
     await clickGit(gitKey('close'));
-    await evaluate('fixture.rail.lastChild.setAttribute("aria-label","停止生成")');
+    await evaluate('fixture.rail.lastChild.setAttribute("aria-label","停止录音");fixture.rail.setAttribute("aria-busy","true");true');
     await clickGit(gitKey('branches'));
+    await untilGit(ready);
+    await nativeTask('active');
     await untilGit(gitUI('.git-status') + '.textContent.includes("执行中") && ' + feature + '.disabled');
     assert.equal(git('branch', '--show-current'), 'main');
-    await evaluate('fixture.rail.lastChild.removeAttribute("aria-label")');
+    await evaluate('fixture.rail.lastChild.removeAttribute("aria-label");fixture.rail.removeAttribute("aria-busy");true');
+    await nativeTask('idle');
     await untilGit(ready);
     results.push(stage);
     stage = 'git-confirm-temporary-repository';

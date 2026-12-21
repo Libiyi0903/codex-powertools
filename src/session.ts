@@ -1,5 +1,6 @@
 import { open, readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import { basename, isAbsolute, join, normalize, relative, sep } from 'node:path';
 
 export type Workspace = { threadId: string; cwd: string; label: string; rollout: string };
@@ -58,6 +59,24 @@ async function header(file: string): Promise<unknown> {
 
 export function codexHome(): string {
   return process.env.CODEX_HOME || join(homedir(), '.codex');
+}
+
+// 分支切换前，按当前线程核对索引是否仍指向已验证的活动文件。
+export async function verifyWorkspaceIndex(workspace: Workspace, home = codexHome()): Promise<boolean> {
+  if (!threadPattern.test(workspace.threadId)) return false;
+  try {
+    const path = join(await realpath(home), 'state_5.sqlite');
+    if (await realpath(path) !== path) return false;
+    const db = new DatabaseSync(path, { readOnly: true, allowExtension: false, timeout: 100 });
+    try {
+      db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF');
+      const row = db.prepare('SELECT rollout_path FROM threads WHERE id = ? AND archived = 0').get(workspace.threadId);
+      if (typeof row?.rollout_path !== 'string') return false;
+      const indexed = normalize(row.rollout_path.replace(/^\\\\\?\\/, ''));
+      const samePath = process.platform === 'win32' ? indexed.toLowerCase() === workspace.rollout.toLowerCase() : indexed === workspace.rollout;
+      return samePath && await realpath(workspace.rollout) === workspace.rollout;
+    } finally { db.close(); }
+  } catch { return false; }
 }
 
 export async function resolveThread(rawId: string, home = codexHome()): Promise<Resolution> {

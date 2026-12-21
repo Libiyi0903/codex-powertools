@@ -2,7 +2,7 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
 import { Companion } from './companion.ts';
 import { desktop } from './desktop.ts';
-import { codexHome, resolveThread } from './session.ts';
+import { codexHome, resolveThread, verifyWorkspaceIndex } from './session.ts';
 import { QuotaService } from './quota.ts';
 import { createQuotaSource, createUsageReader } from './quota-source.ts';
 import { connect } from './transport.ts';
@@ -38,7 +38,8 @@ parent.on('message', async ({ id, op }) => {
         });
         running = new Companion(pages, id => resolveThread(id, home),
           new QuotaService(createQuotaSource(home, !!workerData.home, bindingSalt), Date.now, changed),
-          radar, createUsageReader(home, !!workerData.home, bindingSalt), localSource(home, bindingSalt));
+          radar, createUsageReader(home, !!workerData.home, bindingSalt), localSource(home, bindingSalt),
+          workerData.home ? undefined : workspace => verifyWorkspaceIndex(workspace, home));
       }
       const summary = await running.poll();
       parent.postMessage({ id, ok: true, summary });

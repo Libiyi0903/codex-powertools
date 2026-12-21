@@ -12,6 +12,7 @@ import type { mountGit } from './git-ui.ts';
 import type { mountNavigation } from './powertools-navigation.ts';
 import type { mountTracker, TrackerAction, TrackerView } from './powertools-ui.ts';
 import type { RadarView } from './reset-radar.ts';
+import type { TaskReading, watchDesktopTask } from './desktop-task.ts';
 import type { mountOverview } from './powertools-overview.ts';
 
 // This function runs in a named, isolated world of a local app: document.
@@ -31,7 +32,7 @@ export type Reading = {
   cacheOwner?: QuotaOwner;
   cacheSubscribed?: boolean;
   cacheWait?: CacheWait;
-  composerBusy?: boolean;
+  desktopTask?: TaskReading;
   gitAction?: GitAction;
   radarRevision?: number;
   radarAvailable?: boolean;
@@ -56,7 +57,8 @@ export type RenderResult = {
 type Bridge = {
   sample: () => Reading;
   waitForChange: () => Promise<boolean>;
-  validGit: (threadId: string, revision: number, seq: number, requireIdle: boolean) => boolean;
+  taskStatus: (threadId: string, revision: number) => TaskReading | null;
+  validGit: (threadId: string, revision: number, seq: number, taskEpoch?: number) => boolean;
   present: (next: Presentation) => RenderResult;
   dispose: () => void;
 };
@@ -65,7 +67,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     createQuota: typeof createQuotaUI, describe: typeof describeQuota, gitMount: typeof mountGit, gitCSS: string,
     overlap: typeof overlapsNative, watchQuota: typeof watchDesktopQuota, bindingSalt?: string,
     navigationMount?: typeof mountNavigation, trackerMount?: typeof mountTracker, trackerCSS = '',
-    initialRadar?: RadarView, overviewMount?: typeof mountOverview): void {
+    initialRadar?: RadarView, overviewMount?: typeof mountOverview, watchTask?: typeof watchDesktopTask): void {
   const scope = globalThis as typeof globalThis & { __codexPowertoolsP1?: Bridge };
   scope.__codexPowertoolsP1?.dispose();
   const rootSelector = '[data-codex-composer-root]';
@@ -146,14 +148,6 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     place(marker, owner, editor, overlap);
     widget?.locate();
     git?.locate();
-  }
-
-  function composerBusy() {
-    if (!owner || owner.matches('[aria-busy="true"]') || owner.querySelector('[aria-busy="true"]')) return true;
-    return [...owner.querySelectorAll<HTMLElement>('button,[role=button]')].some(button => {
-      const label = [button.getAttribute('aria-label'), button.title, button.dataset.testid].join(' ');
-      return /\bstop\b|\binterrupt\b|停止|中断|终止/i.test(label) && visible(button);
-    });
   }
 
   // On first send the local timeline can appear before the composer gets
@@ -264,6 +258,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
       watchControls();
       position();
     }
+    task?.bind(reading.threadId, reading.revision);
   }
 
   function schedule() {
@@ -371,6 +366,8 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     widget?.update(shownMetrics, shownQuota);
   }, notify);
 
+  const task = watchTask?.(notify);
+
   function renew() {
     window.clearTimeout(lease);
     lease = window.setTimeout(dispose, leaseMs);
@@ -381,6 +378,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     navigation?.dispose();
     tracker?.dispose();
     account.dispose();
+    task?.dispose();
     waiter?.(false);
     window.clearTimeout(lease);
     changes.disconnect();
@@ -478,6 +476,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
         clear();
         owner = editor = null;
         reading = { state: 'no-composer', revision: reading.revision + 1, threadId: null };
+        task?.bind(null, reading.revision);
       } else observeComposer();
       tracker?.toggle(open);
       notify();
@@ -498,7 +497,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
       reconcile();
       const open = !!navigation?.isOpen();
       const sample = { ...reading,
-        ...(open ? {} : { refreshQuota, gitAction, composerBusy: !reading.threadId || composerBusy(),
+        ...(open ? {} : { refreshQuota, gitAction, desktopTask: reading.threadId ? task?.read() : undefined,
           radarRevision: tracker?.revision() }),
         radarAvailable: navigation?.available(),
         tracker: open ? { open, serial, action: trackerActions.shift(), radarRevision: tracker?.revision(),
@@ -511,10 +510,15 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
       gitAction = undefined;
       return sample;
     },
-    validGit(threadId, revision, seq, requireIdle) {
+    taskStatus(threadId, revision) {
       reconcile();
+      return !stopped && !navigation?.isOpen() && reading.threadId === threadId && reading.revision === revision ?
+        task?.read() ?? null : null;
+    },
+    validGit(threadId, revision, seq, taskEpoch) {
+      const status = this.taskStatus(threadId, revision);
       return !stopped && !navigation?.isOpen() && !!git && seq === gitSeq && reading.threadId === threadId && reading.revision === revision &&
-        git.active(requireIdle) && (!requireIdle || !composerBusy());
+        git.active(taskEpoch !== undefined) && (taskEpoch === undefined || (status?.task === 'idle' && status.epoch === taskEpoch));
     },
     present,
     dispose,

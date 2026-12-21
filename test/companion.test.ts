@@ -182,11 +182,12 @@ test('quota stays visible while the first rollout is missing and binding retries
 class GitPage extends FakePage {
   git: Presentation['git'];
   seq = 0;
+  desktopTask: NonNullable<Reading['desktopTask']> = { task: 'idle', epoch: 1 };
   action(kind: GitAction['kind'], id?: string) {
     this.reading.gitAction = { kind, id, seq: ++this.seq };
   }
   override async sample() {
-    const reading = { ...await super.sample(), composerBusy: false };
+    const reading = { ...await super.sample(), desktopTask: this.desktopTask };
     delete this.reading.gitAction;
     return reading;
   }
@@ -195,8 +196,12 @@ class GitPage extends FakePage {
     if (result.accepted) this.git = value.git;
     return result;
   }
-  async validGit(id: string, revision: number, seq: number) {
-    return id === this.reading.threadId && revision === this.reading.revision && this.seq === seq;
+  async taskStatus(id: string, revision: number) {
+    return id === this.reading.threadId && revision === this.reading.revision ? this.desktopTask : null;
+  }
+  async validGit(id: string, revision: number, seq: number, taskEpoch?: number) {
+    const status = await this.taskStatus(id, revision);
+    return !!status && this.seq === seq && (taskEpoch === undefined || (status.task === 'idle' && status.epoch === taskEpoch));
   }
 }
 
@@ -272,7 +277,8 @@ test('two bound conversations in one worktree prevent switching while either is 
   const b = await makeSession(home, threadB, 'shared');
   const git = await makeRepo(a.cwd);
   const row = (type: string) => JSON.stringify({ type: 'event_msg', payload: { type, turn_id: 'x' } }) + '\n';
-  await appendFile(a.file, row('task_started') + row('task_complete'));
+  const olderStart = JSON.stringify({ type: 'event_msg', payload: { type: 'task_started', turn_id: 'older' } }) + '\n';
+  await appendFile(a.file, olderStart + row('task_started') + row('task_complete'));
   await appendFile(b.file, row('task_started'));
   const first = new GitPage(), other = new GitPage();
   other.switchTo(threadB);

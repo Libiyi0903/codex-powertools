@@ -1,5 +1,7 @@
 import { installBridge } from './renderer.ts';
 import { watchDesktopQuota } from './desktop-quota.ts';
+import { watchDesktopTask } from './desktop-task.ts';
+import type { TaskReading } from './desktop-task.ts';
 import { observeUsageCache } from './usage-cache.ts';
 import { mountMetrics } from './metrics-ui.ts';
 import { metricsStyle } from './metrics-style.ts';
@@ -18,7 +20,8 @@ import type { Rpc } from './transport.ts';
 
 export type Page = {
   sample: () => Promise<Reading>;
-  validGit?: (threadId: string, revision: number, seq: number, requireIdle: boolean) => Promise<boolean>;
+  taskStatus?: (threadId: string, revision: number) => Promise<TaskReading | null>;
+  validGit?: (threadId: string, revision: number, seq: number, taskEpoch?: number) => Promise<boolean>;
   present: (next: Presentation) => Promise<RenderResult>;
   dispose: () => Promise<void>;
 };
@@ -36,7 +39,7 @@ type Evaluation<T> = { result?: { value?: T }; exceptionDetails?: unknown };
 export function bridgeScript(leaseMs: number, bindingSalt?: string, publicRadar?: RadarView) {
   const args = [leaseMs, mountMetrics, positionMetrics, metricsStyle, createQuotaUI, describeQuota,
     mountGit, gitStyle, overlapsNative, watchDesktopQuota, bindingSalt, mountNavigation, mountTracker,
-    trackerStyle, publicRadar, mountOverview];
+    trackerStyle, publicRadar, mountOverview, watchDesktopTask];
   return '(' + installBridge.toString() + ')(' + args.map(value =>
     typeof value === 'function' ? value.toString() : JSON.stringify(value) ?? 'undefined').join(',') + ');true';
 }
@@ -109,6 +112,7 @@ export function desktop(rpc: Rpc, leaseMs = 8000, changed?: () => void, bindingS
             const [reading, cache] = await Promise.all([evaluate<Reading>(bridge + '.sample()'), usage()]);
             return cache && !disposed ? { ...reading, ...cache } : reading;
           },
+          taskStatus: (...args) => evaluate<TaskReading | null>(bridge + '.taskStatus(...' + JSON.stringify(args) + ')'),
           validGit: (...args) => evaluate<boolean>(bridge + '.validGit(...' + JSON.stringify(args) + ')'),
           present: next => evaluate<RenderResult>(bridge + '.present(' + JSON.stringify(next) + ')'),
           async dispose() {
