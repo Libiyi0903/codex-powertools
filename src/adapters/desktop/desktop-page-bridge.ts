@@ -106,7 +106,12 @@ export function desktop(rpc: Rpc, leaseMs = 8000, changed?: () => void, bindingS
             return cache && !disposed ? { ...reading, ...cache } : reading;
           },
           taskStatus: (...args) => evaluate<TaskReading | null>(bridge + '.taskStatus(...' + JSON.stringify(args) + ')'),
-          validGit: (...args) => evaluate<boolean>(bridge + '.validGit(...' + JSON.stringify(args) + ')'),
+          validGit(threadId, revision, seq, taskEpoch) {
+            // JSON turns undefined array entries into null, which would require
+            // a branch-menu task check even for a folder click.
+            const args = taskEpoch === undefined ? [threadId, revision, seq] : [threadId, revision, seq, taskEpoch];
+            return evaluate<boolean>(bridge + '.validGit(...' + JSON.stringify(args) + ')');
+          },
           present: next => evaluate<RenderResult>(bridge + '.present(' + JSON.stringify(next) + ')'),
           async dispose() {
             disposed = true;

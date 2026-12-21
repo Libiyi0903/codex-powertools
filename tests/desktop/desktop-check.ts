@@ -54,7 +54,7 @@ async function checkWatcher(root: string, home: string, port: string, revision: 
       },
     };
   };
-  const cli = child('cli.ts', 'run');
+  const cli = child('legacy-debug-port-cli.ts', 'run');
   const watcher = child('publish-local-update.ts', '--watch');
   try {
     stage = 'cli-ready';
@@ -156,14 +156,15 @@ async function isolatedCheck() {
   assert.notEqual(isolatedCache, cacheSource);
   await writeFile(cacheModule, isolatedCache);
   await writeFile(worker, originalWorker.replace("from '../adapters/app-server/account-source.ts'", "from './quota-fixture.ts'"));
-  await writeFile(join(root, 'src/bootstrap/quota-fixture.ts'), `
+  const quotaFixture = join(root, 'src/bootstrap/quota-fixture.ts');
+  await writeFile(quotaFixture, `
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { createQuotaSource as original } from '../adapters/app-server/account-source.ts';
-import { readResetSummary } from './personal-reset.ts';
+import { readResetSummary } from '../backend/quota/personal-reset.ts';
 export { createUsageReader } from '../adapters/app-server/account-source.ts';
-import type { QuotaSource, QuotaResult } from './quota.ts';
+import type { QuotaSource, QuotaResult } from '../backend/quota/quota-controller.ts';
 export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?: string): QuotaSource {
   let index = 0;
   const now = ${fixtureNow};
@@ -1225,6 +1226,9 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await count(), 1);
     await clickGit(gitKey('branches'));
     const main = gitUI('[data-git=branch][aria-label="main"]');
+    // Remounting invalidates the previous task state. The new binding
+    // needs its own idle notification before it can offer a switch.
+    await nativeTask('idle');
     await untilGit(main + '?.disabled === false');
     await clickGit(main);
     await untilGit(review);
@@ -1454,6 +1458,11 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await draftOkay(), true);
     results.push(stage);
     await writeFile(renderer, edited);
+    // The watcher runs the full project checks on the copied source tree.
+    // Retire the scripted account and task sources before publishing it.
+    await writeFile(worker, originalWorker);
+    await unlink(quotaFixture);
+    await writeFile(taskListener, taskSource);
     await checkWatcher(root, home, String(port), revision, count, draftOkay);
     stage = 'lost-connection-cleanup';
     const transient = await connect(connection.port, expectedPath);
