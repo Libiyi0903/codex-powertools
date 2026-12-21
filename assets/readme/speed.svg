@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="304" height="458" viewBox="0 0 304 458" font-family="Segoe UI Variable, Segoe UI, Microsoft YaHei UI, system-ui, sans-serif" style="font-variant-numeric:tabular-nums;white-space:pre">
+<title>会话统计 · Codex Powertools</title>
+<rect width="100%" height="100%" fill="#f5f6f8"/>
+<rect x="0.5" y="0.5" width="303" height="456.47" rx="12.5" fill="#ffffff" stroke="#e5e7ea" stroke-width="1"/>
+<text x="14" y="25.5" fill="#1e2126" font-size="13" font-weight="650" textLength="52.41" lengthAdjust="spacingAndGlyphs">会话统计</text>
+<text x="168.58" y="24.08" fill="#626971" font-size="11" textLength="96.42" lengthAdjust="spacingAndGlyphs">回复片段 · 速度估算</text>
+<svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" x="275" y="12" color="#626971" overflow="hidden"><path d="M5 5l8 8M13 5l-8 8"></path></svg>
+<text x="13" y="53" fill="#626971" font-size="12.5" textLength="111.72" lengthAdjust="spacingAndGlyphs">完成轮次 / 本地步数</text>
+<text x="249.59" y="54" fill="#1e2126" font-size="13" font-weight="550" textLength="41.41" lengthAdjust="spacingAndGlyphs">16 / 35</text>
+<text x="13" y="74" fill="#626971" font-size="12.5" textLength="50" lengthAdjust="spacingAndGlyphs">记录模型</text>
+<text x="258.84" y="75" fill="#1e2126" font-size="13" font-weight="550" textLength="32.16" lengthAdjust="spacingAndGlyphs">gpt-6</text>
+<text x="13" y="95" fill="#626971" font-size="12.5" textLength="60.91" lengthAdjust="spacingAndGlyphs">累计 Token</text>
+<text x="254.19" y="96" fill="#1e2126" font-size="13" font-weight="550" textLength="36.81" lengthAdjust="spacingAndGlyphs">1.16M</text>
+<text x="13" y="116" fill="#626971" font-size="12.5" textLength="50" lengthAdjust="spacingAndGlyphs">平均速度</text>
+<text x="223.41" y="117" fill="#1e2126" font-size="13" font-weight="550" textLength="67.59" lengthAdjust="spacingAndGlyphs">≈42.6 tok/s</text>
+<text x="13" y="137" fill="#626971" font-size="12.5" textLength="50" lengthAdjust="spacingAndGlyphs">峰值速度</text>
+<text x="223.41" y="138" fill="#1e2126" font-size="13" font-weight="550" textLength="67.59" lengthAdjust="spacingAndGlyphs">≈54.0 tok/s</text>
+<text x="13" y="158" fill="#626971" font-size="12.5" textLength="50" lengthAdjust="spacingAndGlyphs">最近速度</text>
+<text x="223.41" y="159" fill="#1e2126" font-size="13" font-weight="550" textLength="67.59" lengthAdjust="spacingAndGlyphs">≈48.0 tok/s</text>
+<rect x="13.5" y="170.5" width="277" height="134.64" rx="9.5" fill="#f5f6f8" stroke="#e5e7ea" stroke-width="1"/>
+<text x="23" y="190" fill="#626971" font-size="11.5" textLength="41.7" lengthAdjust="spacingAndGlyphs">近 14 段</text>
+<text x="197.02" y="190" fill="#626971" font-size="11.5" textLength="83.98" lengthAdjust="spacingAndGlyphs">均值 ≈43.9 tok/s</text>
+<svg viewBox="0 0 256 60" preserveAspectRatio="none" x="23" y="197.55" width="258" height="54" color="#626971" overflow="visible"><linearGradient id="speed-fill" x2="0" y2="1"><stop offset="0" stop-color="#2174ce" stop-opacity="0.19"></stop><stop offset="1" stop-color="#2174ce" stop-opacity="0"></stop></linearGradient><path d="M5 25.497h246" stroke="#b0b7bf" stroke-dasharray="3 3"></path><path d="M5 39.467C14.462 39.467 14.462 26.712 23.923 26.712C33.385 26.712 33.385 21.043 42.846 21.043C52.308 21.043 52.308 42.302 61.769 42.302C71.231 42.302 71.231 32.381 80.692 32.381C90.154 32.381 90.154 22.46 99.615 22.46C109.077 22.46 109.077 18.209 118.538 18.209C128 18.209 128 25.295 137.462 25.295C146.923 25.295 146.923 32.381 156.385 32.381C165.846 32.381 165.846 26.712 175.308 26.712C184.769 26.712 184.769 11.122 194.231 11.122C203.692 11.122 203.692 15.374 213.154 15.374C222.615 15.374 222.615 23.878 232.077 23.878C241.538 23.878 241.538 19.626 251 19.626V59H5Z" fill="url(#speed-fill)"></path><path d="M5 39.467C14.462 39.467 14.462 26.712 23.923 26.712C33.385 26.712 33.385 21.043 42.846 21.043C52.308 21.043 52.308 42.302 61.769 42.302C71.231 42.302 71.231 32.381 80.692 32.381C90.154 32.381 90.154 22.46 99.615 22.46C109.077 22.46 109.077 18.209 118.538 18.209C128 18.209 128 25.295 137.462 25.295C146.923 25.295 146.923 32.381 156.385 32.381C165.846 32.381 165.846 26.712 175.308 26.712C184.769 26.712 184.769 11.122 194.231 11.122C203.692 11.122 203.692 15.374 213.154 15.374C222.615 15.374 222.615 23.878 232.077 23.878C241.538 23.878 241.538 19.626 251 19.626" stroke="#2174ce" stroke-width="2" stroke-linecap="round" fill="none" vector-effect="non-scaling-stroke"></path><path d="M5 12C14.462 12 14.462 14 23.923 14C33.385 14 33.385 15 42.846 15C52.308 15 52.308 10 61.769 10C71.231 10 71.231 11.5 80.692 11.5C90.154 11.5 90.154 15 99.615 15C109.077 15 109.077 21 118.538 21C128 21 128 18.5 137.462 18.5C146.923 18.5 146.923 14 156.385 14C165.846 14 165.846 9.5 175.308 9.5C184.769 9.5 184.769 15.5 194.231 15.5C203.692 15.5 203.692 12 213.154 12C222.615 12 222.615 9.5 232.077 9.5C241.538 9.5 241.538 11 251 11" stroke="#4a952e" stroke-width="1.6" stroke-linecap="round" fill="none" vector-effect="non-scaling-stroke"></path><circle cx="251" cy="19.626" fill="#2174ce" r="3.2"></circle><circle cx="251" cy="11" fill="#4a952e" r="3.2"></circle></svg>
+<svg width="10" height="3" viewBox="0 0 10 3" x="23" y="261.31" color="#626971" overflow="hidden"><rect width="10" height="3" rx="1.5" fill="#2174ce"></rect></svg>
+<text x="39" y="266.55" fill="#626971" font-size="11.5" textLength="83.98" lengthAdjust="spacingAndGlyphs">速度 ≈48.0 tok/s</text>
+<svg width="10" height="3" viewBox="0 0 10 3" x="217.03" y="261.31" color="#626971" overflow="hidden"><rect width="10" height="3" rx="1.5" fill="#4a952e"></rect></svg>
+<text x="233.03" y="266.55" fill="#626971" font-size="11.5" textLength="47.97" lengthAdjust="spacingAndGlyphs">缓存 88%</text>
+<path d="M23 276.59h258" stroke="#e5e7ea" stroke-width="1"/>
+<text x="23" y="294.09" fill="#626971" font-size="11.5" textLength="44.75" lengthAdjust="spacingAndGlyphs">输出 192</text>
+<text x="173.78" y="294.09" fill="#626971" font-size="11.5" textLength="107.22" lengthAdjust="spacingAndGlyphs">本轮首 Token 831 ms</text>
+<text x="13" y="326.64" fill="#626971" font-size="12.5" textLength="87.5" lengthAdjust="spacingAndGlyphs">累计缓存命中率</text>
+<text x="255.28" y="327.64" fill="#1e2126" font-size="13" font-weight="550" textLength="35.72" lengthAdjust="spacingAndGlyphs">83.3%</text>
+<path d="M13 338.14h278" stroke="#e5e7ea" stroke-width="1"/>
+<text x="13" y="358.64" fill="#626971" font-size="12.5" textLength="99.22" lengthAdjust="spacingAndGlyphs">响应数 / 工具调用</text>
+<text x="258.13" y="358.64" fill="#1e2126" font-size="12.5" font-weight="550" textLength="32.88" lengthAdjust="spacingAndGlyphs">16 / 2</text>
+<text x="13" y="379.64" fill="#626971" font-size="12.5" textLength="75" lengthAdjust="spacingAndGlyphs">回复片段用时</text>
+<text x="241.8" y="379.64" fill="#1e2126" font-size="12.5" font-weight="550" textLength="49.2" lengthAdjust="spacingAndGlyphs">1 分 4 秒</text>
+<text x="13" y="400.64" fill="#626971" font-size="12.5" textLength="50" lengthAdjust="spacingAndGlyphs">命令用时</text>
+<text x="251.22" y="400.64" fill="#1e2126" font-size="12.5" font-weight="550" textLength="39.78" lengthAdjust="spacingAndGlyphs">3.50 秒</text>
+<text x="13" y="421.64" fill="#626971" font-size="12.5" textLength="101.83" lengthAdjust="spacingAndGlyphs">平均首 Token 延迟</text>
+<text x="250.28" y="421.64" fill="#1e2126" font-size="12.5" font-weight="550" textLength="40.72" lengthAdjust="spacingAndGlyphs">681 ms</text>
+<svg width="7" height="8" viewBox="0 0 7 8" x="13" y="435.55" color="#626971" overflow="hidden"><path d="M0 0.4 6.3 4 0 7.6Z" fill="currentColor"></path></svg>
+<text x="24.64" y="443.64" fill="#626971" font-size="11" textLength="44" lengthAdjust="spacingAndGlyphs">统计口径</text>
+</svg>

@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="304" height="444" viewBox="0 0 304 444" font-family="Segoe UI Variable, Segoe UI, Microsoft YaHei UI, system-ui, sans-serif" style="font-variant-numeric:tabular-nums;white-space:pre">
+<title>上下文窗口 · Codex Powertools</title>
+<rect width="100%" height="100%" fill="#1b1c1e"/>
+<rect x="0.5" y="0.5" width="303" height="442.38" rx="12.5" fill="#262729" stroke="#414246" stroke-width="1"/>
+<text x="14" y="25.5" fill="#f1f2f4" font-size="13" font-weight="650" textLength="65.5" lengthAdjust="spacingAndGlyphs">上下文窗口</text>
+<text x="168.58" y="24.08" fill="#b3b7c1" font-size="11" textLength="96.42" lengthAdjust="spacingAndGlyphs">会话快照 · 分项估算</text>
+<svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" x="275" y="12" color="#b3b7c1" overflow="hidden"><path d="M5 5l8 8M13 5l-8 8"></path></svg>
+<text x="13" y="52" fill="#f1f2f4" font-size="13" font-weight="600" textLength="78.3" lengthAdjust="spacingAndGlyphs">已使用 53.5%</text>
+<text x="224.34" y="52" fill="#b3b7c1" font-size="12.5" textLength="66.66" lengthAdjust="spacingAndGlyphs">138K / 258K</text>
+<rect x="13" y="62.72" width="278" height="6" rx="3" fill="#43464e"/>
+<defs><clipPath id="segments1"><rect x="13" y="62.72" width="278" height="6" rx="3"/></clipPath></defs><g clip-path="url(#segments1)">
+<rect x="13" y="62.72" width="100.66" height="6" rx="0" fill="#749dff"/>
+<rect x="113.66" y="62.72" width="19.83" height="6" rx="0" fill="#ff935c"/>
+<rect x="133.48" y="62.72" width="4.42" height="6" rx="0" fill="#44bcae"/>
+<rect x="137.91" y="62.72" width="1.47" height="6" rx="0" fill="#9394ff"/>
+<rect x="139.38" y="62.72" width="6.91" height="6" rx="0" fill="#c4b7af"/>
+<rect x="146.28" y="62.72" width="0.38" height="6" rx="0" fill="#b393fa"/>
+<rect x="146.66" y="62.72" width="13.94" height="6" rx="0" fill="#8d93a1"/>
+<rect x="160.59" y="62.72" width="0.73" height="6" rx="0" fill="#92b1cb"/>
+<rect x="161.33" y="62.72" width="0.33" height="6" rx="0" fill="#89c999"/>
+<rect x="161.66" y="62.72" width="129.27" height="6" rx="0" fill="#43464e"/>
+</g>
+<svg width="8" height="8" viewBox="0 0 8 8" x="15" y="82.72" color="#f1f2f4" overflow="hidden"><rect width="8" height="8" rx="3" fill="#749dff"></rect></svg>
+<text x="30" y="91.72" fill="#f1f2f4" font-size="12.5" textLength="25" lengthAdjust="spacingAndGlyphs">消息</text>
+<text x="207.31" y="91.72" fill="#b3b7c1" font-size="12.5" textLength="30.19" lengthAdjust="spacingAndGlyphs">93.6K</text>
+<text x="254.66" y="91.72" fill="#f1f2f4" font-size="12.5" font-weight="600" textLength="34.34" lengthAdjust="spacingAndGlyphs">36.2%</text>
+<svg width="8" height="8" viewBox="0 0 8 8" x="15" y="106.72" color="#f1f2f4" overflow="hidden"><rect width="8" height="8" rx="3" fill="#ff935c"></rect></svg>
+<text x="30" y="115.72" fill="#f1f2f4" font-size="12.5" textLength="50" lengthAdjust="spacingAndGlyphs">系统提示</text>
+<text x="207.31" y="115.72" fill="#b3b7c1" font-size="12.5" textLength="30.19" lengthAdjust="spacingAndGlyphs">18.4K</text>
+<text x="261.83" y="115.72" fill="#f1f2f4" font-size="12.5" font-weight="600" textLength="27.17" lengthAdjust="spacingAndGlyphs">7.1%</text>
+<svg width="8" height="8" viewBox="0 0 8 8" x="15" y="130.72" color="#f1f2f4" overflow="hidden"><rect width="8" height="8" rx="3" fill="#44bcae"></rect></svg>
+<text x="30" y="139.72" fill="#f1f2f4" font-size="12.5" textLength="50" lengthAdjust="spacingAndGlyphs">系统工具</text>
+<text x="207.31" y="139.72" fill="#b3b7c1" font-size="12.5" textLength="30.19" lengthAdjust="spacingAndGlyphs">4.12K</text>
+<text x="261.59" y="139.72" fill="#f1f2f4" font-size="12.5" font-weight="600" textLength="27.41" lengthAdjust="spacingAndGlyphs">1.6%</text>
+<svg width="8" height="8" viewBox="0 0 8 8" x="15" y="154.72" color="#f1f2f4" overflow="hidden"><rect width="8" height="8" rx="3" fill="#9394ff"></rect></svg>
+<text x="30" y="163.72" fill="#f1f2f4" font-size="12.5" textLength="50" lengthAdjust="spacingAndGlyphs">子智能体</text>
+<text x="207.31" y="163.72" fill="#b3b7c1" font-size="12.5" textLength="30.19" lengthAdjust="spacingAndGlyphs">1.37K</text>
+<text x="261.59" y="163.72" fill="#f1f2f4" font-size="12.5" font-weight="600" textLength="27.41" lengthAdjust="spacingAndGlyphs">0.5%</text>
+<svg width="8" height="8" viewBox="0 0 8 8" x="15" y="178.72" color="#f1f2f4" overflow="hidden"><rect width="8" height="8" rx="3" fill="#c4b7af"></rect></svg>
+<text x="30" y="187.72" fill="#f1f2f4" font-size="12.5" textLength="25" lengthAdjust="spacingAndGlyphs">技能</text>
+<text x="207.31" y="187.72" fill="#b3b7c1" font-size="12.5" textLength="30.19" lengthAdjust="spacingAndGlyphs">6.42K</text>
+<text x="261.59" y="187.72" fill="#f1f2f4" font-size="12.5" font-weight="600" textLength="27.41" lengthAdjust="spacingAndGlyphs">2.5%</text>
+<svg width="8" height="8" viewBox="0 0 8 8" x="15" y="202.72" color="#f1f2f4" overflow="hidden"><rect width="8" height="8" rx="3" fill="#b393fa"></rect></svg>
+<text x="30" y="211.72" fill="#f1f2f4" font-size="12.5" textLength="25" lengthAdjust="spacingAndGlyphs">插件</text>
+<text x="217.28" y="211.72" fill="#b3b7c1" font-size="12.5" textLength="20.22" lengthAdjust="spacingAndGlyphs">363</text>
+<text x="261.59" y="211.72" fill="#f1f2f4" font-size="12.5" font-weight="600" textLength="27.41" lengthAdjust="spacingAndGlyphs">0.1%</text>
+<svg width="8" height="8" viewBox="0 0 8 8" x="15" y="226.72" color="#f1f2f4" overflow="hidden"><rect width="8" height="8" rx="3" fill="#8d93a1"></rect></svg>
+<text x="30" y="235.72" fill="#f1f2f4" font-size="12.5" textLength="75" lengthAdjust="spacingAndGlyphs">其他及未分类</text>
+<text x="216.77" y="235.72" fill="#b3b7c1" font-size="12.5" textLength="20.73" lengthAdjust="spacingAndGlyphs">13K</text>
+<text x="271.55" y="235.72" fill="#f1f2f4" font-size="12.5" font-weight="600" textLength="17.45" lengthAdjust="spacingAndGlyphs">5%</text>
+<svg width="8" height="8" viewBox="0 0 8 8" x="15" y="250.72" color="#f1f2f4" overflow="hidden"><rect width="8" height="8" rx="3" fill="#92b1cb"></rect></svg>
+<text x="30" y="259.72" fill="#f1f2f4" font-size="12.5" textLength="54.39" lengthAdjust="spacingAndGlyphs">MCP 工具</text>
+<text x="217.28" y="259.72" fill="#b3b7c1" font-size="12.5" textLength="20.22" lengthAdjust="spacingAndGlyphs">686</text>
+<text x="261.59" y="259.72" fill="#f1f2f4" font-size="12.5" font-weight="600" textLength="27.41" lengthAdjust="spacingAndGlyphs">0.3%</text>
+<svg width="8" height="8" viewBox="0 0 8 8" x="15" y="274.72" color="#f1f2f4" overflow="hidden"><rect width="8" height="8" rx="3" fill="#89c999"></rect></svg>
+<text x="30" y="283.72" fill="#f1f2f4" font-size="12.5" textLength="25" lengthAdjust="spacingAndGlyphs">规则</text>
+<text x="217.28" y="283.72" fill="#b3b7c1" font-size="12.5" textLength="20.22" lengthAdjust="spacingAndGlyphs">314</text>
+<text x="261.59" y="283.72" fill="#f1f2f4" font-size="12.5" font-weight="600" textLength="27.41" lengthAdjust="spacingAndGlyphs">0.1%</text>
+<svg width="8" height="8" viewBox="0 0 8 8" x="15" y="298.72" color="#f1f2f4" overflow="hidden"><rect width="8" height="8" rx="3" fill="#43464e"></rect></svg>
+<text x="30" y="307.72" fill="#f1f2f4" font-size="12.5" textLength="50" lengthAdjust="spacingAndGlyphs">剩余空间</text>
+<text x="210.03" y="307.72" fill="#b3b7c1" font-size="12.5" textLength="27.47" lengthAdjust="spacingAndGlyphs">120K</text>
+<text x="254.66" y="307.72" fill="#f1f2f4" font-size="12.5" font-weight="600" textLength="34.34" lengthAdjust="spacingAndGlyphs">46.5%</text>
+<path d="M13 322.22h278" stroke="#414246" stroke-width="1"/>
+<rect x="13" y="331.72" width="278" height="6" rx="3" fill="#43464e"/>
+<defs><clipPath id="segments2"><rect x="13" y="331.72" width="278" height="6" rx="3"/></clipPath></defs><g clip-path="url(#segments2)">
+<rect x="13" y="331.72" width="244.63" height="6" rx="0" fill="#73b1ee"/>
+<rect x="257.63" y="331.72" width="33.36" height="6" rx="0" fill="#ff935c"/>
+</g>
+<svg width="8" height="8" viewBox="0 0 8 8" x="15" y="351.72" color="#f1f2f4" overflow="hidden"><rect width="8" height="8" rx="4" fill="#73b1ee"></rect></svg>
+<text x="30" y="360.72" fill="#f1f2f4" font-size="12.5" textLength="87.5" lengthAdjust="spacingAndGlyphs">缓存复用上下文</text>
+<text x="210.03" y="360.72" fill="#b3b7c1" font-size="12.5" textLength="27.47" lengthAdjust="spacingAndGlyphs">122K</text>
+<text x="264.61" y="360.72" fill="#f1f2f4" font-size="12.5" font-weight="600" textLength="24.39" lengthAdjust="spacingAndGlyphs">88%</text>
+<svg width="8" height="8" viewBox="0 0 8 8" x="15" y="375.72" color="#f1f2f4" overflow="hidden"><rect width="8" height="8" rx="4" fill="#ff935c"></rect></svg>
+<text x="30" y="384.72" fill="#f1f2f4" font-size="12.5" textLength="75" lengthAdjust="spacingAndGlyphs">本步新增输入</text>
+<text x="207.31" y="384.72" fill="#b3b7c1" font-size="12.5" textLength="30.19" lengthAdjust="spacingAndGlyphs">16.6K</text>
+<text x="264.61" y="384.72" fill="#f1f2f4" font-size="12.5" font-weight="600" textLength="24.39" lengthAdjust="spacingAndGlyphs">12%</text>
+<text x="13" y="409.72" fill="#b3b7c1" font-size="11" textLength="125" lengthAdjust="spacingAndGlyphs">最近一次请求输入 · Token</text>
+<text x="235.03" y="409.72" fill="#b3b7c1" font-size="11" textLength="55.97" lengthAdjust="spacingAndGlyphs">已压缩 1 次</text>
+<svg width="7" height="8" viewBox="0 0 7 8" x="13" y="421.45" color="#b3b7c1" overflow="hidden"><path d="M0 0.4 6.3 4 0 7.6Z" fill="currentColor"></path></svg>
+<text x="24.64" y="429.55" fill="#b3b7c1" font-size="11" textLength="44" lengthAdjust="spacingAndGlyphs">统计口径</text>
+</svg>

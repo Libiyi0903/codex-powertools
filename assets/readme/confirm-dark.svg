@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="364" height="260" viewBox="0 0 364 260" font-family="Segoe UI Variable, Segoe UI, Microsoft YaHei UI, system-ui, sans-serif" style="font-variant-numeric:tabular-nums;white-space:pre">
+<title>确认切换分支 · Codex Powertools</title>
+<rect width="100%" height="100%" fill="#1b1c1e"/>
+<defs><filter id="shadow1" x="-50%" y="-100%" width="200%" height="300%"><feDropShadow dx="0" dy="12" stdDeviation="19" flood-color="#000000" flood-opacity="0.267"/><feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#000000" flood-opacity="0.133"/></filter></defs>
+<rect x="6" y="6" width="352" height="247.95" rx="16" fill="#262729" filter="url(#shadow1)"/>
+<rect x="6.5" y="6.5" width="351" height="246.95" rx="15.5" fill="#262729" stroke="#414246" stroke-width="1"/>
+<text x="22" y="34.08" fill="#f1f2f4" font-size="13" font-weight="630" textLength="78" lengthAdjust="spacingAndGlyphs">确认切换分支</text>
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.85" x="326" y="22" width="15" height="15" color="#b3b7c1" overflow="hidden"><path d="M6 6l12 12M6 18 18 6"></path></svg>
+<rect x="17" y="50" width="330" height="100.17" rx="10" fill="#313236"/>
+<text x="28" y="75" fill="#b3b7c1" font-size="12" textLength="24" lengthAdjust="spacingAndGlyphs">仓库</text>
+<text x="68" y="75" fill="#f1f2f4" font-size="12" font-weight="550" textLength="74.63" lengthAdjust="spacingAndGlyphs">D:\Code\atlas</text>
+<text x="28" y="104.39" fill="#b3b7c1" font-size="12" textLength="24" lengthAdjust="spacingAndGlyphs">当前</text>
+<text x="68" y="104.39" fill="#f1f2f4" font-size="12" font-weight="550" textLength="27.03" lengthAdjust="spacingAndGlyphs">main</text>
+<text x="28" y="133.78" fill="#b3b7c1" font-size="12" textLength="36" lengthAdjust="spacingAndGlyphs">切换到</text>
+<text x="80" y="133.78" fill="#61d4b7" font-size="12" font-weight="550" textLength="78.56" lengthAdjust="spacingAndGlyphs">feature/search</text>
+<text x="22" y="173.17" fill="#b3b7c1" font-size="11.5" textLength="310.5" lengthAdjust="spacingAndGlyphs">切换将更新工作区文件。确认后会再次检查任务、改动和工作</text>
+<text x="22" y="191.56" fill="#b3b7c1" font-size="11.5" textLength="46" lengthAdjust="spacingAndGlyphs">树占用。</text>
+<rect x="216" y="211.95" width="48" height="29" rx="8" fill="none" stroke="#a2abff" stroke-width="2"/>
+<text x="228" y="230.75" fill="#f1f2f4" font-size="12" font-weight="550" textLength="24" lengthAdjust="spacingAndGlyphs">取消</text>
+<rect x="271" y="210.95" width="74" height="31" rx="9" fill="#f1f2f4"/>
+<text x="284" y="230.75" fill="#262729" font-size="12" font-weight="550" textLength="48" lengthAdjust="spacingAndGlyphs">确认切换</text>
+</svg>

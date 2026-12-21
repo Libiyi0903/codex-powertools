@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="364" height="334" viewBox="0 0 364 334" font-family="Segoe UI Variable, Segoe UI, Microsoft YaHei UI, system-ui, sans-serif" style="font-variant-numeric:tabular-nums;white-space:pre">
+<title>本地分支 · Codex Powertools</title>
+<rect width="100%" height="100%" fill="#f5f6f8"/>
+<defs><filter id="shadow1" x="-50%" y="-100%" width="200%" height="300%"><feDropShadow dx="0" dy="12" stdDeviation="19" flood-color="#172238" flood-opacity="0.1"/><feDropShadow dx="0" dy="2" stdDeviation="3.5" flood-color="#18263e" flood-opacity="0.043"/></filter></defs>
+<rect x="6" y="6" width="352" height="321.5" rx="16" fill="#ffffff" filter="url(#shadow1)"/>
+<rect x="6.5" y="6.5" width="351" height="320.5" rx="15.5" fill="#ffffff" stroke="#e5e7ea" stroke-width="1"/>
+<text x="22" y="34.08" fill="#1e2126" font-size="13" font-weight="630" textLength="52" lengthAdjust="spacingAndGlyphs">本地分支</text>
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.85" x="326" y="22" width="15" height="15" color="#626971" overflow="hidden"><path d="M6 6l12 12M6 18 18 6"></path></svg>
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.85" x="22" y="53.33" width="14" height="14" color="#626971" overflow="hidden"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18"></path></svg>
+<text x="42" y="64" fill="#626971" font-size="11.5" textLength="69.19" lengthAdjust="spacingAndGlyphs">D:\Code\atlas</text>
+<rect x="17" y="78.67" width="330" height="37.22" rx="9" fill="#11856c" fill-opacity="0.08"/>
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.85" x="25" y="90.28" width="14" height="14" color="#11856c" overflow="hidden"><path d="M4 12l5 5L20 6"></path></svg>
+<text x="49" y="101.58" fill="#1e2126" font-size="12" textLength="26.14" lengthAdjust="spacingAndGlyphs">main</text>
+<text x="312" y="100.67" fill="#11856c" font-size="10.5" textLength="21" lengthAdjust="spacingAndGlyphs">当前</text>
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.85" x="25" y="127.39" width="14" height="14" color="#626971" overflow="hidden"><path d="M6 3v12m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6Zm12-6a3 3 0 1 0 0-6 3 3 0 1 0 0 6Zm0 0c0 8-9 3-10 7"></path></svg>
+<text x="49" y="138.69" fill="#1e2126" font-size="12" textLength="76.11" lengthAdjust="spacingAndGlyphs">feature/search</text>
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.85" x="25" y="164.39" width="14" height="14" color="#626971" overflow="hidden"><path d="M6 3v12m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6Zm12-6a3 3 0 1 0 0-6 3 3 0 1 0 0 6Zm0 0c0 8-9 3-10 7"></path></svg>
+<text x="49" y="175.69" fill="#1e2126" font-size="12" textLength="90.13" lengthAdjust="spacingAndGlyphs">fix/session-menu</text>
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.85" x="25" y="201.39" width="14" height="14" color="#626971" overflow="hidden"><path d="M6 3v12m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6Zm12-6a3 3 0 1 0 0-6 3 3 0 1 0 0 6Zm0 0c0 8-9 3-10 7"></path></svg>
+<text x="49" y="212.69" fill="#1e2126" font-size="12" textLength="84.17" lengthAdjust="spacingAndGlyphs">refactor/toolbar</text>
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.85" x="25" y="238.39" width="14" height="14" color="#626971" overflow="hidden"><path d="M6 3v12m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6Zm12-6a3 3 0 1 0 0-6 3 3 0 1 0 0 6Zm0 0c0 8-9 3-10 7"></path></svg>
+<text x="49" y="249.69" fill="#1e2126" font-size="12" textLength="57.33" lengthAdjust="spacingAndGlyphs">release/1.4</text>
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.85" x="25" y="283.19" width="14" height="14" color="#626971" overflow="hidden"><path d="M5 10h14v11H5zm3 0V7a4 4 0 0 1 8 0v3"></path></svg>
+<text x="49" y="285.89" fill="#626971" font-size="12" textLength="81.19" lengthAdjust="spacingAndGlyphs">docs/quickstart</text>
+<text x="49" y="303.28" fill="#626971" font-size="10.5" textLength="111.75" lengthAdjust="spacingAndGlyphs">D:\Worktrees\atlas-docs</text>
+<rect x="295.5" y="280.58" width="43.5" height="19.22" rx="6" fill="#f5f6f8"/>
+<text x="301.5" y="293.58" fill="#626971" font-size="10.5" textLength="31.5" lengthAdjust="spacingAndGlyphs">已占用</text>
+</svg>

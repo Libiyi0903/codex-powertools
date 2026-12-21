@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="304" height="276" viewBox="0 0 304 276" font-family="Segoe UI Variable, Segoe UI, Microsoft YaHei UI, system-ui, sans-serif" style="font-variant-numeric:tabular-nums;white-space:pre">
+<title>账号额度 · Codex Powertools</title>
+<rect width="100%" height="100%" fill="#1b1c1e"/>
+<rect x="0.5" y="0.5" width="303" height="274.41" rx="12.5" fill="#262729" stroke="#414246" stroke-width="1"/>
+<text x="14" y="25.77" fill="#f1f2f4" font-size="13" font-weight="650" textLength="52.41" lengthAdjust="spacingAndGlyphs">账号额度</text>
+<svg viewBox="0 0 16 16" height="14" width="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" x="194" y="13.27" color="#b3b7c1" overflow="hidden"><path d="M13 6a5.3 5.3 0 1 0 .1 4M13.4 2.5V6H10"></path></svg>
+<text x="213" y="24" fill="#b3b7c1" font-size="11.5" textLength="46" lengthAdjust="spacingAndGlyphs">刷新额度</text>
+<svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" x="275" y="12.27" color="#b3b7c1" overflow="hidden"><path d="M5 5l8 8M13 5l-8 8"></path></svg>
+<path d="M13 39.05h278" stroke="#414246" stroke-width="1"/>
+<svg width="7" height="7" viewBox="0 0 7 7" x="13" y="52.41" color="#f1f2f4" overflow="hidden"><circle cx="3.5" cy="3.5" r="3.5" fill="#71b6ff"></circle></svg>
+<text x="26" y="60.55" fill="#f1f2f4" font-size="13" font-weight="650" textLength="38.33" lengthAdjust="spacingAndGlyphs">Codex</text>
+<text x="203.63" y="59.98" fill="#b3b7c1" font-size="11" textLength="87.38" lengthAdjust="spacingAndGlyphs">上次更新 11:00:00</text>
+<text x="13" y="88.34" fill="#f1f2f4" font-size="12.5" font-weight="550" textLength="60.39" lengthAdjust="spacingAndGlyphs">5 小时额度</text>
+<text x="236.59" y="88.27" fill="#b3b7c1" font-size="11.5" textLength="26.16" lengthAdjust="spacingAndGlyphs">剩余&#160;</text>
+<text x="262.75" y="88.27" fill="#f1f2f4" font-size="14" font-weight="650" textLength="28.25" lengthAdjust="spacingAndGlyphs">88%</text>
+<rect x="13" y="97.42" width="278" height="6" rx="3" fill="#414246"/>
+<rect x="13" y="97.42" width="244.63" height="6" rx="3" fill="#71b6ff"/>
+<text x="13" y="120.42" fill="#b3b7c1" font-size="11.5" textLength="127.39" lengthAdjust="spacingAndGlyphs">重置时间 12月19日 13:58</text>
+<text x="234.16" y="120.42" fill="#b3b7c1" font-size="11.5" textLength="56.84" lengthAdjust="spacingAndGlyphs">02:58:00 后</text>
+<text x="13" y="148.05" fill="#f1f2f4" font-size="12.5" font-weight="550" textLength="50" lengthAdjust="spacingAndGlyphs">每周额度</text>
+<text x="236.59" y="147.97" fill="#b3b7c1" font-size="11.5" textLength="26.16" lengthAdjust="spacingAndGlyphs">剩余&#160;</text>
+<text x="262.75" y="147.97" fill="#f1f2f4" font-size="14" font-weight="650" textLength="28.25" lengthAdjust="spacingAndGlyphs">74%</text>
+<rect x="13" y="157.13" width="278" height="6" rx="3" fill="#414246"/>
+<rect x="13" y="157.13" width="205.72" height="6" rx="3" fill="#71b6ff"/>
+<svg width="2" height="10" viewBox="0 0 2 10" style="left: 89.286%;" x="260.2" y="155.13" color="#b3b7c1" overflow="visible"><rect x="-1" y="-1" width="4" height="12" rx="2" fill="#262729"></rect><rect width="2" height="10" rx="1" fill="currentColor"></rect></svg>
+<text x="13" y="180.13" fill="#b3b7c1" font-size="11.5" textLength="127.39" lengthAdjust="spacingAndGlyphs">重置时间 12月25日 17:00</text>
+<text x="210.16" y="180.13" fill="#b3b7c1" font-size="11.5" textLength="80.84" lengthAdjust="spacingAndGlyphs">6 天 06:00:00 后</text>
+<rect x="13" y="193.67" width="278" height="71.73" rx="9" fill="#313236"/>
+<svg width="2" height="10" viewBox="0 0 2 10" x="22" y="203.67" color="#b3b7c1" overflow="hidden"><rect width="2" height="10" rx="1" fill="currentColor"></rect></svg>
+<text x="29" y="212.67" fill="#b3b7c1" font-size="11" textLength="96.14" lengthAdjust="spacingAndGlyphs">7 天匀速参考 89.3%</text>
+<text x="238" y="212.67" fill="#b3b7c1" font-size="11" textLength="44" lengthAdjust="spacingAndGlyphs">本地估算</text>
+<text x="22" y="233.81" fill="#f1f2f4" font-size="12" textLength="54.77" lengthAdjust="spacingAndGlyphs">第 1 / 7 天</text>
+<text x="166.08" y="233.81" fill="#efb65f" font-size="12" font-weight="550" textLength="115.92" lengthAdjust="spacingAndGlyphs">消耗超前 15 个百分点</text>
+<text x="22" y="253.61" fill="#b3b7c1" font-size="12" textLength="90.73" lengthAdjust="spacingAndGlyphs">后续预算 12%/天</text>
+<text x="199.88" y="253.61" fill="#b3b7c1" font-size="12" textLength="82.13" lengthAdjust="spacingAndGlyphs">预计可撑 2.1 天</text>
+</svg>

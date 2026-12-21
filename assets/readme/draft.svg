@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1056" height="210" viewBox="0 0 704 140" font-family="Segoe UI Variable, Segoe UI, Microsoft YaHei UI, system-ui, sans-serif" style="font-variant-numeric:tabular-nums;white-space:pre">
+<title>新会话 · Codex Powertools</title>
+<rect width="100%" height="100%" fill="#f5f6f8"/>
+<defs><filter id="shadow1" x="-50%" y="-100%" width="200%" height="300%"><feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#18263e" flood-opacity="0.043"/></filter></defs>
+<rect x="14" y="14" width="676" height="112" rx="24" fill="#ffffff" filter="url(#shadow1)"/>
+<rect x="14.5" y="14.5" width="675" height="111" rx="23.5" fill="#ffffff" stroke="#e1e4e9" stroke-width="1"/>
+<text x="35" y="49" fill="#646977" font-size="14" textLength="136.27" lengthAdjust="spacingAndGlyphs">试着在这里输入草稿…</text>
+<svg width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" stroke-width="1.6" x="33" y="85.98" color="#646977" overflow="hidden"><path d="M9 1v16M1 9h16"></path></svg>
+<svg width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round" x="65" y="86.98" color="#646977" overflow="hidden"><path d="M10 2 3 5v4q0 6 7 9 7-3 7-9V5zM7 10l2 2 4-4"></path></svg>
+<text x="86" y="99.59" fill="#646977" font-size="13" font-weight="500" textLength="26" lengthAdjust="spacingAndGlyphs">批准</text>
+<svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.5" fill="none" x="117" y="88.98" color="#646977" overflow="hidden"><path d="M2 4l4 4 4-4"></path></svg>
+<text x="483.31" y="99.59" fill="#202128" font-size="13" font-weight="500" textLength="46.64" lengthAdjust="spacingAndGlyphs">GPT-6.3</text>
+<text x="534.95" y="99.59" fill="#9c58ea" font-size="13" font-weight="500" textLength="63.05" lengthAdjust="spacingAndGlyphs">Astra Ultra</text>
+<svg width="17" height="17" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none" x="612" y="86.5" color="#646977" overflow="hidden"><rect x="7" y="1.6" width="6" height="10" rx="3"></rect><path d="M4 9a6 6 0 0 0 12 0M10 15v3"></path></svg>
+<rect x="643" y="79" width="32" height="32" rx="16" fill="#202128"/>
+<svg width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" x="650" y="86" color="#ffffff" overflow="hidden"><path d="M9 15V3M3.5 8.5L9 3l5.5 5.5"></path></svg>
+<svg viewBox="0 0 18 18" width="16" height="16" fill="none" x="136" y="87" color="#6b6b76" overflow="hidden"><circle cx="9" cy="9" r="6.5" stroke-width="1.9" stroke="#509335" opacity="0.2"></circle><circle cx="9" cy="9" r="6.5" stroke-width="1.9" stroke="#509335" pathLength="100" transform="rotate(-90 9 9)" stroke-linecap="round" stroke-dasharray="57 100"></circle><path d="M9.6 5.5 7.1 9.4h2l-.7 3.1 2.5-3.9h-2Z" fill="#509335"></path></svg>
+<text x="156" y="99" fill="#509335" font-size="12" font-weight="550" font-family="Bahnschrift, Segoe UI, sans-serif" textLength="21.03" lengthAdjust="spacingAndGlyphs">57%</text>
+</svg>
