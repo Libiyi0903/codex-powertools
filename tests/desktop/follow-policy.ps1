@@ -8,6 +8,8 @@ $tag='00123456789012345678'
 $plain='"'+$exe+'"'
 $toast=$plain+' type=click&tag='+$tag
 $quoted=$plain+' "type=click&tag='+$tag+'"'
+$marker='--codex-update-attempt=12345678-90ab-4cde-89ab-0123456789ab'
+$updated=$plain+' '+$marker
 foreach ($launch in @($toast,$quoted,($exe+[char]9+'type=click&tag='+$tag))) {
     $item=Get-PowertoolsActivation $launch $exe
     if ($item.kind -ne 'ordinary' -or $item.notificationTag -cne $tag) { throw 'Lost notification activation' }
@@ -20,6 +22,9 @@ foreach ($launch in @(
     '', ($plain+' type=click&tag='), ($plain+' type=click&tag=+1'), ($toast+'0'),
     ($toast+' --profile-directory=test'), ($toast+' type=click&tag=2'), ($toast+'&action=send'),
     ($plain+' --single-argument codex://'), ($plain+' --remote-debugging-pipe'),
+    ($plain+' --codex-update-attempt='), ($updated+'0'), ($updated.Replace('-4cde-','-4cde')),
+    ($updated.Replace('-89ab-','-c9ab-')), ($updated+' '+$marker), ($updated+' codex://'),
+    ($updated+' --profile-directory=test'), ($toast+' '+$marker), ($updated+' type=click&tag=42'),
     ($plain+' type=Click&tag=42'), ($plain+' type=click&tag=１２'), ($plain+' type=reply&tag=1'),
     ($plain+' "type=click&tag=1'), ($plain+'type=click&tag=1'), ($toast+'"'), ($toast+[char]10),
     ($plain+' "file.txt"'), ($toast.Replace('ChatGPT.exe','ChatGPTXexe'))
@@ -31,10 +36,10 @@ foreach ($launch in @(
 function Get-PowertoolsRepairSnapshot {
     $item=$script:steps[0]
     if ($script:steps.Count -gt 1) { $script:steps=@($script:steps | Select-Object -Skip 1) }
-    if ($item -notin 'A','B','N','M') { return @{kind=$item} }
+    if ($item -notin 'A','B','N','M','U') { return @{kind=$item} }
     $born=$script:birth
     if ($item -eq 'B') { $born++ }
-    $launch=switch ($item) { 'N' {$toast} 'M' {$quoted.Replace($tag,'42')} default {$plain} }
+    $launch=switch ($item) { 'N' {$toast} 'M' {$quoted.Replace($tag,'42')} 'U' {$updated} default {$plain} }
     $activation=Get-PowertoolsActivation $launch $exe
     $activation.birth=$born
     $activation.identity=if ($item -eq 'B') { 'B' } else { 'A' }
@@ -50,10 +55,14 @@ function Request-PowertoolsDesktopExit($sample) {
     $script:closed++
     return !$case.refuse
 }
-function Start-PowertoolsAfterExit([string]$NotificationTag) {
+function Get-PowertoolsStatus {
+    if ($script:launched) { return @{phase='connected'; privatePipe=(!$case.failOpen)} }
+    return @{assistantRunning=[bool]$case.otherHost; instances=[int]$case.otherClient}
+}
+function Invoke-PowertoolsDesktopStart([string]$NotificationTag) {
     $script:forwarded=$NotificationTag
     $script:opened++
-    return !$case.failOpen
+    $script:launched=$true
 }
 
 $signal=New-Object PSObject
@@ -65,6 +74,13 @@ $signal | Add-Member -MemberType ScriptMethod -Name WaitOne -Value {
     return [bool]$case.lateCancel
 }
 $cases=@(
+    @{ list='U'; expected='repaired'; delay=1; close=1; open=1 },
+    @{ list='starting,U'; expected='repaired'; delay=1; close=1; open=1 },
+    @{ list='U'; expected='existing'; existing=$true },
+    @{ list='U'; expected='existing'; age=45; visible=1 },
+    @{ list='U,U,arguments'; expected='changed'; delay=1 },
+    @{ list='U'; expected='launch-failed'; delay=1; close=1; otherHost=$true },
+    @{ list='A'; expected='launch-failed'; delay=1; close=1; otherClient=$true },
     @{ list='A'; expected='repaired'; delay=1; close=1; open=1 },
     @{ list='A'; expected='repaired'; visible=1; delay=1; close=1; open=1 },
     @{ list='N'; expected='repaired'; visible=1; delay=1; close=1; open=1; tag=$tag },
@@ -113,6 +129,7 @@ $cases=@(
 foreach ($case in $cases) {
     $script:steps=@($case.list -split ',')
     $script:closed=$script:opened=$script:delays=0
+    $script:launched=$false
     $script:forwarded=''
     $script:birth=[DateTime]::UtcNow.AddSeconds(-[int]$case.age-1).ToFileTimeUtc()
     $notBefore=if ($case.existing) { $script:birth+1 } else { $script:birth-1 }
@@ -136,6 +153,7 @@ function Get-PowertoolsNewProcess {
     $script:birth=$script:base+$script:index
     $script:steps=if ($stage -eq 'managed') { ,@('connected') } else { ,@('A') }
     $script:case=@{refuse=($stage -eq 'refused')}
+    $script:launched=$false
     $script:current=[PSCustomObject]@{ StartTime=[DateTime]::FromFileTimeUtc($script:birth); HasExited=$false }
     $script:current | Add-Member -MemberType ScriptMethod -Name Dispose -Value { $script:disposed++ }
     return $script:current

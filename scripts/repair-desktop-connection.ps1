@@ -6,7 +6,10 @@ function Get-PowertoolsActivation([string]$Line,[string]$Executable) {
     $program=[regex]::Escape($Executable)
     $prefix='\A(?i:"'+$program+'"|'+$program+')'
     $click='type=click&tag=(?<tag>[0-9]{1,20})'
-    $pattern=$prefix+'(?:[ \t]+(?:"'+$click+'"|'+$click+'))?\z'
+    # The Store app consumes this one-shot restart marker on startup. Accept
+    # it only as the sole argument and never replay it on the pipe launch.
+    $update='--codex-update-attempt=[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
+    $pattern=$prefix+'(?:[ \t]+(?:"'+$click+'"|'+$click+'|'+$update+'))?\z'
     $match=[regex]::Match($Line.Trim([char[]]@(32,9)), $pattern)
     if (!$match.Success) { return @{kind='arguments'} }
     return @{kind='ordinary'; notificationTag=$match.Groups['tag'].Value}
@@ -100,9 +103,15 @@ function Request-PowertoolsDesktopExit($sample) {
     return $false
 }
 
-function Start-PowertoolsAfterExit([string]$NotificationTag) {
-    if ((Test-PowertoolsHost) -or @(Get-PowertoolsClients).Count) { return $false }
+function Invoke-PowertoolsDesktopStart([string]$NotificationTag) {
     & (Join-Path $PSScriptRoot 'control-desktop-plugin.ps1') -Action Start -NotificationTag $NotificationTag
+}
+
+function Start-PowertoolsAfterExit([string]$NotificationTag) {
+    # Recheck both current and legacy hosts in case another launch won the race.
+    $before=Get-PowertoolsStatus
+    if ($before.assistantRunning -or $before.instances) { return $false }
+    Invoke-PowertoolsDesktopStart $NotificationTag
     $after=Get-PowertoolsStatus
     return $after.phase -eq 'connected' -and $after.privatePipe
 }

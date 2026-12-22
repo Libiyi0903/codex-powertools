@@ -157,6 +157,8 @@ npm.cmd run update
 
 用 `Enable-DesktopAutoFollow.cmd` 开启，或用 `Disable-DesktopAutoFollow.cmd` 关闭。两者均保留当前窗口和 ChatGPT 原有的自启设置。
 
+Windows 更新客户端后，如果重启参数只有 `--codex-update-attempt=<UUID v4>`，助手会按普通启动检查连接。重开时不会重复传递更新标记。带有其他参数的更新启动仍会保留原窗口。
+
 ## 更新与移除
 
 ### 1、更新到最新版
