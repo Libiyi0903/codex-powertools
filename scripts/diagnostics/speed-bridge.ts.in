@@ -1,0 +1,76 @@
+// Inserted into an isolated COPY of the accepted bridge, never in src.
+import { createHash as speedHash } from 'node:crypto';
+import { writeFile as speedWrite, rename as speedRename } from 'node:fs/promises';
+const speedConfig = CONFIG_HERE;
+const speedOutput = new URL('../../../../tmp/' + speedConfig.run + '/sample.json', import.meta.url);
+const speedDigest = (s: string) => speedHash('sha256').update(speedConfig.run + s).digest('hex');
+function speedProbe(evaluate: <T>(s: string) => Promise<T>) {
+  const key = 'globalThis.' + speedConfig.key;
+  let live = false, busy = false, closed = false, version = -1, last = '';
+  let pending: Promise<Sample> | undefined;
+  let panel: object | null = null;
+  const presentations: {output:number;duration:number;speed:number|null;at:number}[] = [];
+  const save = async (value: object) => {
+    const bytes = JSON.stringify(value);
+    if (bytes === last || bytes.length > 64000) return;
+    const tmp = new URL('./sample.tmp', speedOutput);
+    await speedWrite(tmp, bytes);
+    await speedRename(tmp, speedOutput);
+    last = bytes;
+  };
+  async function stop() {
+    closed = true;
+    if (pending) await pending.catch(() => {});
+    if (live || pending) {
+      const cleared = await evaluate<boolean>(key + '?.stop(); typeof ' + key + ' === "undefined"').catch(() => false);
+      if (cleared) await speedWrite(new URL('./detached', speedOutput), 'ok');
+    }
+  }
+  type Sample = { state: string; turn?: string; events?: {item:string}[]; dom?: {item:string}[] };
+  async function tick(view: Reading) {
+    if (closed) return;
+    const bound = !!view.threadId && view.state === 'identified' && !view.tracker?.open &&
+      speedDigest(view.threadId) === speedConfig.target;
+    if (!bound || Date.now() >= speedConfig.until || ((live || pending) && version !== view.revision)) {
+      if (live || pending) await stop();
+      else if (!busy) await save({state: view.threadId ? 'different-thread' : 'unbound'});
+      return;
+    }
+    if (busy) return;
+    busy = true;
+    try {
+      const expression = live ? key + '?.read() ?? {state:"gone"}' :
+        '(' + speedConfig.observe + ')(' + JSON.stringify(view.threadId) + ',' + speedConfig.until + ',' + JSON.stringify(speedConfig.key) + ')';
+      version = view.revision;
+      pending = evaluate<Sample>(expression);
+      const result = await pending;
+      if (closed) return;
+      if (result.state !== 'observing' || !result.turn) {
+        if (!live) await save({state:result.state});
+        else await stop();
+        return;
+      }
+      live = true;
+      version = view.revision;
+      result.turn = speedDigest(result.turn);
+      for (const row of [...(result.events ?? []), ...(result.dom ?? [])]) row.item = speedDigest(row.item);
+      await save({...result, panel, presentations});
+    } catch {
+      if (!live) await save({state:'attach-error'}).catch(() => {});
+    } finally { busy = false; }
+  }
+  return {tick, stop, present(value: import('../../contracts/desktop-bridge.ts').Presentation) {
+    const m = value.metrics;
+    if (!live || closed || !m || typeof m === 'string' || !value.threadId ||
+        speedDigest(value.threadId) !== speedConfig.target || value.revision !== version) return;
+    const point = m.trend.at(-1);
+    if (!point) { panel = null; return; }
+    const prev = presentations.at(-1);
+    if (point.output !== prev?.output || point.durationMs !== prev.duration || prev.speed !== m.speed) {
+      const sample = { output:point.output, duration:point.durationMs, speed:m.speed, at:Date.now() };
+      presentations.push(sample);
+      if (presentations.length > 32) presentations.shift();
+      panel = sample;
+    }
+  }};
+}
