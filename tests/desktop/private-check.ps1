@@ -1,6 +1,6 @@
 ﻿#requires -Version 7.4
 [CmdletBinding()]
-param([ValidateSet('managed','ordinary','repair','background','auto','auto-visible','taskbar','notification')][string]$Mode='managed')
+param([ValidateSet('managed','ordinary','repair','background','auto','auto-visible','taskbar','notification','lifecycle')][string]$Mode='managed')
 $ErrorActionPreference='Stop'
 $package=Get-AppxPackage OpenAI.Codex
 if (@($package).Count -ne 1) {throw 'No unique desktop installation'}
@@ -16,8 +16,13 @@ $dir=Join-Path $parent $name
 $null=New-Item -ItemType Directory -Path $dir
 $exit=1
 try {
-    & node.exe (Join-Path $PSScriptRoot 'private-check.ts') $exe $dir $Mode
-    $exit=$LASTEXITCODE
+    if ($Mode -eq 'lifecycle') {
+        & (Join-Path $PSScriptRoot 'lifecycle.ps1') -FixtureRoot $dir -Executable $exe
+        $exit=0
+    } else {
+        & node.exe (Join-Path $PSScriptRoot 'private-check.ts') $exe $dir $Mode
+        $exit=$LASTEXITCODE
+    }
 } finally {
     for ($i=0;$i -lt 20;$i++) {
         $running=@(Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'" |

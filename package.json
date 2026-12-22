@@ -36,6 +36,7 @@
     "check:taskbar": "powershell.exe -NoProfile -NonInteractive -File tests/desktop/taskbar-check.ps1",
     "test:repair": "pwsh -NoProfile -File tests/desktop/private-check.ps1 -Mode repair",
     "test:auto": "pwsh -NoProfile -File tests/desktop/private-check.ps1 -Mode auto",
+    "test:lifecycle": "pwsh -NoProfile -File tests/desktop/private-check.ps1 -Mode lifecycle",
     "test:notification": "pwsh -NoProfile -File tests/desktop/private-check.ps1 -Mode notification",
     "test:follow": "powershell.exe -NoProfile -NonInteractive -File tests/desktop/follow-policy.ps1",
     "test:login": "powershell.exe -NoProfile -NonInteractive -File tests/desktop/login-check.ps1",
