@@ -12,6 +12,7 @@ const control = watchControl();
 const [run = '', token = ''] = process.argv.slice(3);
 const gate = () => background ? control.gate(run, token) : control.gate();
 const cancelled = new Error('Watch interrupted');
+const checkFailed = new Error('Check failed');
 async function beforeReady() {
   if (await gate() !== 'active') throw cancelled;
 }
@@ -24,12 +25,13 @@ async function report(phase: string) {
       else if (reported === 'branch-paused') console.log('已恢复 biyi 分支监听。');
     }
     reported = phase;
-    return;
+    return true;
   }
-  if (reported === phase && Date.now() - renewed < 7000) return;
-  await control.report(run, token, phase);
+  if (reported === phase && Date.now() - renewed < 7000) return true;
+  if (!await control.report(run, token, phase)) return false;
   reported = phase;
   renewed = Date.now();
+  return true;
 }
 
 // A failing test can be fixed without touching a plugin file. Retry that
@@ -54,7 +56,7 @@ async function alreadyPublished(hash: string) {
 
 function check(...args: string[]) {
   const run = spawnSync(process.execPath, args, { cwd: project, stdio: 'inherit', windowsHide: true });
-  if (run.status !== 0) throw new Error('Check failed');
+  if (run.status !== 0) throw checkFailed;
 }
 
 // Content polling tolerates atomic editor saves on Windows. Never publish a
@@ -86,8 +88,10 @@ do {
       }
       await wait(600);
       if (hash !== await builds.fingerprint() || await gate() !== 'active') continue;
-      await report('checking');
+      if (!await report('checking')) continue;
       failedInputs = await checkInputs();
+      // The branch or connection may have changed during heartbeat retries.
+      if (await gate() !== 'active') throw cancelled;
     }
     previous = hash;
     check(join(project, 'node_modules', 'typescript', 'bin', 'tsc'), '--noEmit');
@@ -115,7 +119,8 @@ do {
     console.error('未发布本次变更。请检查测试结果或保存状态，当前客户端不受影响。');
     if (!watch) process.exitCode = 1;
     else {
-      await report('check-failed').catch(() => {});
+      if (error !== checkFailed) previous = failedInputs = '';
+      await report(error === checkFailed ? 'check-failed' : 'watch-error');
       await wait(1000);
     }
   }

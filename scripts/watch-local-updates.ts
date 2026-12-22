@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { desktopStateDir, project, releases } from './local-release-store.ts';
 
 // Check this checkout's HEAD on each poll, without starting Git every 750 ms.
@@ -97,9 +98,21 @@ export function watchControl(root = project) {
     return await onWatchBranch(root) ? 'active' : 'branch-paused';
   }
   async function report(run: string, token: string, phase: string) {
-    const tmp = status + '.' + process.pid + '.tmp';
-    await writeFile(tmp, JSON.stringify({ run, token, phase, heartbeat: Date.now(), pid: process.pid }));
-    await rename(tmp, status);
+    // A Windows reader can briefly block replacement. Keep the last complete
+    // heartbeat visible and never turn a status I/O error into a failed check.
+    for (const delay of [0, 30, 60, 120]) {
+      if (delay) await wait(delay);
+      const tmp = status + '.' + randomUUID() + '.tmp';
+      try {
+        await writeFile(tmp, JSON.stringify({ run, token, phase, heartbeat: Date.now(), pid: process.pid }), { flag: 'wx' });
+        await rename(tmp, status);
+        return true;
+      } catch (error) {
+        await unlink(tmp).catch(() => {});
+        if (!['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '')) break;
+      }
+    }
+    return false;
   }
   async function inspect() {
     const value = await preference(), current = await host();

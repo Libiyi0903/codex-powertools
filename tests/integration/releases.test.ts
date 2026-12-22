@@ -203,6 +203,78 @@ test('foreground watch waits on dev, manual update still works and biyi resumes 
   }
 });
 
+test('heartbeat collisions retry without false checks, leaking temp files or bypassing the gate', async t => {
+  const { root, git, builds, control, first, options } = await watchFixture(t);
+  git('switch', 'dev');
+  await writeFile(join(root, '.runtime/desktop-host/state.json'),
+    JSON.stringify({ run: 'test', phase: 'connected', heartbeat: Date.now(), summary: bound }));
+  // Inject Windows sharing errors in this child only, also on non-Windows CI.
+  await writeFile(join(root, 'collision.mjs'), `
+    import fs from 'node:fs/promises';
+    import { syncBuiltinESMExports } from 'node:module';
+    import { basename } from 'node:path';
+    const rename = fs.rename;
+    let first = true;
+    fs.rename = async (src, dst) => {
+      if (basename(dst) === 'watch.json') {
+        const { phase } = JSON.parse(await fs.readFile(src, 'utf8'));
+        await fs.appendFile('attempts', phase + '\\n');
+        if (phase === 'checking') {
+          await fs.writeFile('.runtime/watch.enabled', 'off');
+          throw Object.assign(Error('persistent'), { code: 'EBUSY' });
+        }
+        if (first) {
+          first = false;
+          throw Object.assign(Error('transient'), { code: 'EPERM' });
+        }
+      }
+      return rename(src, dst);
+    };
+    syncBuiltinESMExports();
+  `);
+  await writeFile(join(root, 'node_modules/typescript/bin/tsc'), "require('node:fs').writeFileSync('ran-tsc', '')");
+  const child = spawn(process.execPath, ['--import', './collision.mjs', 'scripts/publish-local-update.ts',
+    '--watch-connected', 'test', 'test'], { ...options, stdio: 'ignore' });
+  const exit = once(child, 'exit');
+  try {
+    await until(async () => (await control.inspect()).phase === 'branch-paused');
+    git('switch', 'biyi');
+    await until(async () => child.exitCode !== null);
+    assert.equal(child.exitCode, 0);
+    const attempts = (await readFile(join(root, 'attempts'), 'utf8')).trim().split('\n');
+    assert.deepEqual(attempts, ['branch-paused', 'branch-paused', 'checking', 'checking', 'checking', 'checking']);
+    assert.equal((await readdir(root)).includes('ran-tsc'), false);
+    assert.equal((await readdir(join(root, '.runtime'))).some(name => name.endsWith('.tmp')), false);
+    assert.equal(await builds.request(), first);
+  } finally {
+    if (child.exitCode === null) child.kill();
+    await exit;
+  }
+});
+
+test('a real type error reports check-failed and blocks publication until repaired', async t => {
+  const { root, git, worker, builds, control, first, options } = await watchFixture(t);
+  git('switch', 'biyi');
+  await writeFile(join(root, '.runtime/desktop-host/state.json'),
+    JSON.stringify({ run: 'test', phase: 'connected', heartbeat: Date.now(), summary: bound }));
+  await writeFile(worker, 'export const value: number = "bad"');
+  const child = spawn(process.execPath, ['scripts/publish-local-update.ts', '--watch-connected', 'test', 'test'], options);
+  const exit = once(child, 'exit');
+  let output = '';
+  child.stdout.on('data', data => { output += data; });
+  try {
+    await until(async () => (await control.inspect()).phase === 'check-failed' && output.includes('TS2322'));
+    assert.equal(await builds.request(), first);
+    await writeFile(worker, 'export const value: number = 2');
+    const fixed = await builds.fingerprint();
+    await until(async () => !!(await builds.request())?.startsWith(fixed));
+    await until(async () => (await control.inspect()).phase === 'watching');
+  } finally {
+    if (child.exitCode === null) child.kill();
+    await exit;
+  }
+});
+
 test('background watch pauses off biyi, retries after test repair and stops with its host', async t => {
   const { root, git, worker, check, builds, control, first, options } = await watchFixture(t);
   await writeFile(check, 'throw Error("test fixture")');
