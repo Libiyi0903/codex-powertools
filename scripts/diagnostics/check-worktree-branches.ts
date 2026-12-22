@@ -9,7 +9,8 @@ async function check() {
   const match = await resolveThread(process.env.CODEX_THREAD_ID ?? '');
   if (match.state !== 'bound') throw new Error('No binding');
   const reader = new MetricsReader(match.workspace);
-  const max = 4 + Math.ceil((await stat(match.workspace.rollout)).size / (2 * 1024 * 1024));
+  const inherited = match.workspace.history?.reduce((bytes, slice) => bytes + slice.bytes, 0) ?? 0;
+  const max = 4 + Math.ceil(((await stat(match.workspace.rollout)).size + inherited) / (2 * 1024 * 1024));
   for (let n = 0; n < max; n++) {
     const read = await reader.read();
     if (read === 'unavailable') break;
