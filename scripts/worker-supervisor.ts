@@ -83,32 +83,54 @@ export class Supervisor {
   #active: Runtime;
   constructor(initial: Runtime) { this.#active = initial; }
 
-  async start() {
+  async start(check?: () => void) {
+    check?.();
     await this.#active.prepare();
+    check?.();
     return this.#active.tick();
   }
   tick() { return this.#active.tick(); }
   stop() { return this.#active.close(); }
 
-  async replace(next: Runtime): Promise<'updated' | 'kept' | 'rolled-back'> {
+  async replace(next: Runtime, candidate?: { valid(): boolean; accept(): Promise<void> }) {
     const previous = this.#active;
-    let paused = false;
+    let paused = false, interrupted = false;
+    function check() {
+      if (candidate && !candidate.valid()) {
+        interrupted = true;
+        throw new Error('Handover interrupted');
+      }
+    }
     try {
+      check();
       await next.prepare();
+      check();
       const before = await previous.tick();
+      check();
       await previous.pause();
       paused = true;
+      check();
       const first = await next.tick();
       if (!healthy(before, first)) throw new Error('First mount failed');
+      check();
       await wait(180);
+      check();
       const second = await next.tick();
       if (!healthy(before, second)) throw new Error('Verification failed');
+      check();
+      // Retain the old worker until the guarded acceptance is durable.
+      if (candidate) {
+        try { await candidate.accept(); }
+        catch (error) { interrupted = true; throw error; }
+      }
     } catch {
       await next.close();
-      if (!paused) return 'kept';
-      const restored = await previous.tick();
-      if (restored.counts.reconnecting) throw new Error('Restore failed');
-      return 'rolled-back';
+      if (paused) {
+        const restored = await previous.tick();
+        if (restored.counts.reconnecting) throw new Error('Restore failed');
+      }
+      if (interrupted || (candidate && !candidate.valid())) return 'unchanged';
+      return paused ? 'rolled-back' : 'kept';
     }
     this.#active = next;
     await previous.close();

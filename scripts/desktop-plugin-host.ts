@@ -46,7 +46,6 @@ export function controls(root = project) {
 
 export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>, root = project,
     home?: string, tickMs = 850) {
-  const builds = releases(root);
   let app: Awaited<ReturnType<typeof createAssistant>> | undefined;
   let update: string | undefined;
   let release: string | undefined;
@@ -67,12 +66,12 @@ export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>
           if (!app) {
             app = await createAssistant({ pipe, home }, root);
             await app.start();
-            release = (await builds.initial(true)).request!.slice(0, 10);
+            release = app.release;
           }
           const result = await app.update();
           if (result !== 'unchanged') {
             update = result;
-            if (result === 'updated') release = (await builds.initial(true)).request!.slice(0, 10);
+            if (result === 'updated') release = app.release;
           }
           const summary = await app.tick();
           await io.record({ phase: 'connected', release, update, summary });
