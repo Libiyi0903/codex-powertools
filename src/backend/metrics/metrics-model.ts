@@ -193,6 +193,21 @@ export class MetricAccumulator {
 
   matchesTurn(id: string) { return this.#turnId === id; }
 
+  // A revision continues the retained observations and deduplication sets.
+  // Only its own requests can supply the current window and cumulative counters.
+  beginRevision() {
+    // Never pair a missing completion (or history) with a later version.
+    this.#historyCount = this.#completedCount = Math.max(this.#historyCount, this.#completedCount);
+    this.#turnId = null;
+    this.#userMs = this.#turnFirstMs = null;
+    this.#hasText = this.#nativeUsage = false;
+    this.#pending = 0;
+    this.#record = this.#beforeOutput = null;
+    this.#usageKey = '';
+    this.#last = this.#total = null;
+    this.#window = null;
+  }
+
   skipped() {
     this.#partial = true;
     this.#pending = 0;
@@ -314,8 +329,11 @@ export class MetricAccumulator {
     const turn = identifier(p.turn_id);
     const otherTurn = turn && this.#turnId && turn !== this.#turnId;
     if (r.type === 'session_meta') {
-      this.#base = textSize(object(p.base_instructions)?.text ?? p.base_instructions);
-      this.#weights.prompt = this.#base;
+      // A new file replaces just the base instructions. Preserve retained
+      // system/developer messages without counting the header twice.
+      const base = textSize(object(p.base_instructions)?.text ?? p.base_instructions);
+      this.#weights.prompt += base - this.#base;
+      this.#base = base;
     } else if (r.type === 'response_item') {
       // The log appends generated output before reporting that request's
       // usage. The reply, calls and later results enter the *next* prompt.

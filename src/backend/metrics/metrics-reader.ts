@@ -5,6 +5,8 @@ import { crc32 } from 'node:zlib';
 import { MetricAccumulator } from './metrics-model.ts';
 import type { MetricsView } from '../../contracts/metrics.ts';
 import type { Workspace } from '../../adapters/local-session/thread-index.ts';
+import { followsHistory, historyChunks, sameCreator } from '../../adapters/local-session/rollout-history.ts';
+import type { RolloutMeta } from '../../adapters/local-session/rollout-history.ts';
 import { SessionActivity } from '../session/session-activity.ts';
 
 const batchLimit = 4 * 1024 * 1024;
@@ -15,6 +17,51 @@ async function boundary(file: FileHandle, position: number) {
   const { bytesRead } = await file.read(bytes, 0, bytes.length, position - bytes.length);
   if (bytesRead !== bytes.length) throw new Error('Session changed');
   return crc32(bytes);
+}
+
+// Replay only the retained portions of ancestors, oldest first. Never feed
+// these rows into the active file's task state, identity or byte offsets.
+async function* replayHistory(workspace: Workspace, stats: MetricAccumulator): AsyncGenerator<void, RolloutMeta | undefined> {
+  const history = workspace.history ?? [];
+  let batch = 0;
+  let creator: RolloutMeta | undefined;
+  for (const [i, slice] of history.entries()) {
+    let first = true, length = 0;
+    const pieces: Buffer[] = [];
+    for await (const chunk of historyChunks(slice)) {
+      for (let start = 0; start < chunk.length;) {
+        const end = chunk.indexOf(10, start);
+        const piece = chunk.subarray(start, end === -1 ? chunk.length : end);
+        length += piece.length;
+        if (length <= lineLimit) pieces.push(piece);
+        if (end === -1) break;
+        if (length > lineLimit) {
+          if (first) throw new Error('Oversized history header');
+          stats.skipped();
+        } else {
+          const row = JSON.parse((pieces.length === 1 ? piece : Buffer.concat(pieces, length)).toString('utf8'));
+          if (first) {
+            if (row?.type !== 'session_meta' || row.payload?.id !== workspace.threadId ||
+                !followsHistory(row.payload, history[i - 1])) throw new Error('Invalid history header');
+            const { creator_account_id, creator_user_id } = row.payload;
+            creator ??= { creator_account_id, creator_user_id };
+            if (!sameCreator(creator, row.payload)) throw new Error('History creator changed');
+            if (!i) stats.add(row);
+            first = false;
+          } else {
+            if (row?.type === 'session_meta') throw new Error('Mixed history');
+            stats.add(row);
+          }
+        }
+        pieces.length = length = 0;
+        start = end + 1;
+      }
+      batch += chunk.length;
+      if (batch >= batchLimit) { batch = 0; yield; }
+    }
+    stats.beginRevision();
+  }
+  return creator;
 }
 
 // Tail only the already verified rollout. The position always points to a
@@ -32,6 +79,7 @@ export class MetricsReader {
   #readSize = -1;
   #mtime = 0n;
   #view: MetricsView = 'loading';
+  #replay?: ReturnType<typeof replayHistory>;
 
   constructor(workspace: Workspace) {
     this.workspace = workspace;
@@ -63,7 +111,15 @@ export class MetricsReader {
     } catch { return false; }
   }
 
-  #reset() {
+  async close() {
+    const replay = this.#replay;
+    this.#replay = undefined;
+    this.#identity = '';
+    await replay?.return(undefined);
+  }
+
+  async #reset() {
+    await this.close();
     this.#generation++;
     this.#activity = new SessionActivity(this.workspace.cwd);
     this.#accumulator = new MetricAccumulator(this.workspace.threadId);
@@ -73,7 +129,7 @@ export class MetricsReader {
     this.#view = 'loading';
   }
 
-  #consume(bytes: Buffer) {
+  #consume(bytes: Buffer, creator?: RolloutMeta) {
     let start = 0;
     for (;;) {
       const end = bytes.indexOf(10, start);
@@ -83,6 +139,10 @@ export class MetricsReader {
         const meta = JSON.parse(bytes.toString('utf8', start, end));
         if (meta?.type !== 'session_meta' || meta.payload?.id !== this.workspace.threadId ||
             normalize(meta.payload.cwd) !== this.workspace.cwd) throw new Error('Session mismatch');
+        if (creator && !sameCreator(creator, meta.payload)) throw new Error('Session creator changed');
+        if (!this.workspace.historyIncomplete && !followsHistory(meta.payload, this.workspace.history?.at(-1))) {
+          throw new Error('History link changed');
+        }
         this.#accumulator.add(meta);
         this.#activity.add(meta);
       } else if (this.#draining || end - start > lineLimit) {
@@ -122,15 +182,30 @@ export class MetricsReader {
     if (identity !== this.#identity || size < this.#readSize ||
         (size === this.#readSize && this.#mtime !== mtime) ||
         (this.#offset && this.#boundary !== await boundary(file, this.#offset))) {
-      this.#reset();
+      await this.#reset();
       this.#identity = identity;
+      if (this.workspace.historyIncomplete) this.#accumulator.skipped();
+      else if (this.workspace.history?.length) this.#replay = replayHistory(this.workspace, this.#accumulator);
+    }
+    let creator: RolloutMeta | undefined;
+    if (this.#replay) {
+      try {
+        const result = await this.#replay.next();
+        if (!result.done) return 'loading';
+        creator = result.value;
+      } catch {
+        // A bad link invalidates the whole prefix, never the active file.
+        this.#accumulator = new MetricAccumulator(this.workspace.threadId);
+        this.#accumulator.skipped();
+      }
+      this.#replay = undefined;
     }
     if (this.#readSize === size) return this.#view;
     const data = Buffer.allocUnsafe(Math.min(size - this.#offset, batchLimit));
     const { bytesRead } = await file.read(data, 0, data.length, this.#offset);
     if (!bytesRead) throw new Error('Short read');
     const complete = this.#offset + bytesRead === size;
-    this.#consume(data.subarray(0, bytesRead));
+    this.#consume(data.subarray(0, bytesRead), creator);
     if (!this.#offset) throw new Error('Incomplete metadata');
     this.#boundary = await boundary(file, this.#offset);
     this.#readSize = complete ? size : -1;
@@ -161,7 +236,7 @@ export class MetricsReader {
       try { return await this.#read(file); }
       finally { await file.close(); }
     } catch {
-      this.#reset();
+      await this.#reset();
       return 'unavailable';
     }
   }

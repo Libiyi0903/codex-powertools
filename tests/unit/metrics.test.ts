@@ -245,6 +245,20 @@ test('a history plus completed compaction counts once and retains a fresh post-c
   assert.equal(stats.snapshot().used, null);
 });
 
+test('compaction evidence is paired within one revision only', () => {
+  const stats = new MetricAccumulator(threadA);
+  stats.add({ type: 'compacted', payload: { window_id: 'kept' } });
+  stats.beginRevision();
+  stats.add(sample());
+  stats.add(item('ContextCompaction', 'new'));
+  assert.equal(stats.snapshot().compactions, 2);
+  assert.equal(stats.snapshot().used, null);
+  stats.add(sample());
+  stats.add(item('ContextCompaction', 'new'));
+  assert.equal(stats.snapshot().compactions, 2);
+  assert.equal(stats.snapshot().used, 90);
+});
+
 test('speed is duration-weighted on the same message, independent of pauses, tools and missing samples', () => {
   const stats = new MetricAccumulator(threadA);
   stats.add(start);

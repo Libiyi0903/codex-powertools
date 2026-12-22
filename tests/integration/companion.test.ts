@@ -6,7 +6,7 @@ import { resolveThread, verifyCompletedTurn, verifyWorkspaceIndex } from '../../
 import type { Resolution } from '../../src/adapters/local-session/thread-index.ts';
 import { localEndpoint } from '../../src/adapters/desktop/desktop-debug-transport.ts';
 import { makeSession, tempdir, threadA, threadB } from '../fixtures/metrics-fixtures.ts';
-import { appendFile, stat } from 'node:fs/promises';
+import { appendFile, copyFile, stat } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -361,9 +361,11 @@ test('two bound conversations in one worktree prevent switching while either is 
   await appendFile(b.file, row('task_started'));
   const first = new GitPage(), other = new GitPage();
   other.switchTo(threadB);
+  let currentVersion = true;
   const app = new Companion({
     list: async () => ['a', 'b'], attach: async id => id === 'a' ? first : other,
-  }, id => resolveThread(id, home));
+  }, id => resolveThread(id, home), undefined, undefined, undefined, undefined,
+  async workspace => workspace.threadId !== threadB || currentVersion);
   t.after(() => app.stop());
   async function sync() {
     for (let i = 0; i < 40; i++) {
@@ -383,6 +385,10 @@ test('two bound conversations in one worktree prevent switching while either is 
   assert.match((await sync()).notice!, /另一窗口/);
   await appendFile(b.file, row('task_complete'));
   await sync();
+  currentVersion = false; // The old file is still idle but is no longer active.
+  first.action('prepare', item.id);
+  assert.match((await sync()).notice!, /另一窗口/);
+  currentVersion = true;
   first.action('prepare', item.id);
   const review = (await sync()).review;
   assert.ok(review);
@@ -438,6 +444,45 @@ test('multiple windows bind independently, reuse metadata, clear on close and em
   await app.stop();
   assert.equal(b.marker, null);
   assert.equal(b.disposed, 1);
+});
+
+test('an open page follows a new rollout version even if the original is still readable', async t => {
+  const home = await tempdir(t);
+  const { file } = await makeSession(home, threadA, 'project');
+  const reading = (input: number, output: number) => JSON.stringify({ type: 'event_msg', payload: {
+    type: 'token_count', info: { model_context_window: 1000, last_token_usage: {
+      input_tokens: input, output_tokens: output, total_tokens: input + output,
+    } },
+  } }) + '\n';
+  await appendFile(file, reading(580, 1));
+  const page = new FakePage();
+  const app = new Companion({ list: async () => ['p'], attach: async () => page }, id => resolveThread(id, home));
+  t.after(() => app.stop());
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const index = new DatabaseSync(join(home, 'state_5.sqlite'));
+  try {
+    index.exec('CREATE TABLE threads(id TEXT PRIMARY KEY, rollout_path TEXT, archived INTEGER)');
+    const point = index.prepare('INSERT OR REPLACE INTO threads VALUES (?,?,0)');
+    point.run(threadA, file);
+    await app.tick();
+    const used = () => typeof page.metrics === 'object' ? page.metrics.used : null;
+    assert.equal(used(), 581);
+    const next = file.replace('.jsonl', '_' + threadB + '.jsonl');
+    point.run(threadA, next);
+    now += 2100;
+    await app.tick();
+    assert.equal(used(), null);
+    await copyFile(file, next);
+    await appendFile(next, reading(938, 5));
+    now += 1000;
+    await app.tick();
+    assert.equal(used(), 943);
+    point.run(threadA, file);
+    now += 2100;
+    await app.tick();
+    assert.equal(used(), 581);
+  } finally { index.close(); }
 });
 
 test('a delayed result cannot overwrite a newer A → B → A navigation', async () => {

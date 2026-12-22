@@ -39,6 +39,8 @@ export type Summary = {
   readings?: { context: number; speed: number };
 };
 const rolloutRetries = [120, 300, 600];
+// A history edit can replace the active file without changing the page or thread.
+const rolloutRecheckMs = 2000;
 
 // One slot per desktop target. Never key a binding by folder, title or the
 // newest rollout. No path or thread ID leaves the assistant in status output.
@@ -209,6 +211,7 @@ export class Companion {
         this.#quota?.clear();
         this.#activeQuota = false;
       }
+      await slot.reader?.close();
       await slot.git?.stop();
       await slot.page.dispose().catch(() => {});
     }
@@ -219,10 +222,12 @@ export class Companion {
     // confirm this worktree is idle. Keep only the last known paths.
     if (!protectWorkspace) slot.suspended = undefined;
     else if (slot.reader) slot.suspended = { cwd: slot.reader.activity().cwd, root: slot.git?.root };
+    const reader = slot.reader;
     slot.reader = undefined;
     slot.turns = undefined;
     const git = slot.git;
     slot.git = undefined;
+    await reader?.close();
     await git?.stop();
   }
 
@@ -253,6 +258,7 @@ export class Companion {
           const status = otherReader && otherRevision !== undefined ?
             await other.page.taskStatus?.(otherReader.workspace.threadId, otherRevision) : null;
           if (!otherReader || activity?.latestTask !== 'idle' ||
+              (status?.task === 'idle' && this.#verifyWorkspace && !await this.#verifyWorkspace(otherReader.workspace)) ||
               (status?.task !== 'idle' && !await this.#confirmedEnd(otherReader, status)) ||
               !await otherReader.isCurrent() || other.reader !== otherReader) {
             return '另一窗口正在使用该工作区，或无法确认它是否空闲';
@@ -453,14 +459,16 @@ export class Companion {
         const retry = rolloutRetries[misses - 1];
         slot.cached = {
           id: threadId, revision, result, misses,
-          until: Date.now() + (result.state === 'bound' ? 15000 : retry ?? 2000),
+          until: Date.now() + (retry ?? rolloutRecheckMs),
         };
       }
       const { result, misses, until } = slot.cached!;
       if (misses && misses <= rolloutRetries.length) this.requestTick(Math.max(1, until - Date.now()));
-      if (result.state !== 'bound') await this.#unbind(slot);
+      if (result.state !== 'bound') await this.#unbind(slot, true);
       else if (slot.reader?.workspace.rollout !== result.workspace.rollout ||
-               slot.reader.workspace.cwd !== result.workspace.cwd) {
+               slot.reader.workspace.cwd !== result.workspace.cwd ||
+               slot.reader.workspace.historyIncomplete !== result.workspace.historyIncomplete ||
+               JSON.stringify(slot.reader.workspace.history) !== JSON.stringify(result.workspace.history)) {
         await this.#unbind(slot);
         if (!current()) return 'switching';
         slot.reader = new MetricsReader(result.workspace);
