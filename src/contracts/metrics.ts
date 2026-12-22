@@ -3,7 +3,7 @@ export type Usage = { input: NumberOrNull; cached: NumberOrNull; output: NumberO
 export type Portions = Record<'messages' | 'prompt' | 'tools' | 'agents' | 'skills' | 'plugins' | 'mcp' | 'rules', number>;
 
 export type Trend = {
-  speed: number;
+  speed: NumberOrNull;
   output: number;
   durationMs: number;
   cache: NumberOrNull;

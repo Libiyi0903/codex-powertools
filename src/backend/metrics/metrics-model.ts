@@ -115,6 +115,41 @@ function addItem(weights: Portions, item: Row) {
   }
 }
 const historyLimit = 32768;
+const recentWindow = 5;
+const chartWindow = 14;
+type Timing = Omit<Trend, 'speed' | 'turnFirstTokenMs'> & { turn: string | null; model: string | null; rate: number };
+
+// Only multi-sample windows contribute to the rolling peak and curve.
+function weightedMedian(samples: Timing[]) {
+  if (samples.length < 2) return null;
+  let remaining = samples.reduce((sum, p) => sum + p.durationMs, 0) / 2;
+  for (const p of samples.toSorted((a, b) => a.rate - b.rate)) {
+    remaining -= p.durationMs;
+    if (remaining <= 0) return p.rate; // lower median on an exact tie
+  }
+  return null;
+}
+
+function speedSummary(samples: Timing[]) {
+  // Until a second observation arrives, show the single delivery interval
+  // explicitly as provisional. Never carry its standalone peak forward.
+  if (samples.length === 1) {
+    const sample = samples[0]!;
+    const speed = sample.rate;
+    return { mean: speed, peak: speed, speed, recentMean: speed, points: [{ sample, speed }] };
+  }
+  let peak: NumberOrNull = null;
+  const points = [];
+  for (let i = 0; i < samples.length; i++) {
+    const speed = weightedMedian(samples.slice(Math.max(0, i + 1 - recentWindow), i + 1));
+    if (speed !== null) peak = Math.max(peak ?? 0, speed);
+    if (i >= samples.length - chartWindow) points.push({ sample: samples[i]!, speed });
+  }
+  return {
+    mean: weightedMedian(samples), peak, speed: points.at(-1)?.speed ?? null,
+    recentMean: weightedMedian(samples.slice(-chartWindow)), points,
+  };
+}
 
 export class MetricAccumulator {
   readonly #thread: string;
@@ -141,17 +176,16 @@ export class MetricAccumulator {
   #firstTokenMs: NumberOrNull = null;
   #firstTokenSum = 0;
   #firstTokenSamples = 0;
+  readonly #firstTokenByTurn = new Map<string, number>();
   #hasText = false;
   #historyCount = 0;
   #completedCount = 0;
   #nativeUsage = false;
   #record: UsageRecord | null = null;
   #usageKey = '';
-  #tokens = 0;
   #duration = 0;
-  #peak: NumberOrNull = null;
-  #speed: NumberOrNull = null;
-  #trend: (Trend & { turn: string | null })[] = [];
+  #timings: Timing[] = [];
+  #summary: ReturnType<typeof speedSummary> | undefined;
   #pending = 0;
   #partial = false;
 
@@ -178,6 +212,15 @@ export class MetricAccumulator {
 
   #readModel(value: unknown, source: 'usage' | 'context') {
     if (typeof value === 'string' && /^[a-z0-9][a-z0-9._:/-]{0,63}$/i.test(value)) {
+      if (value !== this.#model) {
+        // A usage record can identify the model only after its text arrived.
+        if (source === 'usage') {
+          for (let i = this.#timings.length - this.#pending; i < this.#timings.length; i++) {
+            this.#timings[i]!.model = value;
+          }
+        } else this.#pending = 0;
+        this.#summary = undefined;
+      }
       this.#model = value;
       this.#modelSource = source;
     }
@@ -222,7 +265,7 @@ export class MetricAccumulator {
   }
 
   #pairCache(next: Usage, turn: string | null) {
-    for (const point of this.#trend.slice(this.#trend.length - this.#pending)) {
+    for (const point of this.#timings.slice(this.#timings.length - this.#pending)) {
       if (!turn || point.turn === turn) point.cache = cachePercent(next);
     }
     this.#pending = 0;
@@ -252,15 +295,16 @@ export class MetricAccumulator {
     }
     if (count && start !== null && end !== null && end > start) {
       const duration = end - start;
-      const speed = count * 1000 / duration;
-      this.#tokens += count;
       this.#duration += duration;
-      this.#peak = Math.max(this.#peak ?? 0, speed);
-      this.#speed = speed;
-      this.#trend.push({ speed, cache: null, output: count, durationMs: duration,
-        turn: identifier(p.turn_id) ?? this.#turnId, turnFirstTokenMs: null });
-      if (this.#trend.length > 14) this.#trend.shift();
-      this.#pending = Math.min(this.#pending + 1, this.#trend.length);
+      if (this.#timings.length === historyLimit) {
+        this.#partial = true;
+        this.#timings.shift();
+      }
+      this.#timings.push({ model: this.#model, rate: count * 1000 / duration,
+        cache: null, output: count, durationMs: duration,
+        turn: identifier(p.turn_id) ?? this.#turnId });
+      this.#summary = undefined;
+      this.#pending = Math.min(this.#pending + 1, this.#timings.length);
     }
   }
 
@@ -337,8 +381,13 @@ export class MetricAccumulator {
         if (this.#firstTokenMs !== null) {
           this.#firstTokenSum += this.#firstTokenMs;
           this.#firstTokenSamples++;
-          for (const point of this.#trend) {
-            if (turn && point.turn === turn) point.turnFirstTokenMs = this.#firstTokenMs;
+          // Resolve latency for the visible points only. Avoid rescanning the
+          // entire session on every turn completion during history replay.
+          if (turn) {
+            if (this.#firstTokenByTurn.size >= historyLimit) {
+              this.#firstTokenByTurn.delete(this.#firstTokenByTurn.keys().next().value!);
+            }
+            this.#firstTokenByTurn.set(turn, this.#firstTokenMs);
           }
         }
         this.#firstTextMs = null;
@@ -378,8 +427,7 @@ export class MetricAccumulator {
     // Only the prompt is classified. Cached tokens are already part of input.
     const used = this.#window && this.#last?.total != null ? Math.min(this.#window, this.#last.total) : null;
     const prompt = used !== null && this.#last?.input != null ? Math.min(used, this.#last.input) : null;
-    const recentMs = this.#trend.reduce((sum, p) => sum + p.durationMs, 0);
-    const recentOutput = this.#trend.reduce((sum, p) => sum + p.output, 0);
+    const summary = this.#summary ??= speedSummary(this.#timings.filter(p => p.model === this.#model));
     return {
       model: this.#model, modelSource: this.#modelSource, turns: this.#turns,
       steps: this.#steps || null, responses: this.#responses || null, toolCalls: this.#toolCalls,
@@ -390,9 +438,12 @@ export class MetricAccumulator {
       firstTokenMs: this.#firstTokenMs, firstTextMs: this.#firstTextMs,
       firstTokenSamples: this.#firstTokenSamples,
       meanFirstTokenMs: this.#firstTokenSamples ? Math.round(this.#firstTokenSum / this.#firstTokenSamples) : null,
-      speed: this.#speed, mean: this.#duration ? this.#tokens * 1000 / this.#duration : null,
-      recentMean: recentMs ? recentOutput * 1000 / recentMs : null,
-      peak: this.#peak, trend: this.#trend.map(({ turn, ...point }) => point), partial: this.#partial,
+      speed: summary.speed, mean: summary.mean, recentMean: summary.recentMean, peak: summary.peak,
+      trend: summary.points.map(({ sample, speed }) => ({
+        speed, cache: sample.cache, durationMs: sample.durationMs, output: sample.output,
+        turnFirstTokenMs: sample.turn ? this.#firstTokenByTurn.get(sample.turn) ?? null : null,
+      })),
+      partial: this.#partial,
     };
   }
 }

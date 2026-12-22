@@ -1030,7 +1030,7 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     const stats = await evaluate('Array.from(' + panel + '.querySelectorAll(".row"), row => row.textContent)') as string[];
     for (const expected of [
       '完成轮次 / 本地步数16 / 35', '记录模型gpt-6', '累计 Token1.16M', '响应数 / 工具调用16 / 2',
-      '平均速度≈42.6 tok/s', '峰值速度≈54.0 tok/s', '最近速度≈48.0 tok/s', '累计缓存命中率83.3%',
+      '平均速度≈43.0 tok/s', '峰值速度≈48.0 tok/s', '最近速度≈48.0 tok/s', '累计缓存命中率83.3%',
       '回复片段用时1 分 4 秒', '命令用时3.50 秒', '平均首 Token 延迟681 ms',
       'API 参考费用—', '流式状态—', '模型总用时—',
     ]) assert.ok(stats.includes(expected), expected);
@@ -1038,7 +1038,7 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await evaluate(sessionTotal + '.title'), '1,159,294 Token');
     const sessionText = String(await evaluate(panel + '.innerText'));
     assert.match(sessionText, /近 14 段/);
-    assert.match(sessionText, /均值 ≈43\.9 tok\/s/);
+    assert.match(sessionText, /均值 ≈44\.0 tok\/s/);
     const chart = ui('.chart');
     assert.equal(await evaluate(chart + '.querySelectorAll("circle").length'), 28);
     const chartKey = (key: string) => evaluate(chart +
@@ -1366,16 +1366,32 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await visibleMetrics(), 'context,quota');
     assert.equal(await evaluate(context + '.textContent'), '80%');
     await appendFile(bravo.file, JSON.stringify({ type: 'event_msg', payload: {
+      type: 'item_completed', item: { type: 'AgentMessage', id: 'initial' },
+      started_at_ms: 50, completed_at_ms: 1050, content_token_count: 50,
+    } }) + '\n');
+    await assistant.tick();
+    assert.equal(await visibleMetrics(), 'context,session,quota');
+    assert.equal(await evaluate(session + '.textContent'), '50.0 tok/s');
+    assert.equal(await evaluate(session + '.title.includes("单段估算")'), false);
+    await clickFixture(session);
+    assert.match(String(await evaluate(panel + '.textContent')), /平均速度≈50\.0 tok\/s峰值速度≈50\.0 tok\/s最近速度≈50\.0 tok\/s/);
+    assert.equal(await evaluate(ui('.tag') + '.textContent'), '回复片段 · 速度估算');
+    assert.doesNotMatch(String(await evaluate(panel + '.textContent')), /单段估算|等待同一模型|满 2 段/);
+    assert.equal(await fitsComposer('.session-panel'), true);
+    await appendFile(bravo.file, JSON.stringify({ type: 'event_msg', payload: {
       type: 'item_completed', item: { type: 'AgentMessage', id: 'first' },
-      started_at_ms: 100, completed_at_ms: 2100, content_token_count: 90,
+      started_at_ms: 1100, completed_at_ms: 3100, content_token_count: 90,
     } }) + '\n');
     assert.deepEqual((await assistant.tick()).readings, { context: 1, speed: 1 });
     assert.equal(await visibleMetrics(), 'context,session,quota');
     assert.equal(await evaluate(session + '.textContent'), '45.0 tok/s');
-    await clickFixture(session);
+    assert.equal(await evaluate(ui('.tag') + '.textContent'), '回复片段 · 速度估算');
+    assert.equal(await evaluate(session + '.title.includes("单段估算")'), false);
     assert.equal(await fitsComposer('.session-panel'), true);
-    assert.equal(await evaluate(chart + '.getAttribute("aria-valuemax")'), '1');
-    await checkPoint(1, '≈45.0 tok/s', '输出 90', '缓存 —', '本轮首 Token —');
+    assert.equal(await evaluate(chart + '.getAttribute("aria-valuemax")'), '2');
+    await checkPoint(2, '≈45.0 tok/s', '输出 90', '缓存 —', '本轮首 Token —');
+    await chartKey('Home');
+    await checkPoint(1, '速度 —', '输出 50', '缓存 —', '本轮首 Token —');
     assert.equal(await evaluate(sessionTotal + '.textContent'), '—');
     assert.equal(await evaluate(sessionTotal + '.hasAttribute("title")'), false);
     assert.deepEqual(await detailTokens(), [['—', null], ['—', null], ['—', null]]);

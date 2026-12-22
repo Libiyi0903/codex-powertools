@@ -106,10 +106,11 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
   function chart(points: Trend[], average: number | null) {
     const caption = html('span');
     const block = box('spark', box('spark-line', caption, html('span', '', '均值 ' + tps(average))));
-    if (!points.length) return box('empty', '暂无计时片段');
-    const speeds = points.map(p => p.speed);
-    const top = Math.max(...speeds) * 1.08;
-    const base = Math.min(...speeds) * .72;
+    if (!points.length) return box('empty', '暂无有效计时片段');
+    const speeds = points.flatMap(p => p.speed === null ? [] : [p.speed]);
+    if (average !== null) speeds.push(average);
+    const top = speeds.length ? Math.max(...speeds) * 1.08 : 1;
+    const base = speeds.length ? Math.min(...speeds) * .72 : 0;
     const area = box('chart');
     const plot = svg('svg', { viewBox: '0 0 256 60', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
     const x = (i: number) => points.length === 1 ? 128 : 5 + i * 246 / (points.length - 1);
@@ -126,23 +127,25 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
     const marks: SVGCircleElement[] = [];
     for (const key of ['speed', 'cache'] as const) {
       const color = key === 'speed' ? 'var(--speed-line)' : 'var(--cache-line)';
-      let data = '', previous: number | null = null;
+      let data = '', previous: number | null = null, first = -1;
       points.forEach((p, i) => {
         const sample = p[key];
         if (sample === null) { previous = null; return; }
+        if (first < 0) first = i;
         const y = key === 'speed' ? speedY(sample) : 55 - sample / 2;
         // Horizontal control points keep the curve within each pair of readings.
         const mid = (x(i - 1) + x(i)) / 2;
         data += (previous === null ? 'M' : 'C' + mid + ' ' + previous + ' ' + mid + ' ' + y + ' ') + x(i) + ' ' + y;
         previous = y;
         const point = svg('circle', { cx: x(i), cy: y, fill: color, 'data-idx': i });
-        if (key === 'cache' && points[i - 1]?.cache == null && points[i + 1]?.cache == null) {
+        if (points[i - 1]?.[key] == null && points[i + 1]?.[key] == null) {
           point.setAttribute('data-isolated', '');
         }
         marks.push(point);
       });
-      if (key === 'speed' && points.length > 1) plot.append(svg('path', {
-        d: data + 'V59H5Z', fill: 'url(#speed-fill)',
+      if (!data) continue;
+      if (key === 'speed' && first < points.length - 1) plot.append(svg('path', {
+        d: data + 'V59H' + x(first) + 'Z', fill: 'url(#speed-fill)',
       }));
       plot.append(svg('path', { d: data, stroke: color, 'stroke-width': key === 'speed' ? 2 : 1.6,
         'stroke-linecap': 'round', fill: 'none', 'vector-effect': 'non-scaling-stroke' }));
@@ -189,7 +192,8 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
     });
     area.append(plot);
     show(points.length - 1);
-    block.append(area, output);
+    if (points.length > 1) block.append(area);
+    block.append(output);
     return block;
   }
 
@@ -266,8 +270,9 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
     how.append(row('模型来源', m.modelSource === 'usage' ? '用量记录' : m.modelSource === 'context' ? '轮次配置' : '—'),
       tokenPair('累计输入 / 输出', ['session-input', m.total?.input], ['session-output', m.total?.output]),
       box('row', field('累计缓存输入'), tokenAmount('b', 'number session-cached', m.total?.cached)),
-      box('note', '每段速度为输出 Token 数除以片段时长，两者均为正才计入。最近速度取最新有效片段，峰值取最快片段。会话平均和图中虚线均按各自范围内的总输出除以总时长计算。'),
-      box('note', '蓝线按片段速度自动缩放，绿线范围为 0–100%。缓存命中率为缓存输入占总输入的比例。图中按同轮随后的用量记录配对，多个片段可能共用一条记录。缺值处断线。'),
+      box('note', '首段按正文 Token 数除以客户端记录的片段时长估速，两者都须为正。第 2 段起按速度从低到高排列，累计时长首次达到一半时取该段速度，即时间加权中位数。首段参与加权，单段估值不单独计入后续峰值或曲线。'),
+      box('note', '平均速度取本会话该模型全部片段的加权中位数，最近速度取近 5 段，峰值速度取历次最近速度的最高值。蓝线显示每段结束时的最近速度，图中均值和虚线取所示近 14 段的加权中位数。'),
+      box('note', '绿线范围为 0–100%。缓存命中率为缓存输入占总输入的比例。图中按同轮随后的用量记录配对，多个片段可能共用一条记录。缺值处断线。'),
       row('最近完成轮首字等待', m.firstTextMs == null ? '—' : '≈' + ms(m.firstTextMs)),
       row('最近完成轮首 Token', ms(m.firstTokenMs)),
       box('note', '首字等待从用户消息记录到首段回复开始。首 Token 延迟取已完成轮次的客户端记录，按有值的 ' +
@@ -417,7 +422,7 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
     // A thread ID alone has no usage or timing data. Reveal each chip
     // independently, and close its details if the reading disappears.
     context.hidden = p === null;
-    speed.hidden = m?.speed == null;
+    speed.hidden = !m?.trend.length;
     if (active?.hidden) hide();
     if (!m) return;
     if (p !== null) {
@@ -425,6 +430,7 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
       context.dataset.tone = contextTone(p);
     }
     contextText.textContent = p === null ? '—' : Math.round(p) + '%';
+    needle.style.visibility = m.speed == null ? 'hidden' : '';
     if (m.speed != null) {
       // The logarithmic dial spans 0–240 tok/s, with ~47 tok/s at twelve o'clock.
       const fraction = Math.log1p(Math.min(m.speed, 240) / 15) / Math.log1p(240 / 15);
@@ -432,7 +438,7 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
     }
     speedText.textContent = m.speed == null ? '—' : speedValue(m.speed) + ' tok/s';
     context.title = '上下文已用 ' + contextText.textContent + ' · 查看构成';
-    speed.title = '最近有效速度 ' + rate(m.speed) + ' tok/s · 查看会话统计';
+    speed.title = '最近有效速度 ' + tps(m.speed) + ' · 查看会话统计';
     for (const button of [context, speed]) button.setAttribute('aria-label', button.title);
     if (active !== quota.chip) render();
   }

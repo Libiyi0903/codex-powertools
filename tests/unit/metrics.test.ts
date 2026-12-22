@@ -264,19 +264,19 @@ test('speed is duration-weighted on the same message, independent of pauses, too
   stats.add(done);
   const out = stats.snapshot();
   assert.equal(out.turns, 1);
-  assert.equal(out.speed, 10);
+  assert.equal(out.speed, 40);
   assert.equal(out.peak, 40);
-  assert.equal(out.mean, 30);
+  assert.equal(out.mean, 40);
   assert.equal(out.firstTextMs, 500);
   assert.equal(out.firstTokenMs, 123);
   assert.equal(out.replyMs, 3000);
   assert.equal(out.commandMs, 16500);
   assert.equal(out.responses, null);
   assert.equal(out.steps, 5);
-  assert.equal(out.recentMean, 30);
+  assert.equal(out.recentMean, 40);
   assert.deepEqual(out.trend, [
-    { speed: 40, cache: 75, output: 80, durationMs: 2000, turnFirstTokenMs: 123 },
-    { speed: 10, cache: null, output: 10, durationMs: 1000, turnFirstTokenMs: 123 },
+    { speed: null, cache: 75, output: 80, durationMs: 2000, turnFirstTokenMs: 123 },
+    { speed: 40, cache: null, output: 10, durationMs: 1000, turnFirstTokenMs: 123 },
   ]);
   stats.add(event('task_started', { turn_id: 'later' }));
   stats.add(item('UserMessage', 'u2', { completed_at_ms: 9000 }));
@@ -286,6 +286,116 @@ test('speed is duration-weighted on the same message, independent of pauses, too
   assert.equal(stats.snapshot().turns, 1);
   for (let i = 0; i < 100; i++) stats.add(item('AgentMessage', 'm' + i));
   assert.deepEqual(stats.snapshot().trend, out.trend);
+});
+
+test('the first completed fragment has an estimate immediately, including after a reload', async t => {
+  const { file, cwd } = await makeSession(await tempdir(t), threadA, 'Alpha');
+  const reader = () => new MetricsReader({ threadId: threadA, cwd, label: 'Alpha', rollout: file });
+  const current = reader();
+  await appendFile(file, line(start) + line(msg('first', 90, 1000, 2000)));
+  const initial = await current.read();
+  assert.ok(typeof initial !== 'string');
+  assert.equal(initial.speed, 45);
+  assert.equal(initial.peak, 45);
+  assert.equal(initial.mean, 45);
+  assert.equal(initial.recentMean, 45);
+  assert.equal(initial.trend[0]?.speed, 45);
+  await appendFile(file, line(sample()) + line(event('task_complete', { turn_id: 't', time_to_first_token_ms: 1385 })));
+  const completed = await current.read();
+  assert.ok(typeof completed !== 'string');
+  assert.equal(completed.speed, 45);
+  assert.equal(completed.trend[0]?.cache, 75);
+  assert.equal(completed.trend[0]?.turnFirstTokenMs, 1385);
+  assert.deepEqual(await reader().read(), completed);
+});
+
+test('a provisional first estimate cannot seed a permanent 5000 tok/s peak or chart spike', () => {
+  const stats = new MetricAccumulator(threadA);
+  stats.add(start);
+  stats.add(item('UserMessage', 'u', { completed_at_ms: 500 }));
+  stats.add(msg('burst', 50, 1000, 10));
+  const first = stats.snapshot();
+  assert.equal(first.speed, 5000);
+  assert.equal(first.replyMs, 10);
+  assert.deepEqual(first.trend, [
+    { speed: 5000, output: 50, durationMs: 10, cache: null, turnFirstTokenMs: null },
+  ]);
+
+  stats.add(msg('normal', 100, 2000, 2000));
+  assert.equal(stats.snapshot().peak, 50);
+  assert.equal(stats.snapshot().speed, 50);
+  stats.add(sample());
+  stats.add(msg('batched', 247, 2500, 16));
+  stats.add(msg('batched', 247, 2500, 16));
+  stats.add(msg('short', 12, 3000, 299));
+  stats.add(msg('large', 2500, 3500, 500));
+  stats.add(sample(count(90, 9, 2500)));
+  stats.add(event('task_complete', { turn_id: 't', time_to_first_token_ms: 450 }));
+  const m = stats.snapshot();
+  assert.equal(m.speed, 50);
+  assert.equal(m.mean, 50);
+  assert.equal(m.peak, 50);
+  assert.equal(m.recentMean, 50);
+  assert.equal(m.replyMs, 2825);
+  assert.equal(m.steps, 6);
+  assert.equal(m.firstTextMs, 500);
+  assert.equal(m.last?.output, 2500);
+  assert.equal(m.total?.total, 900);
+  assert.deepEqual(m.trend.map(p => p.speed), [null, 50, 50, 50, 50]);
+  assert.deepEqual(m.trend.map(p => p.cache), [75, 75, 10, 10, 10]);
+  assert.ok(m.trend.every(p => p.turnFirstTokenMs === 450));
+});
+
+test('short samples and high rates participate without cutoffs, even when they are the median', () => {
+  const stats = new MetricAccumulator(threadA);
+  stats.add(start);
+  stats.add(msg('a', 5, 0, 100));
+  assert.equal(stats.snapshot().speed, 50);
+  stats.add(msg('b', 300, 100, 200));
+  assert.equal(stats.snapshot().speed, 1500);
+  assert.equal(stats.snapshot().replyMs, 300);
+  stats.add(msg('c', 5, 300, 100));
+  assert.equal(stats.snapshot().speed, 50); // Exact tie takes the lower observed speed.
+  assert.equal(stats.snapshot().peak, 1500);
+});
+
+test('five-fragment speed reacts to sustained changes while the session and chart keep their own windows', () => {
+  const stats = new MetricAccumulator(threadA);
+  stats.add(start);
+  for (let i = 0; i < 20; i++) stats.add(msg('slow' + i, 40, i * 1000, 1000));
+  for (let i = 0; i < 8; i++) {
+    stats.add(msg('fast' + i, 80, (20 + i) * 1000, 1000));
+    assert.equal(stats.snapshot().speed, i < 2 ? 40 : 80);
+  }
+  const m = stats.snapshot();
+  assert.equal(m.mean, 40);
+  assert.equal(m.recentMean, 80);
+  assert.equal(m.peak, 80);
+  assert.equal(m.trend.length, 14);
+  assert.deepEqual(m.trend.map(p => p.speed), [...Array(8).fill(40), ...Array(6).fill(80)]);
+});
+
+test('speed windows follow the recorded model, including late usage and switching back', () => {
+  const stats = new MetricAccumulator(threadA);
+  const model = (model: string) => stats.add({ type: 'turn_context', payload: { model } });
+  stats.add(start);
+  model('first');
+  stats.add(msg('a', 50, 0, 1000));
+  stats.add(msg('b', 50, 1000, 1000));
+  stats.add(sample());
+  stats.add(msg('c', 100, 2000, 1000));
+  stats.add({ type: 'token_usage_record', payload: { model: 'second', usage: live } });
+  const next = stats.snapshot();
+  assert.equal(next.speed, 100);
+  assert.equal(next.peak, 100);
+  assert.equal(next.trend.length, 1);
+  stats.add(msg('d', 100, 3000, 1000));
+  assert.equal(stats.snapshot().speed, 100);
+  model('first');
+  assert.equal(stats.snapshot().mean, 50);
+  assert.equal(stats.snapshot().peak, 50);
+  assert.equal(stats.snapshot().trend.length, 2);
+  assert.equal(stats.snapshot().replyMs, 4000);
 });
 
 test('the recent window keeps 14 timed fragments and weights by duration independently of session totals', () => {
@@ -298,10 +408,10 @@ test('the recent window keeps 14 timed fragments and weights by duration indepen
   stats.add(msg('empty', 0, 16000, 4000));
   const m = stats.snapshot();
   assert.equal(m.trend.length, 14);
-  assert.equal(m.recentMean, 270 / 15);
-  assert.equal(m.mean, 1270 / 16);
-  assert.equal(m.speed, 5);
-  assert.equal(m.peak, 1000);
+  assert.equal(m.recentMean, 20);
+  assert.equal(m.mean, 20);
+  assert.equal(m.speed, 20);
+  assert.equal(m.peak, 20);
   assert.equal(m.firstTokenSamples, 0);
   assert.equal(m.meanFirstTokenMs, null);
   assert.equal(m.commandMs, null);
@@ -370,12 +480,12 @@ test('first Token belongs to a completed turn, counts once and preserves a measu
   const complete = (turn_id: string, time_to_first_token_ms?: number) =>
     event('task_complete', { turn_id, time_to_first_token_ms });
   stats.add(start);
-  stats.add(msg('one', 2, 10, 200));
+  stats.add(msg('one', 4, 10, 400));
   const pending = stats.snapshot();
   stats.add(complete('t', 0));
   stats.add(complete('t', 2000));
   stats.add(event('task_started', { turn_id: 'b' }));
-  stats.add(item('AgentMessage', 'two', { turn_id: 'b', started_at_ms: 210, completed_at_ms: 300, content_token_count: 2 }));
+  stats.add(item('AgentMessage', 'two', { turn_id: 'b', started_at_ms: 410, completed_at_ms: 810, content_token_count: 4 }));
   stats.add(event('turn_aborted', { turn_id: 'b', time_to_first_token_ms: 800 }));
   stats.add(event('task_started', { turn_id: 'c' }));
   stats.add(complete('c', 600));
