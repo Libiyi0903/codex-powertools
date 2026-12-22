@@ -2,7 +2,8 @@ import { spawnSync } from 'node:child_process';
 import { readdir, stat } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { project, releases } from './local-release-store.ts';
+import { project, releases, WatchInterrupted } from './local-release-store.ts';
+import { watchBranch } from './watch-branch.ts';
 import { watchControl } from './watch-local-updates.ts';
 
 const builds = releases();
@@ -11,11 +12,7 @@ const watch = background || process.argv[2] === '--watch';
 const control = watchControl();
 const [run = '', token = ''] = process.argv.slice(3);
 const gate = () => background ? control.gate(run, token) : control.gate();
-const cancelled = new Error('Watch interrupted');
 const checkFailed = new Error('Check failed');
-async function beforeReady() {
-  if (await gate() !== 'active') throw cancelled;
-}
 let previous = '', failedInputs = '', reported = '', renewed = 0;
 
 async function report(phase: string) {
@@ -73,6 +70,10 @@ do {
       if (!previous) await wait(1000);
       continue;
     }
+    const branch = watch && watchBranch(project);
+    async function beforeReady() {
+      if (!branch || await gate() !== 'active' || branch !== watchBranch(project)) throw new WatchInterrupted();
+    }
     const hash = await builds.fingerprint();
     if (watch && hash === previous && (!failedInputs || failedInputs === await checkInputs())) {
       await report(failedInputs ? 'check-failed' : 'watching');
@@ -91,7 +92,7 @@ do {
       if (!await report('checking')) continue;
       failedInputs = await checkInputs();
       // The branch or connection may have changed during heartbeat retries.
-      if (await gate() !== 'active') throw cancelled;
+      await beforeReady();
     }
     previous = hash;
     check(join(project, 'node_modules', 'typescript', 'bin', 'tsc'), '--noEmit');
@@ -112,7 +113,7 @@ do {
     console.log('本地版本 ' + key.slice(0, 10) + ' 已发布。运行中的助手将验证并切换，可用 npm.cmd run status 核对。');
     await report('watching');
   } catch (error) {
-    if (error === cancelled) {
+    if (error instanceof WatchInterrupted) {
       previous = failedInputs = '';
       continue;
     }

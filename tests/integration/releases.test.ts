@@ -148,7 +148,7 @@ async function watchFixture(t: TestContext) {
     'src/frontend/shell', 'node_modules/typescript/bin', '.runtime/desktop-host']) {
     await mkdir(join(root, dir), { recursive: true });
   }
-  for (const name of ['watch-local-updates.ts', 'publish-local-update.ts', 'local-release-store.ts', 'legacy-desktop.json']) {
+  for (const name of ['watch-branch.ts', 'watch-local-updates.ts', 'publish-local-update.ts', 'local-release-store.ts', 'legacy-desktop.json']) {
     await copyFile(join(project, 'scripts', name), join(root, 'scripts', name));
   }
   const worker = join(root, 'src/bootstrap/desktop-plugin-worker.ts'), check = join(root, 'tests/unit/smoke.test.ts');
@@ -313,7 +313,8 @@ test('background watch pauses off biyi, retries after test repair and stops with
     git('switch', 'dev');
     await unlink(marker);
     await until(async () => (await control.inspect()).phase === 'branch-paused');
-    assert.equal(await builds.request(), current);
+    assert.equal(await readFile(join(root, '.runtime/ready'), 'utf8'), 'biyi:' + current);
+    assert.equal(await builds.request(), null);
     await writeFile(check, 'export {}');
     git('switch', 'biyi');
     const latest = await builds.fingerprint();

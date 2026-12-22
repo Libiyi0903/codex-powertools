@@ -1,31 +1,11 @@
 import legacy from './legacy-desktop.json' with { type: 'json' };
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
+import { watchBranch } from './watch-branch.ts';
 import { desktopStateDir, project, releases } from './local-release-store.ts';
-
-// Check this checkout's HEAD on each poll, without starting Git every 750 ms.
-// A linked worktree has its own HEAD and index, separate from the common repo.
-async function onWatchBranch(root: string) {
-  try {
-    let dir = join(root, '.git');
-    const entry = await lstat(dir);
-    if (entry.isFile()) {
-      const path = /^gitdir: ([^\r\n]+)$/.exec((await readFile(dir, 'utf8')).trimEnd())?.[1];
-      if (!path) return false;
-      dir = resolve(root, path);
-    } else if (!entry.isDirectory()) return false;
-    if ((await readFile(join(dir, 'HEAD'), 'utf8')).trimEnd() !== 'ref: refs/heads/biyi') return false;
-    // During checkout files may already have changed while HEAD still says biyi.
-    for (const lock of ['index.lock', 'HEAD.lock']) {
-      try { await lstat(join(dir, lock)); return false; }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false; }
-    }
-    return true;
-  } catch { return false; }
-}
 
 // 监听默认随客户端连接开启，关闭状态只保存在本项目。
 export function watchControl(root = project) {
@@ -95,7 +75,7 @@ export function watchControl(root = project) {
       if (!current || current.run !== run) return 'stop';
       if (current.phase !== 'connected' || !(current.summary?.windows > 0)) return 'wait';
     }
-    return await onWatchBranch(root) ? 'active' : 'branch-paused';
+    return watchBranch(root) ? 'active' : 'branch-paused';
   }
   async function report(run: string, token: string, phase: string) {
     // A Windows reader can briefly block replacement. Keep the last complete
@@ -120,7 +100,7 @@ export function watchControl(root = project) {
     const state = JSON.parse(await read(status) || '{}');
     const live = !!token && !!current && state.token === token && state.run === current.run &&
       Math.abs(Date.now() - state.heartbeat) < 45_000;
-    const branchAllowed = await onWatchBranch(root);
+    const branchAllowed = !!watchBranch(root);
     return { enabled: value !== null, branchAllowed, watching: live && branchAllowed && state.phase !== 'branch-paused',
       phase: live ? state.phase : null,
       source: (await releases(root).fingerprint()).slice(0, 10), release: current?.release, update: current?.update };
