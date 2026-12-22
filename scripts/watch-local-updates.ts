@@ -1,9 +1,30 @@
 import legacy from './legacy-desktop.json' with { type: 'json' };
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { desktopStateDir, project, releases } from './local-release-store.ts';
+
+// Check this checkout's HEAD on each poll, without starting Git every 750 ms.
+// A linked worktree has its own HEAD and index, separate from the common repo.
+async function onWatchBranch(root: string) {
+  try {
+    let dir = join(root, '.git');
+    const entry = await lstat(dir);
+    if (entry.isFile()) {
+      const path = /^gitdir: ([^\r\n]+)$/.exec((await readFile(dir, 'utf8')).trimEnd())?.[1];
+      if (!path) return false;
+      dir = resolve(root, path);
+    } else if (!entry.isDirectory()) return false;
+    if ((await readFile(join(dir, 'HEAD'), 'utf8')).trimEnd() !== 'ref: refs/heads/biyi') return false;
+    // During checkout files may already have changed while HEAD still says biyi.
+    for (const lock of ['index.lock', 'HEAD.lock']) {
+      try { await lstat(join(dir, lock)); return false; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false; }
+    }
+    return true;
+  } catch { return false; }
+}
 
 // 监听默认随客户端连接开启，关闭状态只保存在本项目。
 export function watchControl(root = project) {
@@ -26,7 +47,7 @@ export function watchControl(root = project) {
   async function preference() {
     try {
       const value = await readFile(setting, 'utf8');
-      return /^[a-f0-9-]{36}$/.test(value) ? value : null;
+      return /^(?:biyi:)?[a-f0-9-]{36}$/.test(value) ? value : null;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       return undefined;
@@ -49,7 +70,8 @@ export function watchControl(root = project) {
     }
   }
   async function enable() {
-    const token = randomUUID();
+    // Older, unrestricted watchers must treat the new opt-in as disabled.
+    const token = 'biyi:' + randomUUID();
     await setPreference(token);
     return token;
   }
@@ -64,11 +86,15 @@ export function watchControl(root = project) {
     });
     child.unref();
   }
-  async function gate(run: string, token: string) {
-    if (!token || await watcherToken(run) !== token) return 'stop';
-    const current = await host();
-    if (!current || current.run !== run) return 'stop';
-    return current.phase === 'connected' && current.summary?.windows > 0 ? 'active' : 'wait';
+  async function gate(...connection: [] | [run: string, token: string]) {
+    if (connection.length) {
+      const [run, token] = connection;
+      if (!token || await watcherToken(run) !== token) return 'stop';
+      const current = await host();
+      if (!current || current.run !== run) return 'stop';
+      if (current.phase !== 'connected' || !(current.summary?.windows > 0)) return 'wait';
+    }
+    return await onWatchBranch(root) ? 'active' : 'branch-paused';
   }
   async function report(run: string, token: string, phase: string) {
     const tmp = status + '.' + process.pid + '.tmp';
@@ -81,7 +107,9 @@ export function watchControl(root = project) {
     const state = JSON.parse(await read(status) || '{}');
     const live = !!token && !!current && state.token === token && state.run === current.run &&
       Math.abs(Date.now() - state.heartbeat) < 45_000;
-    return { enabled: value !== null, watching: live, phase: live ? state.phase : null,
+    const branchAllowed = await onWatchBranch(root);
+    return { enabled: value !== null, branchAllowed, watching: live && branchAllowed && state.phase !== 'branch-paused',
+      phase: live ? state.phase : null,
       source: (await releases(root).fingerprint()).slice(0, 10), release: current?.release, update: current?.update };
   }
   return { enable, start, host, gate, report, inspect, disable: () => setPreference('off') };
@@ -93,7 +121,7 @@ if (import.meta.main) {
     await control.enable();
     const host = await control.host();
     if (host) await control.start(host.run);
-    console.log(host ? '已请求启动本项目的热更新监听。' : '已启用，下次 Powertools 连接时开始监听。');
+    console.log(host ? '已请求启动监听，仅在 biyi 分支自动热更新。' : '已启用，下次 Powertools 连接时仅在 biyi 分支自动热更新。');
   } else if (process.argv[2] === 'off') {
     await control.disable();
     console.log('已关闭本项目的后台热更新监听。');

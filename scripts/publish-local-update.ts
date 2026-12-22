@@ -10,11 +10,23 @@ const background = process.argv[2] === '--watch-connected';
 const watch = background || process.argv[2] === '--watch';
 const control = watchControl();
 const [run = '', token = ''] = process.argv.slice(3);
-const gate = () => background ? control.gate(run, token) : 'active';
+const gate = () => background ? control.gate(run, token) : control.gate();
+const cancelled = new Error('Watch interrupted');
+async function beforeReady() {
+  if (await gate() !== 'active') throw cancelled;
+}
 let previous = '', failedInputs = '', reported = '', renewed = 0;
 
 async function report(phase: string) {
-  if (!background || (reported === phase && Date.now() - renewed < 7000)) return;
+  if (!background) {
+    if (watch && phase !== reported) {
+      if (phase === 'branch-paused') console.log('自动热更新已暂停，等待工作区切回 biyi 分支。');
+      else if (reported === 'branch-paused') console.log('已恢复 biyi 分支监听。');
+    }
+    reported = phase;
+    return;
+  }
+  if (reported === phase && Date.now() - renewed < 7000) return;
   await control.report(run, token, phase);
   reported = phase;
   renewed = Date.now();
@@ -47,14 +59,15 @@ function check(...args: string[]) {
 
 // Content polling tolerates atomic editor saves on Windows. Never publish a
 // partial save or a revision that changed while static checks were running.
-if (watch) console.log('正在监视本项目 src 下的插件源码、样式和模板。保存后自动检查并发布，Ctrl+C 停止。');
+if (watch) console.log('正在监视本项目 src 下的插件源码、样式和模板。仅在 biyi 分支自动检查并发布，Ctrl+C 停止。');
 do {
   if (watch && previous) await wait(750);
   try {
-    const mode = await gate();
+    const mode = watch ? await gate() : 'active';
     if (mode === 'stop') break;
-    if (mode === 'wait') {
-      await report('paused');
+    if (mode !== 'active') {
+      if (mode === 'branch-paused') previous = failedInputs = '';
+      await report(mode === 'wait' ? 'paused' : mode);
       if (!previous) await wait(1000);
       continue;
     }
@@ -91,10 +104,14 @@ do {
       failedInputs = '';
       if (await alreadyPublished(hash)) continue;
     }
-    const key = await builds.publish(hash);
+    const key = await builds.publish(hash, watch ? beforeReady : undefined);
     console.log('本地版本 ' + key.slice(0, 10) + ' 已发布。运行中的助手将验证并切换，可用 npm.cmd run status 核对。');
     await report('watching');
-  } catch {
+  } catch (error) {
+    if (error === cancelled) {
+      previous = failedInputs = '';
+      continue;
+    }
     console.error('未发布本次变更。请检查测试结果或保存状态，当前客户端不受影响。');
     if (!watch) process.exitCode = 1;
     else {

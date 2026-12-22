@@ -1,8 +1,8 @@
 import { createRequire } from 'node:module';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { spawn } from 'node:child_process';
+import { copyFile, mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
 import { join } from 'node:path';
@@ -11,6 +11,7 @@ import { watchControl } from '../../scripts/watch-local-updates.ts';
 import { Supervisor } from '../../scripts/worker-supervisor.ts';
 import type { Summary } from '../../src/backend/session/session-binding-controller.ts';
 import { tempdir } from '../fixtures/metrics-fixtures.ts';
+import { gitAt, makeRepo } from '../fixtures/git-fixtures.ts';
 
 test('flat snapshots are not publishable even when the old entry exists', async t => {
   const root = await tempdir(t);
@@ -72,8 +73,38 @@ test('rejects tampered snapshots and paths and remembers last good build after a
 const bound: Summary = { windows: 1, counts: { bound: 1 } };
 const empty: Summary = { windows: 1, counts: { 'no-thread': 1 } };
 
+test('watch requires the exact local biyi branch of this worktree and pauses during checkout', async t => {
+  const root = await tempdir(t), linked = join(root, 'linked checkout');
+  const gate = watchControl(root).gate;
+  assert.equal(await gate(), 'branch-paused');
+  const git = await makeRepo(root);
+  assert.equal(await gate(), 'branch-paused');
+  git('switch', '-c', 'dev');
+  assert.equal(await gate(), 'branch-paused');
+  git('switch', '-c', 'feature/biyi');
+  assert.equal(await gate(), 'branch-paused');
+  git('switch', '-c', 'biyi');
+  assert.equal(await gate(), 'active');
+  await mkdir(join(root, 'nested'));
+  assert.equal(await watchControl(join(root, 'nested')).gate(), 'branch-paused');
+  for (const file of ['index.lock', 'HEAD.lock']) {
+    const lock = join(root, '.git', file);
+    await writeFile(lock, '', { flag: 'wx' });
+    assert.equal(await gate(), 'branch-paused');
+    await unlink(lock);
+    assert.equal(await gate(), 'active');
+  }
+  git('switch', '--detach');
+  assert.equal(await gate(), 'branch-paused');
+  git('worktree', 'add', linked, 'biyi');
+  assert.equal(await watchControl(linked).gate(), 'active');
+  gitAt(linked, 'switch', 'main');
+  assert.equal(await watchControl(linked).gate(), 'branch-paused');
+});
+
 test('background watch respects an explicit off across legacy host connections', async t => {
   const root = await tempdir(t);
+  gitAt(root, 'init', '--initial-branch=biyi');
   await mkdir(join(root, 'src/bootstrap'), { recursive: true });
   await writeFile(join(root, 'src/bootstrap/desktop-plugin-worker.ts'), 'export {}');
   await mkdir(join(root, '.runtime/p5'), { recursive: true });
@@ -94,6 +125,7 @@ test('background watch respects an explicit off across legacy host connections',
   assert.equal(await reconnected.gate('next', 'next'), 'stop');
 
   const token = await reconnected.enable();
+  assert.match(token, /^biyi:/);
   assert.equal((await reconnected.inspect()).enabled, true);
   assert.equal(await reconnected.gate('next', 'next'), 'stop');
   assert.equal(await reconnected.gate('next', token), 'active');
@@ -107,8 +139,11 @@ test('background watch respects an explicit off across legacy host connections',
   assert.equal(await reconnected.gate('next', token), 'stop');
 });
 
-test('default background watch catches pending edits, retries after test repair and stops with its host', async t => {
+async function watchFixture(t: TestContext) {
   const root = await tempdir(t);
+  const git = await makeRepo(root);
+  git('branch', 'biyi');
+  git('branch', 'dev');
   for (const dir of ['scripts', 'tests/unit', 'tests/integration', 'src/bootstrap', 'src/adapters/desktop',
     'src/frontend/shell', 'node_modules/typescript/bin', '.runtime/desktop-host']) {
     await mkdir(join(root, dir), { recursive: true });
@@ -124,38 +159,91 @@ test('default background watch catches pending edits, retries after test repair 
     'require(' + JSON.stringify(createRequire(import.meta.url).resolve('typescript/bin/tsc')) + ')');
   await writeFile(join(root, 'tests/integration/smoke.test.mjs'), 'export {}');
   await writeFile(join(root, 'tests/integration/smoke.test.ts'), 'export {}');
-  await writeFile(check, 'throw Error("test fixture")');
+  await writeFile(check, 'export {}');
   await writeFile(worker, 'export const value = 1');
   await writeFile(join(root, 'src/adapters/desktop/worker-pipe-client.ts'), 'export {}');
   const first = await builds.publish(await builds.fingerprint());
+  await writeFile(worker, 'export const value = 2');
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const options = { cwd: root, env, windowsHide: true };
+  return { root, git, worker, check, builds, control, first, options };
+}
+
+async function until(predicate: () => Promise<boolean>) {
+  for (let i = 0; i < 150; i++) {
+    if (await predicate()) return;
+    await wait(100);
+  }
+  assert.fail('Watcher timed out');
+}
+
+test('foreground watch waits on dev, manual update still works and biyi resumes automatically', async t => {
+  const { git, builds, worker, first, options } = await watchFixture(t);
+  git('switch', 'dev');
+  const script = 'scripts/publish-local-update.ts';
+  const child = spawn(process.execPath, [script, '--watch'], options);
+  const exit = once(child, 'exit');
+  let output = '';
+  child.stdout.on('data', data => { output += data; });
+  try {
+    await until(async () => output.includes('自动热更新已暂停'));
+    assert.equal(await builds.request(), first);
+    const manual = spawnSync(process.execPath, [script], { ...options, encoding: 'utf8' });
+    assert.equal(manual.status, 0, manual.stderr);
+    assert.ok((await builds.request())?.startsWith(await builds.fingerprint()));
+    assert.doesNotMatch(output, /已发布/);
+    await writeFile(worker, 'export const value = 3');
+    git('switch', 'biyi');
+    await until(async () => output.includes('已发布'));
+    assert.ok((await builds.request())?.startsWith(await builds.fingerprint()));
+  } finally {
+    if (child.exitCode === null) child.kill();
+    await exit;
+  }
+});
+
+test('background watch pauses off biyi, retries after test repair and stops with its host', async t => {
+  const { root, git, worker, check, builds, control, first, options } = await watchFixture(t);
+  await writeFile(check, 'throw Error("test fixture")');
   const record = (phase: string, run = 'test') => writeFile(join(root, '.runtime/desktop-host/state.json'),
     JSON.stringify({ run, phase, release: first.slice(0, 10), heartbeat: Date.now(), summary: bound }));
-  await writeFile(worker, 'export const value = 2');
   const token = 'test';
   assert.equal((await control.inspect()).enabled, true);
   await record('paused');
   assert.equal(await control.gate('test', token), 'wait');
   assert.equal(await control.gate('other', token), 'stop');
   await record('connected');
-  const env = { ...process.env };
-  delete env.NODE_TEST_CONTEXT;
   const child = spawn(process.execPath, ['scripts/publish-local-update.ts', '--watch-connected', 'test', token],
-    { cwd: root, env, stdio: 'ignore', windowsHide: true });
+    { ...options, stdio: 'ignore' });
   const exit = once(child, 'exit');
-  async function until(predicate: () => Promise<boolean>) {
-    for (let i = 0; i < 150; i++) {
-      if (await predicate()) return;
-      await wait(100);
-    }
-    assert.fail('Watcher timed out');
-  }
   try {
+    await until(async () => (await control.inspect()).phase === 'branch-paused');
+    assert.equal((await control.inspect()).watching, false);
+    assert.equal(await builds.request(), first);
+    git('switch', 'biyi');
     await until(async () => (await control.inspect()).phase === 'check-failed');
     assert.equal(await builds.request(), first);
     await writeFile(check, 'export {}');
     const next = await builds.fingerprint();
     await until(async () => !!(await builds.request())?.startsWith(next));
+    // Hold the test process open until the parent has actually switched away.
+    const current = await builds.request();
+    await writeFile(check, `
+      import { existsSync, writeFileSync } from 'node:fs';
+      import { setTimeout as wait } from 'node:timers/promises';
+      writeFileSync('checking', '');
+      for (let i = 0; i < 300 && existsSync('checking'); i++) await wait(50);
+    `);
     await writeFile(worker, 'export const value = 3');
+    const marker = join(root, 'checking');
+    await until(async () => (await readdir(root)).includes('checking'));
+    git('switch', 'dev');
+    await unlink(marker);
+    await until(async () => (await control.inspect()).phase === 'branch-paused');
+    assert.equal(await builds.request(), current);
+    await writeFile(check, 'export {}');
+    git('switch', 'biyi');
     const latest = await builds.fingerprint();
     await until(async () => !!(await builds.request())?.startsWith(latest));
     await until(async () => (await control.inspect()).phase === 'watching');
@@ -163,6 +251,8 @@ test('default background watch catches pending edits, retries after test repair 
     assert.equal(published.request, await builds.request());
     assert.ok(published.entry.pathname.endsWith('/bootstrap/desktop-plugin-worker.ts'));
     assert.equal(await readFile(published.entry, 'utf8'), 'export const value = 3');
+    git('switch', 'main');
+    await until(async () => (await control.inspect()).phase === 'branch-paused');
     await record('connected', 'new-run');
     await until(async () => child.exitCode !== null);
     assert.equal(child.exitCode, 0);

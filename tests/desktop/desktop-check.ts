@@ -13,7 +13,7 @@ import { Supervisor, workerRuntime } from '../../scripts/worker-supervisor.ts';
 import { connect } from '../../src/adapters/desktop/desktop-debug-transport.ts';
 import { desktop } from '../../src/adapters/desktop/desktop-page-bridge.ts';
 import { exampleRows, makeSession, threadA, threadB } from '../fixtures/metrics-fixtures.ts';
-import { makeRepo } from '../fixtures/git-fixtures.ts';
+import { gitAt, makeRepo } from '../fixtures/git-fixtures.ts';
 import { fixture } from '../fixtures/composer-fixture.ts';
 
 const results: string[] = [];
@@ -24,6 +24,7 @@ let stage = 'profile';
 async function checkWatcher(root: string, connection: { home: string; port: number; expectedPath: string },
     revision: () => Promise<unknown>, count: () => Promise<unknown>, draftOkay: () => Promise<unknown>) {
   stage = 'watch-fixture';
+  gitAt(root, 'init', '--initial-branch=biyi');
   const files = ['scripts', 'package.json', 'tsconfig.json', 'node_modules/typescript', 'node_modules/@types/node', 'node_modules/undici-types'];
   for (const file of files) await cp(join(project, file), join(root, file), { recursive: true });
   const app = await createAssistant(connection, root);
