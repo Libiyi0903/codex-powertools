@@ -6,7 +6,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/overview-dark.svg">
-  <img src="src/resource/readme/overview.svg" alt="输入框上方是 atlas 项目和 main 分支，批准按钮右侧依次显示上下文已用 53.5%、生成速度 48.0 tok/s 和剩余额度 88% / 74%">
+  <img src="src/resource/readme/overview.svg" alt="输入框上方是 atlas 项目和 main 分支，批准按钮右侧依次显示上下文已用 54%、生成速度 48.0 tok/s 和剩余额度 88% / 74%">
 </picture>
 
 **免安装预览**　下载 [输入框工具栏](src/resource/previews/composer-panel.html) 或 [周期概览与重置雷达](src/resource/previews/usage-overview-and-reset-radar.html) 的 HTML 文件，用浏览器打开。预览和图解均使用模拟数据。
@@ -67,12 +67,16 @@ npm.cmd run update
 
 ### 1、上下文与生成速度
 
-点击**上下文圆环**查看最近一次输入占用的窗口比例、估算分类和缓存命中率。点击**速度表**查看会话累计 Token 和近期回复片段的估算速度。悬停在曲线上可查看单个片段的读数。
+**上下文圆环**按当前对话最近一次请求的总 Token 数（含输入和输出）除以窗口上限计算，和客户端的背景信息窗口一样取整。点击圆环可查看更精确的占比、输入分类估算和本步输出。缓存命中率只按输入量计算。编辑或回退对话后，插件会跟随本地索引切换记录，等新记录可用后再显示读数。
+
+点击**速度表**查看会话累计 Token 和近期回复片段的估算速度。悬停在曲线上可查看单个片段的读数。
+
+编辑或回退对话后，速度、轮次、响应和工具统计会计入当前版本保留的历史，排除已撤回的部分。累计 Token 和缓存命中率取当前版本的累计用量，不重复叠加历史快照。若无法核实继承范围，详情会提示统计不完整。
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/context-dark.svg">
-    <img src="src/resource/readme/context.svg" alt="上下文窗口已用 53.5%，显示消息、系统提示、插件等分类占比，最近一次输入有 88% 命中缓存" width="304" align="top">
+    <img src="src/resource/readme/context.svg" alt="上下文窗口已用 53.7%，显示消息、系统提示、本步输出等分类占比，最近一次输入有 88% 命中缓存" width="304" align="top">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/speed-dark.svg">
