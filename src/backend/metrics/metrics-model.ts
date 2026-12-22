@@ -374,9 +374,10 @@ export class MetricAccumulator {
   }
 
   snapshot(): Metrics {
-    // Cached tokens are already in input. A total alone includes generated
-    // output and is therefore not a usable reading of the request's prompt.
-    const used = this.#window && this.#last?.input != null ? Math.min(this.#window, this.#last.input) : null;
+    // The desktop context ring uses last.totalTokens, including the response.
+    // Only the prompt is classified. Cached tokens are already part of input.
+    const used = this.#window && this.#last?.total != null ? Math.min(this.#window, this.#last.total) : null;
+    const prompt = used !== null && this.#last?.input != null ? Math.min(used, this.#last.input) : null;
     const recentMs = this.#trend.reduce((sum, p) => sum + p.durationMs, 0);
     const recentOutput = this.#trend.reduce((sum, p) => sum + p.output, 0);
     return {
@@ -384,7 +385,7 @@ export class MetricAccumulator {
       steps: this.#steps || null, responses: this.#responses || null, toolCalls: this.#toolCalls,
       commandMs: this.#commandRanges.length ? this.#commandMs : null, replyMs: this.#duration || null,
       compactions: Math.max(this.#historyCount, this.#completedCount),
-      window: this.#window, used, breakdown: portions(this.#sampled, used),
+      window: this.#window, used, breakdown: portions(this.#sampled, prompt),
       last: this.#last, total: this.#total,
       firstTokenMs: this.#firstTokenMs, firstTextMs: this.#firstTextMs,
       firstTokenSamples: this.#firstTokenSamples,

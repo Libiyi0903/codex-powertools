@@ -422,7 +422,7 @@ test('multiple windows bind independently, reuse metadata, clear on close and em
   assert.deepEqual(await app.tick(), { windows: 2, counts: { bound: 2 } });
   assert.equal(a.marker, 'Alpha');
   assert.equal(b.marker, 'Bravo');
-  assert.ok(a.metrics && typeof a.metrics === 'object' && a.metrics.used === 20);
+  assert.ok(a.metrics && typeof a.metrics === 'object' && a.metrics.used === 22);
   assert.ok(b.metrics && typeof b.metrics === 'object' && b.metrics.used === null);
   await app.tick();
   assert.equal(reads, 2);

@@ -1,5 +1,5 @@
 import { createDom } from '../shell/dom.ts';
-import type { Metrics, MetricsView, Trend } from '../../contracts/metrics.ts';
+import type { Metrics, MetricsView, Portions, Trend } from '../../contracts/metrics.ts';
 import type { QuotaView } from '../../contracts/quota.ts';
 import type { describeQuota } from '../quota/quota-display.ts';
 import type { createQuotaUI } from '../quota/quota-panel.ts';
@@ -49,7 +49,7 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
     return fmt(Math.floor(seconds / 60)) + ' 分 ' + (seconds % 60) + ' 秒';
   }
   const ratio = (usage: Metrics['last']) => usage?.input && usage.cached !== null ? usage.cached * 100 / usage.input : null;
-  const percent = (m: Metrics | null) => m?.window && m.used !== null ? m.used * 100 / m.window : null;
+  const percent = (m: Metrics | null) => m?.window && m.used !== null ? m.used / m.window * 100 : null;
   const contextTone = (p: number) => p >= 95 ? 'critical' : p >= 80 ? 'warning' : 'neutral';
 
   const ring = icon();
@@ -193,10 +193,10 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
     return block;
   }
 
-  const groups: [keyof NonNullable<Metrics['breakdown']>, string][] = [
+  const groups: [keyof Portions, string][] = [
     ['messages', '消息'], ['prompt', '系统提示'], ['tools', '系统工具'],
     ['agents', '子智能体'], ['skills', '技能'], ['plugins', '插件'],
-    ['unknown', '其他及未分类'], ['mcp', 'MCP 工具'], ['rules', '规则'],
+    ['mcp', 'MCP 工具'], ['rules', '规则'],
   ];
   function showContext(m: Metrics) {
     const { used, window: capacity, breakdown: parts, last: u } = m;
@@ -233,25 +233,31 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
     }
 
     const cache = box('ctx-cache'), hits = box('ctx-track');
+    const input = u?.input ?? 0, cached = u?.cached ?? null;
+    // Keep unclassified input and any unexplained gap in a single row.
+    const output = u?.input != null && u.output !== null && input + u.output === u.total
+      ? Math.min(u.output, Math.max(0, used - input)) : 0;
+    let unknown = used - output;
     if (parts) {
       for (const [key, label] of groups) {
+        unknown -= parts[key];
         if (parts[key]) addLine(rows, label, parts[key], capacity, key, track);
       }
-    } else if (used) {
-      addLine(rows, '未分类输入', used, capacity, 'unknown', track);
     }
+    if (output) addLine(rows, '本步输出', output, capacity, 'output', track);
+    if (unknown) addLine(rows, '其他及未分类', unknown, capacity, 'unknown', track);
     addLine(rows, '剩余空间', capacity - used, capacity, 'free', track);
 
-    const input = u?.input ?? 0, cached = u?.cached ?? null;
     if (input && cached !== null) cache.append(hits);
     addLine(cache, '缓存复用上下文', cached, input, 'cached', hits);
     addLine(cache, '本步新增输入', cached === null ? null : input - cached, input, 'fresh', hits);
-    const how = details('1K = 1,000 Token，1M = 1,000,000 Token。悬停数字可查看原值。占用取最近一次请求的输入量，最多计到窗口上限，不含本次输出。分类占比以整个窗口为准，缓存复用和新增输入的占比以本次输入为准。' +
-      '各类仅按本地会话已有内容估算，插件只计入可识别的技能说明。每 4 个 UTF-8 字节约 1 Token，超出输入量时等比缩减，差额归入未分类。压缩后按保留内容重新估算。');
+    const how = details('占用取最近一次请求的总 Token 数，含输入和输出，最多计到窗口上限。工具栏显示整数，详情保留一位小数。分类占比以整个窗口为准，缓存复用和新增输入的占比以本次输入为准。' +
+      '输入分类按本地记录估算，每 4 个 UTF-8 字节约 1 Token，超出输入量时等比缩减。插件只计可识别的技能说明。压缩后按保留内容重新估算。输入与输出之和与总量一致时才单列窗口内的输出，无法归类的部分计入未分类。' +
+      '1K = 1,000 Token，1M = 1,000,000 Token。悬停数字可查看原值。');
     how.append(row('模型', m.model ?? '—'),
       tokenPair('已用 / 上限', ['ctx-used', used], ['ctx-capacity', capacity]),
       tokenPair('输入 / 输出', ['ctx-input', u?.input], ['ctx-output', u?.output]));
-    main.append(cache, box('ctx-foot', html('span', '', '最近一次请求输入 · Token'),
+    main.append(cache, box('ctx-foot', html('span', '', '最近一次请求 · Token'),
       html('span', '', '已压缩 ' + fmt(m.compactions) + ' 次')), how);
   }
 
@@ -418,14 +424,14 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
       arc.setAttribute('stroke-dasharray', p + ' 100');
       context.dataset.tone = contextTone(p);
     }
-    contextText.textContent = pct(p);
+    contextText.textContent = p === null ? '—' : Math.round(p) + '%';
     if (m.speed != null) {
       // The logarithmic dial spans 0–240 tok/s, with ~47 tok/s at twelve o'clock.
       const fraction = Math.log1p(Math.min(m.speed, 240) / 15) / Math.log1p(240 / 15);
       needle.style.transform = 'rotate(' + Math.round(210 * fraction - 105) + 'deg)';
     }
     speedText.textContent = m.speed == null ? '—' : speedValue(m.speed) + ' tok/s';
-    context.title = '上下文已用 ' + pct(p) + ' · 查看构成';
+    context.title = '上下文已用 ' + contextText.textContent + ' · 查看构成';
     speed.title = '最近有效速度 ' + rate(m.speed) + ' tok/s · 查看会话统计';
     for (const button of [context, speed]) button.setAttribute('aria-label', button.title);
     if (active !== quota.chip) render();

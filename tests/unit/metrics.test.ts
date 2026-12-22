@@ -34,7 +34,7 @@ test('the window follows the last sample, never cumulative totals, tools or a mi
     usage: live, thread_token_usage: cumulative, turn_token_usage: count(7, 0, 0),
   } });
   const first = stats.snapshot();
-  assert.equal(first.used, 80);
+  assert.equal(first.used, 90);
   assert.equal(first.model, 'test-model');
   assert.deepEqual(first.last, { input: 80, cached: 60, output: 10, total: 90 });
   assert.deepEqual(first.total, { input: 800, cached: 200, output: 100, total: 900 });
@@ -53,6 +53,22 @@ test('the window follows the last sample, never cumulative totals, tools or a mi
   assert.doesNotMatch(JSON.stringify(next), /never-forward|12345678|rate_limits/);
 });
 
+test('context follows the desktop last total, while categories and cache stay input-only', () => {
+  const stats = new MetricAccumulator(threadA);
+  stats.add(content('message', { role: 'user', content: 'x'.repeat(5000) }));
+  stats.add(sample(count(920, 800, 23), 1000));
+  const view = stats.snapshot();
+  assert.equal(view.used, 943);
+  assert.equal(view.breakdown?.messages, 920);
+  assert.equal(view.last?.cached, 800);
+  stats.add(event('token_count', { info: { last_token_usage: { input_tokens: 80, output_tokens: 10 } } }));
+  assert.equal(stats.snapshot().used, null);
+  assert.equal(stats.snapshot().breakdown, null);
+  stats.add(sample({ ...live, total_tokens: 70 }));
+  assert.equal(stats.snapshot().used, 70);
+  assert.equal(stats.snapshot().breakdown?.messages, 70);
+});
+
 test('the desktop counter stays authoritative across a compaction and a delayed tool result', () => {
   const stats = new MetricAccumulator(threadA);
   stats.add(start);
@@ -65,12 +81,12 @@ test('the desktop counter stays authoritative across a compaction and a delayed 
     usage: live, thread_token_usage: count(980, 300, 300), response_id: 'next',
   } });
   assert.equal(stats.snapshot().total?.total, 900);
-  assert.equal(stats.snapshot().used, 14);
+  assert.equal(stats.snapshot().used, 15);
   stats.add(content('function_call_output', { output: 'after'.repeat(100) }));
   stats.add(sample());
   const after = stats.snapshot();
   assert.equal(after.total?.total, 900);
-  assert.equal(after.used, 80);
+  assert.equal(after.used, 90);
   assert.equal(after.breakdown?.messages, 2);
   assert.equal(after.trend[0]?.cache, 75);
 });
@@ -95,7 +111,7 @@ test('non-text parts are excluded, unsupported fields stay unknown and true zero
   assert.equal(stats.snapshot().used, 200);
   assert.equal(stats.snapshot().breakdown?.unknown, 198);
   stats.add(event('token_count', { info: { last_token_usage: { total_tokens: 123 } } }));
-  assert.equal(stats.snapshot().used, null);
+  assert.equal(stats.snapshot().used, 123);
   assert.equal(stats.snapshot().breakdown, null);
   const empty = new MetricAccumulator(threadA);
   empty.add(sample(live, 0));
@@ -158,7 +174,7 @@ test('only nine top-level counts leave the parser, with rounding after aggregati
     skills: bytes(guide + local + '</skills_instructions>'), plugins: bytes(plugin),
     mcp: bytes(JSON.stringify(mcp) + tools), rules: bytes(rules),
   };
-  assert.equal(snapshot.used, 1000);
+  assert.equal(snapshot.used, 1250);
   assert.deepEqual(snapshot.breakdown, { ...known, unknown: 1000 - Object.values(known).reduce((a, b) => a + b) });
   assert.doesNotMatch(JSON.stringify(snapshot), /never-forward|相关约定|spawn_agent|SKILL.md/);
 });
@@ -221,7 +237,7 @@ test('a history plus completed compaction counts once and retains a fresh post-c
   stats.add(replacement);
   const out = stats.snapshot();
   assert.equal(out.compactions, 1);
-  assert.equal(out.used, 9);
+  assert.equal(out.used, 10);
   assert.equal(out.breakdown?.messages, 0);
   assert.equal(out.breakdown?.prompt, 4);
   stats.add(item('ContextCompaction', 'two'));
@@ -443,13 +459,13 @@ test('incremental reader tolerates a split UTF-8 record, truncation, replacement
   await appendFile(file, bytes.subarray(cut));
   const next = await reader.read();
   assert.ok(typeof next !== 'string');
-  assert.equal(next.used, 80);
+  assert.equal(next.used, 90);
   assert.equal(next.partial, false);
   assert.equal(await reader.read(), next);
   await writeFile(file, line({ type: 'session_meta', payload: { id: threadA, cwd } }) + line(sample(count(2, 1, 1))));
   const rewritten = await reader.read();
   assert.ok(typeof rewritten !== 'string');
-  assert.equal(rewritten.used, 2);
+  assert.equal(rewritten.used, 3);
   await appendFile(file, line({ type: 'session_meta', payload: { id: threadB, cwd } }) + line(sample()));
   assert.equal(await reader.read(), 'unavailable');
   await rename(file, file + '.old');
@@ -466,7 +482,7 @@ test('oversized records are drained with bounded reads and flagged, no stale his
   assert.equal(await reader.read(), 'loading');
   const out = await reader.read();
   assert.ok(typeof out !== 'string');
-  assert.equal(out.used, 1);
+  assert.equal(out.used, 5);
   assert.equal(out.partial, true);
 });
 
@@ -478,13 +494,13 @@ test('a burst reaches the last usage across multiple batches and resumes increme
   t.mock.method(performance, 'now', () => 0);
   const out = await reader.readBurst(() => true);
   assert.ok(typeof out !== 'string');
-  assert.equal(out.used, 10);
+  assert.equal(out.used, 15);
   assert.equal(out.partial, false);
   assert.equal(await reader.isCurrent(), true);
   await appendFile(file, line(sample()));
   const next = await reader.readBurst(() => true);
   assert.ok(typeof next !== 'string');
-  assert.equal(next.used, 80);
+  assert.equal(next.used, 90);
 });
 
 test('a burst stops before reading a cancelled session and discards a late result', async t => {
@@ -514,5 +530,5 @@ test('a burst yields at its time budget and does not spin on a stalled batch', a
   stalled.mock.restore();
   const out = await reader.readBurst(() => true);
   assert.ok(typeof out !== 'string');
-  assert.equal(out.used, 80);
+  assert.equal(out.used, 90);
 });

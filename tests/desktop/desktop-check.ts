@@ -444,7 +444,9 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     results.push(stage);
     stage = 'inline-readings-preserve-native-buttons';
     assert.equal(await evaluate('fixture.host().dataset.place'), 'inline');
-    assert.equal(await evaluate(context + '.textContent'), '53.5%');
+    assert.equal(await evaluate(context + '.textContent'), '54%');
+    const contextArc = () => evaluate('parseFloat(' + context + '.querySelector("circle[pathLength]").getAttribute("stroke-dasharray"))');
+    assert.ok(Math.abs(Number(await contextArc()) - 138838 / 258400 * 100) < 1e-8);
     assert.equal(await evaluate(session + '.textContent'), '48.0 tok/s');
     assert.equal(await evaluate(session + '.title.includes("≈48.0 tok/s")'), true);
     assert.equal(await evaluate(session + '.querySelector("line").style.transform'), 'rotate(1deg)');
@@ -637,18 +639,22 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await within(panel), true);
     assert.equal(await fitsComposer(), true);
     const totals = ui('.ctx-totals');
-    assert.equal(await evaluate(totals + '.textContent'), '138K / 258K');
-    assert.equal(await evaluate(totals + '.title'), '138,244 / 258,400 Token');
+    const heading = ui('.ctx-heading strong');
+    assert.equal(await evaluate(heading + '.textContent'), '已使用 53.7%');
+    assert.equal(await evaluate(totals + '.textContent'), '139K / 258K');
+    assert.equal(await evaluate(totals + '.title'), '138,838 / 258,400 Token');
     const contextTokens = () => evaluate('Array.from(' + panel +
       '.querySelectorAll("details .number span"), el => [el.textContent, el.getAttribute("title")])');
     assert.deepEqual(await contextTokens(), [
-      ['138K', '138,244 Token'], ['258K', '258,400 Token'], ['138K', '138,244 Token'], ['594', '594 Token'],
+      ['139K', '138,838 Token'], ['258K', '258,400 Token'], ['138K', '138,244 Token'], ['594', '594 Token'],
     ]);
     assert.equal(await evaluate(panel + '.textContent.includes("已压缩 1 次")'), true);
     const messages = ui('[data-group=messages]');
     const contextValue = (key: string, field: 'amount' | 'share') =>
       evaluate(ui('[data-group=' + key + '] .ctx-' + field) + '.textContent');
-    assert.equal(await evaluate(panel + '.querySelectorAll(".ctx-rows > .ctx-row").length'), 10);
+    const contextGroups = () => evaluate('Array.from(' + panel +
+      '.querySelectorAll(".ctx-rows > .ctx-row"), row => row.dataset.group)') as Promise<string[]>;
+    assert.equal((await contextGroups()).length, 11);
     const flatList = () => evaluate(ui('.ctx-rows') +
       '.querySelector("button, [role=button], [aria-expanded], details, .ctx-sub") === null');
     assert.equal(await flatList(), true);
@@ -656,9 +662,11 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await contextValue('messages', 'share'), '36.2%');
     assert.equal(await contextValue('messages', 'amount'), '93.6K');
     assert.equal(await contextValue('plugins', 'amount'), '363');
+    assert.equal(await contextValue('output', 'amount'), '594');
+    assert.equal(await contextValue('output', 'share'), '0.2%');
     assert.equal(await contextValue('free', 'amount'), '120K');
-    assert.equal(await evaluate(ui('[data-group=free] .ctx-amount') + '.title'), '120,156 Token');
-    assert.equal(await contextValue('free', 'share'), '46.5%');
+    assert.equal(await evaluate(ui('[data-group=free] .ctx-amount') + '.title'), '119,562 Token');
+    assert.equal(await contextValue('free', 'share'), '46.3%');
     assert.equal(await contextValue('cached', 'amount'), '122K');
     assert.equal(await contextValue('fresh', 'amount'), '16.6K');
     assert.equal(await contextValue('cached', 'share'), '88%');
@@ -670,19 +678,38 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await evaluate(panel + '.scrollWidth <= ' + panel + '.clientWidth'), true);
     results.push(stage);
     stage = 'in-place-data-refresh';
-    const fresh = { type: 'event_msg', payload: { type: 'token_count', info: {
-      model_context_window: 258400, last_token_usage: {
-        input_tokens: 207900, cached_input_tokens: 170000, output_tokens: 100, total_tokens: 208000,
-      },
-    } } };
-    await appendFile(alpha.file, JSON.stringify(fresh) + '\n');
-    await assistant.tick();
-    assert.equal(await evaluate(context + '.textContent'), '80.5%');
+    const usageEvent = (last_token_usage: Record<string, number>) => ({ type: 'event_msg', payload: {
+      type: 'token_count', info: { model_context_window: 258400, last_token_usage },
+    } });
+    const refreshUsage = async (event: ReturnType<typeof usageEvent>) => {
+      await appendFile(alpha.file, JSON.stringify(event) + '\n');
+      await assistant!.tick();
+    };
+    await refreshUsage(usageEvent({ total_tokens: 150000, output_tokens: 400 }));
+    assert.equal(await evaluate(context + '.textContent'), '58%');
+    assert.deepEqual(await contextGroups(), ['unknown', 'free']);
+    assert.equal(await contextValue('unknown', 'amount'), '150K');
+    assert.equal(await contextValue('cached', 'share'), '—');
+    await refreshUsage(usageEvent({ input_tokens: 138244, output_tokens: 594, total_tokens: 140000 }));
+    const groups = await contextGroups();
+    assert.equal(groups.includes('output'), false);
+    assert.equal(groups.filter(key => key === 'unknown').length, 1);
+    assert.equal(await evaluate(ui('[data-group=unknown] .ctx-amount') + '.title'), '14,722 Token');
+    await refreshUsage(usageEvent({ input_tokens: 258380, output_tokens: 100, total_tokens: 258480 }));
+    assert.equal(await evaluate(context + '.textContent'), '100%');
+    assert.equal(await contextValue('output', 'amount'), '20');
+    assert.equal(await contextValue('free', 'amount'), '0');
+    const fresh = usageEvent({ input_tokens: 207900, cached_input_tokens: 170000, output_tokens: 100, total_tokens: 208000 });
+    await refreshUsage(fresh);
+    // Round 80.495... once, independently of the more precise card.
+    assert.equal(await evaluate(context + '.textContent'), '80%');
+    assert.equal(await evaluate(heading + '.textContent'), '已使用 80.5%');
     assert.equal(await evaluate(totals + '.textContent'), '208K / 258K');
-    assert.equal(await evaluate(totals + '.title'), '207,900 / 258,400 Token');
+    assert.equal(await evaluate(totals + '.title'), '208,000 / 258,400 Token');
     assert.deepEqual(await contextTokens(), [
-      ['208K', '207,900 Token'], ['258K', '258,400 Token'], ['208K', '207,900 Token'], ['100', '100 Token'],
+      ['208K', '208,000 Token'], ['258K', '258,400 Token'], ['208K', '207,900 Token'], ['100', '100 Token'],
     ]);
+    assert.equal(await contextValue('output', 'share'), '<0.1%');
     assert.equal(await contextValue('fresh', 'amount'), '37.9K');
     assert.equal(await flatList(), true);
     assert.equal(await contextValue('messages', 'share'), '36.2%');
@@ -923,7 +950,7 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await quotaText(), '15分0%');
     assert.equal(await evaluate(panel + '.textContent.includes("匀速参考")'), false);
     assert.equal(await evaluate(panel + '.textContent.includes("未提供重置时间")'), true);
-    assert.equal(await evaluate(context + '.textContent'), '80.5%');
+    assert.equal(await evaluate(context + '.textContent'), '80%');
     assert.equal(await evaluate(session + '.textContent'), '48.0 tok/s');
     assert.equal(await draftOkay(), true);
     results.push(stage);
@@ -993,7 +1020,7 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     await nativeAccount('fixture-second', 'synthetic-next');
     for (let i = 0; i < 50 && await evaluate(quota + '.dataset.state') === 'loading'; i++) await wait(15);
     assert.equal(await evaluate(quota + '.dataset.state'), 'no-limits');
-    assert.equal(await evaluate(context + '.textContent'), '80.5%');
+    assert.equal(await evaluate(context + '.textContent'), '80%');
     assert.equal(await draftOkay(), true);
     results.push(stage);
     stage = 'session-chart';
@@ -1337,7 +1364,7 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     await appendFile(bravo.file, JSON.stringify(fresh) + '\n');
     assert.deepEqual((await assistant.tick()).readings, { context: 1, speed: 0 });
     assert.equal(await visibleMetrics(), 'context,quota');
-    assert.equal(await evaluate(context + '.textContent'), '80.5%');
+    assert.equal(await evaluate(context + '.textContent'), '80%');
     await appendFile(bravo.file, JSON.stringify({ type: 'event_msg', payload: {
       type: 'item_completed', item: { type: 'AgentMessage', id: 'first' },
       started_at_ms: 100, completed_at_ms: 2100, content_token_count: 90,
