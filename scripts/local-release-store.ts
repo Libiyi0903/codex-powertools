@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -64,11 +64,18 @@ export function releases(root = project) {
       return releasePattern.test(value) ? value : null;
     } catch { return null; }
   }
-  async function setPointer(name: 'ready' | 'accepted' | 'rejected', key: string) {
+  async function setPointer(name: 'ready' | 'accepted' | 'rejected', key: string, beforeRename?: () => Promise<void>) {
     if (!releasePattern.test(key)) throw new Error('Invalid build id');
     const temp = join(output, randomUUID() + '.tmp');
     await writeFile(temp, key, { flag: 'wx' });
-    await rename(temp, join(output, name));
+    try {
+      // The watcher can lose its branch or host while copying the snapshot.
+      if (beforeRename) await beforeRename();
+      await rename(temp, join(output, name));
+    } catch (error) {
+      await unlink(temp).catch(() => {});
+      throw error;
+    }
   }
   async function resolve(key: string) {
     if (!releasePattern.test(key)) return null;
@@ -89,19 +96,25 @@ export function releases(root = project) {
     accept: (key: string) => setPointer('accepted', key),
     reject: (key: string) => setPointer('rejected', key),
     fingerprint: async () => (await snapshot(source)).hash,
-    async publish(expected: string) {
+    async publish(expected: string, beforeReady?: () => Promise<void>) {
       const { files, hash } = await snapshot(source);
       if (hash !== expected) throw new Error('Source changed during validation');
       const key = hash + '-' + randomUUID().slice(0, 8);
       await mkdir(output, { recursive: true });
       const dir = join(output, key);
       await mkdir(dir);
-      for (const [name, bytes] of files) {
-        const target = join(dir, name);
-        await mkdir(dirname(target), { recursive: true });
-        await writeFile(target, bytes, { flag: 'wx' });
+      try {
+        for (const [name, bytes] of files) {
+          const target = join(dir, name);
+          await mkdir(dirname(target), { recursive: true });
+          await writeFile(target, bytes, { flag: 'wx' });
+        }
+        await setPointer('ready', key, beforeReady);
+      } catch (error) {
+        // Only this call's newly created, unpublished directory is disposable.
+        await rm(dir, { recursive: true, force: true }).catch(() => {});
+        throw error;
       }
-      await setPointer('ready', key);
       return key;
     },
     async initial(requirePipe = false) {

@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -34,6 +34,12 @@ test('only publishes the exact checked revision, never mixes old and new modules
   await writeFile(join(src, 'renderer.ts'), '// v2');
   await assert.rejects(builds.publish(hash), /changed/);
   assert.equal(await builds.request(), first);
+  const before = await readdir(join(root, '.runtime'));
+  await assert.rejects(builds.publish(await builds.fingerprint(), async () => {
+    throw new Error('Watch interrupted');
+  }), /Watch interrupted/);
+  assert.equal(await builds.request(), first);
+  assert.deepEqual(await readdir(join(root, '.runtime')), before);
   const second = await builds.publish(await builds.fingerprint());
   assert.notEqual(first, second);
   assert.equal(await readFile(new URL('renderer.ts', original), 'utf8'), '// v1');
