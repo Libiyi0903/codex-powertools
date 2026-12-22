@@ -675,6 +675,44 @@ test('desktop login signals override unchanged stamps and discard in-flight resu
   service.clear();
 });
 
+test('切换模型或推理强度保留客户端额度，登录文件变化仍立即失效', async t => {
+  const home = await tempdir(t);
+  const config = join(home, 'config.toml');
+  await writeFile(config, 'model = "a"');
+  await writeFile(join(home, 'auth.json'), 'fake');
+  const owner = { binding: 'team', member: 'A' };
+  let calls = 0, clock = now;
+  const service = new QuotaService({
+    ...createQuotaSource(home, true), binding: () => owner.binding,
+    async read() {
+      calls++;
+      return { ...readWindows(keyed(week), clock), verified: { member: owner.member, subject: 'one' } };
+    },
+  }, () => clock);
+  t.after(() => service.clear());
+  service.observe(false, undefined, owner);
+  service.sample();
+  await flush();
+  const cache = { ...owner, checkedAt: ++clock, primary: { ...week, usedPercent: 63 } };
+  service.observeCache(cache);
+  const initial = service.sample();
+  assert.ok(initial.state === 'ready' && initial.fromCache);
+
+  for (const settings of ['model = "other"', 'model = "other"\nmodel_reasoning_effort = "high"']) {
+    await writeFile(join(home, 'config.next'), settings);
+    await rename(join(home, 'config.next'), config);
+    service.observeCache(cache);
+    assert.deepEqual(service.sample(), initial);
+    assert.equal(service.generation, 0);
+    assert.equal(calls, 1);
+  }
+
+  await writeFile(join(home, 'accounts.json'), 'fake-change');
+  service.observeCache(cache);
+  assert.deepEqual(service.sample(), { state: 'loading' });
+  assert.equal(calls, 2);
+});
+
 test('file stamp changes on replacement, ignores session appends and never includes file contents', async t => {
   const home = await tempdir(t);
   const source = createQuotaSource(home, true);

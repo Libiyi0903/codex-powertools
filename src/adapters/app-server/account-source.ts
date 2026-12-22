@@ -144,12 +144,20 @@ function openClient(cli: string, home: string, bindingSalt: string, invalidated:
   };
 }
 
-const indicators = ['auth.json', 'accounts.json', 'config.toml'];
+// 模型和推理强度也会写入 config.toml，不能据此判定登录身份变化。
+const authFiles = ['auth.json', 'accounts.json'];
+
+function fileStamp(path: string) {
+  const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
+  return stat ? [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':') : '-';
+}
+
 export function createQuotaSource(home: string, isolated = false, bindingSalt: string = randomUUID()): QuotaSource {
   let client: ReturnType<typeof openClient> | undefined;
   let onChange: ((force?: boolean) => void) | undefined;
   let watching = false;
   let hasAuthFile = false;
+  let clientConfig: string | undefined;
   function reset() {
     client?.close();
     client = undefined;
@@ -159,16 +167,13 @@ export function createQuotaSource(home: string, isolated = false, bindingSalt: s
     binding: () => client?.binding(),
     // Only metadata, no reads of configuration contents or credentials.
     stamp() {
-      const values = indicators.map(name => {
-        const stat = statSync(join(home, name), { bigint: true, throwIfNoEntry: false });
-        return stat ? [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':') : '-';
-      });
-      hasAuthFile = values[0] !== '-' || values[1] !== '-';
+      const values = authFiles.map(name => fileStamp(join(home, name)));
+      hasAuthFile = values.some(value => value !== '-');
       return values.join('|');
     },
     watch(changed) {
       const watcher = watch(home, { persistent: false }, (_event, name) => {
-        if (!name || indicators.includes(name.toLowerCase())) changed();
+        if (!name || authFiles.includes(name.toLowerCase())) changed();
       });
       onChange = changed;
       watching = true;
@@ -186,11 +191,14 @@ export function createQuotaSource(home: string, isolated = false, bindingSalt: s
     async read(signal, desktop, detailed = false) {
       // A test profile never communicates with a real account.
       if (isolated || signal.aborted) return { state: 'unavailable' };
-      if (!watching || !hasAuthFile || !client?.reusable()) {
+      // 配置变化只影响下次正常查询是否复用旧连接，不清空额度或打断当前请求。
+      const config = fileStamp(join(home, 'config.toml'));
+      if (!watching || !hasAuthFile || clientConfig !== config || !client?.reusable()) {
         reset();
         const cli = await installedCli(signal);
         if (!cli || signal.aborted) return { state: 'unavailable' };
         client = openClient(cli, home, bindingSalt, () => onChange?.(true), desktop);
+        clientConfig = config;
       }
       const active = client;
       const result = await active.read(signal, detailed);
