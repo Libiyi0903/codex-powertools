@@ -10,6 +10,7 @@ import { pipeClient } from '../adapters/desktop/worker-pipe-client.ts';
 import { localSource } from '../backend/overview/local-usage-controller.ts';
 import { ResetRadar } from '../backend/reset-radar/radar-controller.ts';
 import { radarCache } from '../adapters/reset-radar/radar-cache.ts';
+import type { MaintenanceView } from '../contracts/maintenance.ts';
 
 // All imports of a release live in this worker. A new worker gets a fresh
 // module graph, including dependencies, without reloading the client page.
@@ -27,7 +28,9 @@ const pages = desktop(link.rpc, 8000, changed, bindingSalt, () => radar?.initial
 const publicCache = new URL('../../public-radar.json', import.meta.url);
 link.signal.addEventListener('abort', () => parent.postMessage({ disconnected: true }));
 
-parent.on('message', async ({ id, op }) => {
+let maintenance: MaintenanceView | undefined;
+parent.on('message', async ({ id, op, settings }) => {
+  maintenance = settings;
   try {
     if (op === 'prepare') {
       // Probe the connection before handing over the old UI.
@@ -42,7 +45,8 @@ parent.on('message', async ({ id, op }) => {
           new QuotaService(createQuotaSource(home, !!workerData.home, bindingSalt), Date.now, changed),
           radar, createUsageReader(home, !!workerData.home, bindingSalt), localSource(home, bindingSalt),
           workerData.home ? undefined : workspace => verifyWorkspaceIndex(workspace, home),
-          workerData.home ? undefined : (workspace, turn, bytes) => verifyCompletedTurn(workspace, turn, bytes, home));
+          workerData.home ? undefined : (workspace, turn, bytes) => verifyCompletedTurn(workspace, turn, bytes, home),
+          { view: () => maintenance, dispatch: action => parent.postMessage({ maintenance: action }) });
       }
       const summary = await running.poll();
       parent.postMessage({ id, ok: true, summary });

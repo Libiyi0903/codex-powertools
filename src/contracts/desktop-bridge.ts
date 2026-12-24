@@ -26,7 +26,7 @@ export type Reading = {
   gitAction?: GitAction;
   radarRevision?: number;
   radarAvailable?: boolean;
-  tracker?: { open: boolean; serial: number; page: 'overview' | 'radar'; radarRevision?: number;
+  tracker?: { open: boolean; serial: number; page: 'overview' | 'radar' | 'settings'; radarRevision?: number;
     workspace?: boolean; usageRevision?: number; localRevision?: number; action?: DashboardAction };
 };
 export type Presentation = {

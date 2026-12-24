@@ -371,7 +371,11 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     // Never accept a late footer frame or use its quota as a fallback here.
     if (navigation?.isOpen()) {
       if (next.tracker?.serial !== serial) return { accepted: false, visible: false };
-      if (matches) {
+      if (tracker?.page() === 'settings') {
+        // Installation controls have no account dependency. Don't forward
+        // private fields when an identity change is still in progress.
+        tracker.update({quota:{state:'loading'}, settings:next.tracker.settings});
+      } else if (matches) {
         tracker?.remember(next.personalPreview);
         tracker?.update({ ...next.tracker, quota: accountView(next.tracker.quota, next.canMirror) });
       }

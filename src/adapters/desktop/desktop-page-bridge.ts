@@ -14,6 +14,7 @@ import { describeQuota } from '../../frontend/quota/quota-display.ts';
 import { mountGit } from '../../frontend/git/branch-menu.ts';
 import { mountNavigation } from '../../frontend/shell/sidebar-navigation.ts';
 import { mountDashboard } from '../../frontend/shell/dashboard.ts';
+import { mountSettings } from '../../frontend/shell/settings.ts';
 import { mountOverview } from '../../frontend/overview/usage-overview.ts';
 import type { Reading, RenderResult } from '../../contracts/desktop-bridge.ts';
 import type { RadarView } from '../../contracts/reset-radar.ts';
@@ -34,7 +35,7 @@ export function bridgeScript(leaseMs: number, bindingSalt?: string, publicRadar?
   const args = [leaseMs, mountMetrics, positionMetrics, metricsStyle, createQuotaUI, describeQuota,
     mountGit, gitStyle, overlapsNative, watchDesktopQuota, bindingSalt, mountNavigation, mountDashboard,
     dashboardStyle, publicRadar, mountOverview, watchDesktopTask, metricsTemplate];
-  const helpers = [createDom, dashboardControls, mountRadar].map(fn => fn.toString()).join('\n');
+  const helpers = [createDom, dashboardControls, mountRadar, mountSettings].map(fn => fn.toString()).join('\n');
   return '(() => {\n' + helpers + '\nreturn (' + installBridge.toString() + ')(' + args.map(value =>
     typeof value === 'function' ? value.toString() : JSON.stringify(value) ?? 'undefined').join(',') + '); })();true';
 }

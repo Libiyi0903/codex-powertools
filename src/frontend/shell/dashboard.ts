@@ -1,5 +1,6 @@
 import { createDom } from './dom.ts';
 import { dashboardControls } from './dashboard-controls.ts';
+import { mountSettings } from './settings.ts';
 import { mountRadar } from '../reset-radar/radar-panel.ts';
 import type { DashboardAction, DashboardView } from '../../contracts/dashboard.ts';
 import type { describeQuota } from '../quota/quota-display.ts';
@@ -19,7 +20,8 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
   const { sync } = radar;
   let timer: number | undefined;
   let quota: QuotaView = { state: 'loading' };
-  let page: 'overview' | 'radar' = 'overview';
+  const pages = ['overview', 'radar', 'settings'] as const;
+  let page: typeof pages[number] = 'overview';
   let overview: ReturnType<typeof mountOverview> | undefined;
   let usageRevision: number | undefined;
   let localRevision: number | undefined, supportsLocal = false;
@@ -31,10 +33,11 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
     box('controls', tabs, reload, sync));
   const overviewPane = box('overview');
   const radarPane = radar.pane;
-  const scroll = box('scroll', box('content', overviewPane, radarPane));
-  const views = { overview: overviewPane, radar: radarPane };
-  for (const key of ['overview', 'radar'] as const) {
-    const tab = button(key === 'overview' ? '概览' : '重置雷达', '', () => switchPage(key));
+  const settings = mountSettings(dispatch, controls);
+  const scroll = box('scroll', box('content', overviewPane, radarPane, settings.pane));
+  const views = { overview: overviewPane, radar: radarPane, settings: settings.pane };
+  for (const key of pages) {
+    const tab = button(({overview:'概览',radar:'重置雷达',settings:'设置'})[key], '', () => switchPage(key));
     const pane = views[key];
     pane.id = 'pt-' + key;
     tab.id = pane.id + '-tab';
@@ -47,8 +50,9 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
   tabs.onkeydown = event => {
     if (!event.isTrusted || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    const first = event.key === 'Home' || (event.key !== 'End' && page === 'radar');
-    switchPage(first ? 'overview' : 'radar');
+    const offset = event.key === 'ArrowLeft' ? -1 : 1;
+    switchPage(event.key === 'Home' ? 'overview' : event.key === 'End' ? 'settings' :
+      pages[(pages.indexOf(page)+offset+pages.length)%pages.length]!);
     tabs.querySelector<HTMLElement>('[aria-selected=true]')?.focus();
   };
   function switchPage(next: typeof page, opening = false) {
@@ -57,6 +61,8 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
     root.dataset.page = page;
     overviewPane.hidden = reload.hidden = page !== 'overview';
     radarPane.hidden = sync.hidden = page !== 'radar';
+    settings.pane.hidden = page !== 'settings';
+    if (page !== 'settings') settings.clear();
     for (const tab of tabs.querySelectorAll('button')) {
       const active = tab.getAttribute('aria-controls') === views[page].id;
       tab.setAttribute('aria-selected', String(active));
@@ -72,7 +78,7 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
 
   function tick() {
     if (page === 'overview') overview?.tick(new Date());
-    else radar.tick();
+    else if (page === 'radar') radar.tick();
   }
   function clearAccount() {
     radar.clearAccount(timer != null);
@@ -85,6 +91,7 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
     timer = undefined;
     quota = { state: 'loading' };
     if (!open) {
+      settings.clear();
       overview = undefined;
       overviewPane.replaceChildren();
       usageRevision = localRevision = undefined;
@@ -102,6 +109,7 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
   }
   function update(view: DashboardView) {
     if (timer == null) return;
+    if (page === 'settings') settings.update(view.settings);
     radar.update(view);
     quota = view.quota;
     let usage: UsageView | undefined, local: LocalView | undefined;

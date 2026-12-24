@@ -10,6 +10,7 @@
   },
   "scripts": {
     "cli": "node scripts/codex-pt.ts",
+    "test:settings": "node tests/desktop/settings-check.mjs",
     "start": "powershell.exe -NoProfile -File scripts/control-desktop-plugin.ps1 -Action Start",
     "repair": "powershell.exe -NoProfile -File scripts/control-desktop-plugin.ps1 -Action Repair",
     "auto:on": "powershell.exe -NoProfile -File scripts/control-desktop-plugin.ps1 -Action AutoOn",

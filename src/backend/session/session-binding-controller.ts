@@ -9,6 +9,7 @@ import type { QuotaOwner, QuotaStatus } from '../../contracts/quota.ts';
 import { cacheReading } from '../quota/quota-controller.ts';
 import type { ResetRadar } from '../reset-radar/radar-controller.ts';
 import type { DashboardView } from '../../contracts/dashboard.ts';
+import type { MaintenanceAction, MaintenanceBridge } from '../../contracts/maintenance.ts';
 import type { UsageReader } from '../../contracts/account-usage.ts';
 import { UsageSession } from '../overview/account-usage-session.ts';
 import { LocalSession } from '../overview/local-usage-controller.ts';
@@ -53,6 +54,7 @@ export class Companion {
   readonly #radar?: TrackerRadar;
   readonly #usage?: UsageSession;
   readonly #local?: LocalSession;
+  readonly #maintenance?: MaintenanceBridge;
   #activeQuota = false;
   // A retired first lookup can only be replaced with fresh subscription evidence.
   #initial?: { id: string; workspace?: string; member?: string; pending?: boolean; subscribed?: boolean } | null;
@@ -69,8 +71,10 @@ export class Companion {
   constructor(desktop: Desktop, resolve: Resolver, quota?: QuotaMonitor,
       radar?: TrackerRadar, usage?: UsageReader, local?: LocalSource,
       verifyWorkspace?: (workspace: MetricsReader['workspace']) => Promise<boolean>,
-      verifyTurn?: (workspace: MetricsReader['workspace'], turn: string, bytes: number) => Promise<boolean>) {
+      verifyTurn?: (workspace: MetricsReader['workspace'], turn: string, bytes: number) => Promise<boolean>,
+      maintenance?: MaintenanceBridge) {
     this.#desktop = desktop;
+    this.#maintenance = maintenance;
     this.#resolve = resolve;
     this.#verifyWorkspace = verifyWorkspace;
     this.#verifyTurn = verifyTurn;
@@ -93,6 +97,9 @@ export class Companion {
   // sees a quota, window identifier, session, path or credential.
   #track(slot: Slot, tracker: Reading['tracker']) {
     const action = tracker?.action;
+    if (tracker?.open && tracker.page === 'settings' && typeof action === 'string' && action.startsWith('pt:')) {
+      this.#maintenance?.dispatch(action as MaintenanceAction);
+    }
     if (action === 'refresh') this.#radar?.refresh();
     if (!tracker?.open || (this.#local && !tracker.workspace)) slot.trackerSerial = undefined;
     if (slot.radarEligible) this.#radar?.tick(false, !tracker?.open || tracker.page !== 'radar');
@@ -178,6 +185,7 @@ export class Companion {
         !['idle', 'identity', 'signed-out', 'unsupported'].includes(personal.state) ? preview(personal) : undefined,
       tracker: tracker?.open ? {
         serial: tracker.serial, ...workspace, ...local,
+        ...(tracker.page === 'settings' ? { settings: this.#maintenance?.view() } : {}),
         radar: radar?.revision === tracker.radarRevision ? undefined : radar, quota, personal,
       } : undefined,
     };

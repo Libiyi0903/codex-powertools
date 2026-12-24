@@ -103,10 +103,35 @@ const ready: QuotaRead = {
   verified: { subject: 'private-user', member: 'test-member', personal: readResetSummary({ rateLimitResetCredits: { availableCount: 1 } }) },
 };
 
-test('the installed tracker has no settings, switch or disabled-state prompt', () => {
+test('the installed radar has no settings, switch or disabled-state prompt', () => {
   const script = bridgeScript(8000, 'test-only');
   assert.match(script, /同步雷达/);
   assert.doesNotMatch(script, /雷达设置|关闭雷达|恢复同步|公共预告已关闭|未能保存雷达开关/);
+});
+
+test('only open settings tabs share maintenance data and can request actions, even before login', async t => {
+  const a=new WindowPage(), b=new WindowPage();
+  const actions:string[]=[];
+  const app=new Companion(desktop(a,b),noThread,undefined,undefined,undefined,undefined,undefined,undefined,{
+    dispatch:action=>actions.push(action),
+    view:()=>({source:'source',activeVersion:'0.5.0',channel:'main',density:'standard',
+      local:true,eligible:true,watching:false,phase:'idle',components:['desktop','cli']}),
+  });
+  t.after(()=>app.stop());
+  a.tracker.page='settings';
+  a.tracker.action='pt:check';
+  b.tracker.action='pt:channel:dev';
+  await app.tick();
+  assert.deepEqual(actions,['pt:check']);
+  assert.equal(a.last?.tracker?.settings?.channel,'main');
+  assert.equal(b.last?.tracker?.settings,undefined);
+  b.tracker.page='settings';
+  await app.tick();
+  assert.deepEqual(a.last?.tracker?.settings,b.last?.tracker?.settings);
+  a.tracker.open=false;
+  a.tracker.action='pt:channel:dev';
+  await app.tick();
+  assert.deepEqual(actions,['pt:check']);
 });
 
 test('closing the last tracker keeps shared reads alive until the last eligible window leaves or the worker stops', async t => {
