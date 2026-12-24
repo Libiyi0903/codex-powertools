@@ -60,7 +60,7 @@ function Test-PowertoolsLaunchReady {
     try {
         # Validate the package-scoped execution alias before asking the old app
         # to quit. Node rechecks the target again at the actual launch.
-        & $node --input-type=module -e "import './scripts/desktop-plugin-host.ts';import {releases} from './scripts/local-release-store.ts';import {packageLauncher} from './scripts/private-pipe-launcher.ts';await Promise.all([releases().initial(true),packageLauncher(process.argv[1])]).catch(()=>process.exit(2))" $exe
+        & $node --input-type=module -e "import {desktopReady} from './scripts/desktop-plugin-host.ts';import {packageLauncher} from './scripts/private-pipe-launcher.ts';await Promise.all([desktopReady(),packageLauncher(process.argv[1])]).catch(()=>process.exit(2))" $exe
         if ($LASTEXITCODE -ne 0) { return $false }
     } finally { Pop-Location }
     return $true

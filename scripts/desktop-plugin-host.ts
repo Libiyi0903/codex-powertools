@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { UpdateCenter, recover } from './installer/center.ts';
+import { readState, verifiedRoot } from './installer/state.ts';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -22,7 +25,7 @@ export function controls(root = project) {
   let previous = '';
   let renewed = 0;
   return {
-    run, state, command,
+    run, state, command, root,
     async initialize() { await mkdir(folder, { recursive: true }); },
     async record(value: State) {
       const text = JSON.stringify(value);
@@ -44,15 +47,20 @@ export function controls(root = project) {
   };
 }
 
-export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>, root = project,
+export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>, root = io.root,
     home?: string, tickMs = 850) {
   let app: Awaited<ReturnType<typeof createAssistant>> | undefined;
   let update: string | undefined;
   let release: string | undefined;
   let paused = false, failures = 0;
   let watcherStarted = false;
+  const updates = home === undefined ? new UpdateCenter(root) : undefined;
   try {
     await waitForDesktop(pipe);
+    if (updates) {
+      await recover(root, io.run);
+      void updates.check().catch(() => {});
+    }
     while (!pipe.signal.aborted) {
       const action = await io.next();
       if (action === 'stop') break;
@@ -64,7 +72,7 @@ export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>
       } else {
         try {
           if (!app) {
-            app = await createAssistant({ pipe, home }, root);
+            app = await createAssistant({ pipe, home }, root, updates);
             await app.start();
             release = app.release;
           }
@@ -75,7 +83,7 @@ export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>
           }
           const summary = await app.tick();
           await io.record({ phase: 'connected', release, update, summary });
-          if (import.meta.main && !watcherStarted) {
+          if (updates && !watcherStarted && !readState(root).managed) {
             watcherStarted = true;
             // Development mode must never block the client or break a healthy connection.
             void import('./watch-local-updates.ts').then(({ watchControl }) => watchControl(root).start(io.run)).catch(() => {});
@@ -96,12 +104,24 @@ export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>
   await io.record({ phase: pipe.signal.aborted ? 'client-closed' : 'stopped', release });
 }
 
-if (import.meta.main) {
-  const io = controls();
+// The Store launcher, repair preflight and host must check the same slot.
+export async function desktopReady(root = project) {
+  const state = readState(root);
+  if (!state.components.includes('desktop')) throw new Error('未安装桌面组件');
+  const store = releases(await verifiedRoot(root,state));
+  const build = await store.initial(true);
+  if (state.active !== 'source' && !build.request?.startsWith(await store.fingerprint())) {
+    throw new Error('桌面快照与安装版本不符');
+  }
+  return build;
+}
+
+export async function startDesktopHost(root: string) {
+  const io = controls(root);
   let pipe: DesktopPipe | undefined;
   try {
     await io.initialize();
-    const ready = await releases().initial(true).catch(() => null);
+    const ready = await desktopReady(root).catch(() => null);
     if (!ready) {
       await io.record({ phase: 'publish-required' });
       process.exitCode = 2;
@@ -115,4 +135,15 @@ if (import.meta.main) {
     await io.record({ phase: 'failed' }).catch(() => {});
     process.exitCode = 1;
   } finally { pipe?.close(); }
+}
+
+if (import.meta.main) {
+  try {
+    const active = await verifiedRoot(project,readState(project));
+    if (active === project) await startDesktopHost(project);
+    else {
+      const host = await import(pathToFileURL(join(active,'scripts','desktop-plugin-host.ts')).href);
+      await host.startDesktopHost(project);
+    }
+  } catch { process.exitCode = 1; }
 }

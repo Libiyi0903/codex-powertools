@@ -75,6 +75,12 @@ export function watchControl(root = project) {
       if (!current || current.run !== run) return 'stop';
       if (current.phase !== 'connected' || !(current.summary?.windows > 0)) return 'wait';
     }
+    try {
+      const selected = JSON.parse(await readFile(join(runtime, 'powertools', 'state.json'), 'utf8'));
+      if (selected.active !== 'source' || selected.pending) return 'wait';
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return 'wait';
+    }
     return watchBranch(root) ? 'active' : 'branch-paused';
   }
   async function report(run: string, token: string, phase: string) {
@@ -101,7 +107,7 @@ export function watchControl(root = project) {
     const live = !!token && !!current && state.token === token && state.run === current.run &&
       Math.abs(Date.now() - state.heartbeat) < 45_000;
     const branchAllowed = !!watchBranch(root);
-    return { enabled: value !== null, branchAllowed, watching: live && branchAllowed && state.phase !== 'branch-paused',
+    return { enabled: value !== null, branchAllowed, watching: live && branchAllowed && state.phase !== 'branch-paused' && await gate()==='active',
       phase: live ? state.phase : null,
       source: (await releases(root).fingerprint()).slice(0, 10), release: current?.release, update: current?.update };
   }

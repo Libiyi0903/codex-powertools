@@ -3,6 +3,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import type { Summary } from '../src/backend/session/session-binding-controller.ts';
 import { releaseChannel } from './desktop-pipe.ts';
 import type { DesktopPipe } from './desktop-pipe.ts';
+import type { UpdateCenter } from './installer/center.ts';
 
 type Runtime = {
   prepare(): Promise<void>;
@@ -13,7 +14,7 @@ type Runtime = {
 export type Connection = { port: number; expectedPath: string; home: string } |
   { pipe: DesktopPipe; home?: string };
 
-export function workerRuntime(entry: URL, connection: Connection): Runtime {
+export function workerRuntime(entry: URL, connection: Connection, updates?: UpdateCenter): Runtime {
   const channel = 'pipe' in connection ? releaseChannel(connection.pipe) : undefined;
   let worker: Worker;
   try {
@@ -35,6 +36,10 @@ export function workerRuntime(entry: URL, connection: Connection): Runtime {
   worker.on('error', died);
   worker.on('exit', died);
   worker.on('message', message => {
+    if (!dead && updates && typeof message?.maintenance === 'string') {
+      void updates.act(message.maintenance);
+      return;
+    }
     if (message.disconnected) return died();
     if (pending && message.id === pending.id) pending.finish(message.ok, message.summary);
   });
@@ -50,7 +55,9 @@ export function workerRuntime(entry: URL, connection: Connection): Runtime {
         else reject(new Error('Worker not ready'));
       }
       pending = { id, finish };
-      try { worker.postMessage({ id, op }); } catch { died(); }
+      let settings;
+      try { settings = updates?.view(); } catch { /* Keep the connected worker available. */ }
+      try { worker.postMessage({ id, op, settings }); } catch { died(); }
     });
   }
   return {

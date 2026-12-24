@@ -1,17 +1,23 @@
 import { releases, WatchInterrupted } from './local-release-store.ts';
 import { Supervisor, workerRuntime } from './worker-supervisor.ts';
 import type { Connection } from './worker-supervisor.ts';
+import type { UpdateCenter } from './installer/center.ts';
+import { finish, locked, readState, transitionValid, verifiedRoot, type Transition } from './installer/state.ts';
 
 // Private pipe and isolated desktop checks use the same publication and handover path.
-export async function createAssistant(connection: Connection, root?: string) {
-  const builds = releases(root);
+export async function createAssistant(connection: Connection, root?: string, updates?: UpdateCenter) {
+  const state = updates ? readState(updates.root) : undefined;
+  let active = state?.active ?? 'source';
+  let builds = releases(updates && state ? await verifiedRoot(updates.root,state) : root);
   const current = await builds.initial('pipe' in connection);
+  if (active!=='source' && !current.request?.startsWith(await builds.fingerprint())) throw new Error('Invalid installed build');
+  let cold = !!state?.previous;
   let pending = current.pending;
   function check() {
     if (pending && !pending.valid()) throw new WatchInterrupted();
   }
   check();
-  const app = new Supervisor(workerRuntime(current.entry, connection));
+  const app = new Supervisor(workerRuntime(current.entry, connection, updates));
   let last = current.request;
   // A cold worker may initially have no windows. Until it is accepted every
   // mount, including a later retry, is still subject to the original gate.
@@ -19,25 +25,77 @@ export async function createAssistant(connection: Connection, root?: string) {
     check();
     const state = start ? await app.start(check) : await app.tick();
     check();
-    if (pending && state.windows && !state.counts.reconnecting && !state.counts.switching) {
-      await pending.accept();
-      pending = null;
+    if (state.windows && !state.counts.reconnecting && !state.counts.switching) {
+      if (pending) {
+        await pending.accept();
+        pending = null;
+      }
+      if (updates && cold) await locked(updates.root,async s=>{
+        if(s.active===active)delete s.previous;
+      }).then(()=>{cold=false;}).catch(()=>{ /* Retry without tearing down a healthy window. */ });
     }
     return state;
+  }
+  async function changeSource(center: UpdateCenter, transition: Transition) {
+    const valid = () => transitionValid(center.root,transition);
+    try {
+      const state = readState(center.root);
+      const target = releases(await verifiedRoot(center.root,state,transition.target));
+      const next = await target.initial('pipe' in connection);
+      if (transition.target!=='source' && !next.request?.startsWith(await target.fingerprint())) throw new Error('Invalid installed build');
+      const live = () => valid() && (!next.pending || next.pending.valid());
+      if (!live()) throw new WatchInterrupted();
+      const before = await app.tick();
+      if(!before.windows || before.counts.switching || before.counts.reconnecting) return 'unchanged';
+      const result = await app.replace(workerRuntime(next.entry, connection,center), {
+        valid:live, async accept(){
+          await next.pending?.accept();
+          await finish(center.root,transition,true);
+        }
+      });
+      if(result==='updated') {
+        active=transition.target;
+        builds=target;
+        pending=null;
+        last=next.request;
+        return result;
+      }
+      await finish(center.root,transition,false);
+      return result;
+    } catch {
+      await finish(center.root,transition,false).catch(()=>{});
+      return 'kept';
+    }
   }
   return {
     get release() { return last?.slice(0, 10); },
     start: () => mount(true),
     async update() {
       check();
+      if (updates) {
+        let s;
+        try { s=readState(updates.root); } catch { return 'kept'; }
+        if(s.pending)return changeSource(updates,s.pending);
+        if(s.active!==active || active!=='source')return 'unchanged';
+      }
       const next = builds.candidate();
       if (!next || next.key === last) return 'unchanged';
       const entry = await builds.resolve(next.key);
       if (!next.valid()) return 'unchanged';
       if (!entry) return 'incomplete';
       const before = await app.tick();
-      if (!before.windows || before.counts.reconnecting || before.counts.switching || !next.valid()) return 'unchanged';
-      const result = await app.replace(workerRuntime(entry, connection), next);
+      const valid = () => {
+        if(!next.valid())return false;
+        if (!updates) return true;
+        try {
+          const s=readState(updates.root);
+          return s.active==='source'&&!s.pending;
+        } catch { return false; }
+      };
+      if (!before.windows || before.counts.reconnecting || before.counts.switching || !valid()) return 'unchanged';
+      const result = await app.replace(workerRuntime(entry, connection, updates), {
+        valid, async accept(){if(!valid())throw new WatchInterrupted(); await next.accept();}
+      });
       if (result === 'updated') last = next.key;
       else if (result !== 'unchanged') {
         try { await next.reject(); }
