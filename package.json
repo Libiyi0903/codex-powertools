@@ -3,12 +3,13 @@
   "version": "0.5.0",
   "license": "MIT",
   "private": true,
-  "description": "Local Codex Desktop companion for Windows",
+  "description": "Local Codex desktop and CLI companion for Windows",
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "scripts": {
+    "cli": "node scripts/codex-pt.ts",
     "start": "powershell.exe -NoProfile -File scripts/control-desktop-plugin.ps1 -Action Start",
     "repair": "powershell.exe -NoProfile -File scripts/control-desktop-plugin.ps1 -Action Repair",
     "auto:on": "powershell.exe -NoProfile -File scripts/control-desktop-plugin.ps1 -Action AutoOn",
