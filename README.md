@@ -2,7 +2,7 @@
 
 在 Windows 版 Codex 输入框旁查看**上下文、生成速度和剩余额度**，打开项目目录或切换 Git 分支。点击侧栏的 **Powertools**，查看周期用量和额度重置预告。
 
-[安装与启动](#安装与启动) · [功能图解](#功能图解) · [日常操作](#日常操作) · [更新与移除](#更新与移除) · [常见问题](#常见问题)
+[安装与启动](#安装与启动) · [CLI 使用](#cli-使用) · [功能图解](#功能图解) · [日常操作](#日常操作) · [更新与移除](#更新与移除) · [常见问题](#常见问题)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/overview-dark.svg">
@@ -13,55 +13,96 @@
 
 ## 安装与启动
 
-手动安装和 AI 安装任选一种。请把项目放在可信、可长期保留的目录，启动和更新都需要用到它。
+**Windows x64** 需要 [Node.js 24 或更高版本](https://nodejs.org/)。桌面功能需要 Microsoft Store 版 Codex（`OpenAI.Codex`）。原生底栏需要可在日常终端运行的 Codex CLI。分支功能需要 [Git for Windows](https://gitforwindows.org/)。安装器只检查依赖。源码开发还需要 npm。
 
-### 1、手动安装
+### 1、源码安装
 
-**准备环境**　在 Windows 上安装 Microsoft Store 版 Codex（`OpenAI.Codex`），从 ChatGPT 原图标登录并确认能进入 Codex 对话。安装 [Node.js 24 或更高版本](https://nodejs.org/)（含 npm）和 [Git for Windows](https://gitforwindows.org/)。
-
-**检查版本**　打开准备存放项目的文件夹，在地址栏输入 `powershell` 并回车。以下三条命令都应显示版本号。
-
-```powershell
-node --version
-npm.cmd --version
-git --version
-```
-
-**下载并发布**　逐行执行，遇到报错先停下。已有仓库请直接按[更新与移除](#更新与移除)操作。
+在长期保留的目录打开 PowerShell。已有仓库请直接进入项目根目录，跳过克隆。使用包含 `install.ps1` 的版本。
 
 ```powershell
 git clone https://github.com/Libiyi0903/codex-powertools.git
 Set-Location .\codex-powertools
-npm.cmd ci --ignore-scripts
-npm.cmd run update
+node --version
+git --version
+codex --version
+.\install.ps1 -Plan
 ```
 
-看到「本地版本 … 已发布」表示类型检查和测试已通过，插件已生成到 `.runtime`。接下来还需连接客户端。
+核对计划后，保存草稿，等待任务结束，从托盘完全退出 ChatGPT。源码安装会先做类型检查和测试，再生成本地桌面快照。
 
-**启动插件**　打开项目中的 `scripts\launchers` 文件夹，任选一种启动方式。
+```powershell
+npm.cmd ci --ignore-scripts
+.\install.ps1 -Apply
+.\codex-pt.cmd doctor
+```
 
-- **手动启动**　等任务结束、保存草稿，从系统托盘完全退出 ChatGPT，再双击 `Start-DesktopPlugin.cmd`。以后需要插件时也这样启动。
-- **跟随原图标启动**　双击一次 `Enable-DesktopAutoFollow.cmd`，添加当前用户的登录项。已有窗口会保留。等任务结束、保存草稿并从托盘完全退出后，点击原来的 ChatGPT 图标。
+默认启用桌面和 CLI。只要其中一端可传 `-Desktop` 或 `-Cli`。用 `-NoAutoFollow` 保持登录项不变，`-NoStatusline` 保留现有底栏。已有自定义底栏时先询问。可选 `-AddToPath` 将目录加入用户 PATH，新开的终端可直接输入 `codex-pt`。原来的 `codex` 命令不变。
+
+### 2、离线压缩包安装
+
+在 [项目发行页](https://github.com/Libiyi0903/codex-powertools/releases) 找到同一版本的 `powertools-win32-x64.zip` 和 `powertools-win32-x64.json`，将两者放在同一目录。仅在提供这两个附件的版本上使用。核对下载来源和发行页摘要后，在可信的项目目录运行以下命令。也可先将已核对的 ZIP 解压到单独的临时目录，使用其中的安装器。保留原 ZIP 供校验。
+
+```powershell
+$zip = Join-Path $HOME 'Downloads\powertools-win32-x64.zip'
+Get-FileHash -Algorithm SHA256 -LiteralPath $zip
+.\install.ps1 -Archive $zip -Plan
+.\install.ps1 -Archive $zip -Apply
+```
+
+默认目标是 `$env:LOCALAPPDATA\CodexPowertools`，可通过 `-Target` 指定本机新目录。不需要 npm 依赖。离线检查可以发现包与清单不匹配，无法独立证明两者来自可信来源。已有源码安装时，可直接用“设置 → 关于”切换发行包，避免创建两个安装目录。
+
+### 3、一条命令安装
+
+在已取得的可信项目或解压目录内运行，使用公开发行清单，看到版本与包大小后再确认。测试渠道可将 `main` 改为 `dev`。尚无对应附件时会停止。
+
+```powershell
+.\install.ps1 -Release main -Apply
+```
+
+### 4、AI 安装
+
+```text
+请在 Windows 本机安装 Codex Powertools 桌面和 CLI。
+1. 检查官方桌面、独立 codex、Node.js 24+ 和 Git，缺少依赖时给我手动补齐步骤。
+2. 使用 https://github.com/Libiyi0903/codex-powertools 的可信版本。先定位已有安装，保留开发仓库、分支、未提交文件、窗口和草稿。不要创建重复安装。
+3. 用 install.ps1 -Plan 展示目标目录、来源、底栏与自动挂载计划。默认不改 PATH。已有自定义底栏时保留，单独问我是否替换。
+4. 我确认后用同一安装器加 -Apply，优先使用正式包。当前没有发行附件时说明情况。需要改用源码、安装开发依赖或退出客户端时先告诉我。
+5. 用 codex-pt.cmd doctor、desktop status 和 statusline status 检查。分别报告安装、挂载与仍需实机验收的项目。不要代我推送、发版或关闭窗口。
+```
+
+### 5、启动与核验
+
+点击原来的 ChatGPT 图标，进入本地 Codex 对话，核对输入框旁的指标栏和 Git 工具栏。打开侧栏 **Powertools → 设置 → 关于** 查看版本。运行 `.\codex-pt.cmd desktop status` 核对是否已连接。关闭了自动挂载时，可在客户端完全退出后双击 `scripts\launchers\Start-DesktopPlugin.cmd`。
 
 > [!WARNING]
 > 开启自动挂载后，助手会等待新窗口连续响应，再检查插件连接。需要挂载时，客户端会**正常退出并重开一次**。如果 Windows 首次关闭失败，助手只在启动初期、进程身份未变且期间没有用户输入时再尝试一次正常退出。不会强制关闭。请等窗口稳定后再输入。
 
-**验证连接**　双击 `Get-DesktopPluginStatus.cmd`，确认显示「已连接，私有管道运行中」。再打开一条已有记录的本地 Codex 对话，检查输入框旁的指标栏。
+## CLI 使用
 
-### 2、AI 安装
+以下命令在安装目录中执行。用 `.\codex-pt.cmd --help` 查看选项。
 
-把下面的提示词发给能在本机执行 PowerShell 命令的 AI。
+**核验原生底栏**
 
-```text
-请帮我在 Windows 上安装 Codex Powertools。
-仓库是 https://github.com/Libiyi0903/codex-powertools.git
+1. 在日常 PowerShell 中运行 `codex --version`，再从一个 Git 项目运行 `codex`。如果只看到 `? for shortcuts`，先等启动完成。底栏出现在快捷键提示的上一行，加载期间可能短暂显示 `Initializing status line…`。无需向模型发消息。
+2. 核对模型、项目目录与分支，例如 `⎇ main ●`。标准模式下圆点表示有改动。新会话的上下文读数可能暂为 `—`，额度会随 CLI 提供的数据补齐。
+3. 如果启动完成仍未显示，在 Codex 输入 `/statusline`，选择 **Choose a status line provider → Codex Powertools**。标有 `(current)` 表示已选中。若看到读取错误，可重新选中以重试。若列表中没有该项，在 PowerShell 运行 `codex mcp get codex_powertools` 和 `.\codex-pt.cmd statusline status` 核对注册。
+4. 仅当尚未注册时运行 `.\codex-pt.cmd statusline enable`，再新开一个 CLI 会话。已有自定义提供方时，确认替换后再加 `--replace`。停用可用 `.\codex-pt.cmd statusline disable`。
 
-1. 检查 Microsoft Store 版 Codex（OpenAI.Codex）、Node.js 24+、npm 和 Git。缺少依赖时告诉我如何补齐。
-2. 克隆到 $HOME\codex-powertools。如果目标目录已存在，仅在确认是上述仓库、位于 main 分支且工作区干净时执行 git pull --ff-only，否则停止并说明原因。
-3. 在项目根目录依次执行 npm.cmd ci --ignore-scripts 和 npm.cmd run update。任一步失败就停止，说明原因和解决方法。
-4. 发布成功后运行 npm.cmd run status。仅在客户端已完全退出时运行 npm.cmd run start 并复查状态。不要关闭或重启已有窗口，不要添加登录项。
-5. 告诉我安装路径、发布结果和实际连接状态。若尚未连接，给出手动启动和验证步骤。
-```
+**独立面板** 在 PowerShell 另开一个标签页运行 `.\codex-pt.cmd dashboard`。原生对话界面仅显示底栏，独立面板需要单独启动。
+
+| 命令 | 用途 |
+| --- | --- |
+| `.\codex-pt.cmd doctor --json` | 离线核对运行环境、CLI 来源及底栏注册状态 |
+| `.\codex-pt.cmd statusline mode standard` | 选择 `compact` 精简、`standard` 标准或 `detail` 详细。分支分别显示名称、有改动时加圆点、附改动文件数 |
+| `.\codex-pt.cmd dashboard` | 左右键切换概览、额度、模型、Git、雷达，上下键滚动，R 刷新，Q 或 Ctrl+C 退出 |
+| `.\codex-pt.cmd quota --details` | 查询额度与重置时间，只读查看重置卡 |
+| `.\codex-pt.cmd session --thread <会话ID>` | 核验当前成员的指定本机会话，显示上下文、输入、缓存、输出和估算速度 |
+| `.\codex-pt.cmd usage --period 7d --origin cli` | 本机按响应去重。来源可选 `all`、`desktop`、`cli`、`unknown`。周期可选 `cycle`、`today`、`7d`、`30d`、`24h`、`latest` |
+| `.\codex-pt.cmd usage --source workspace` | 查看官方工作空间汇总，不能叠加本机来源和周期筛选 |
+| `.\codex-pt.cmd git status` 或 `.\codex-pt.cmd radar` | 查看当前仓库与分支占用，或查询公共重置公告 |
+| `.\codex-pt.cmd desktop status` | 检查挂载。支持 `start`、`pause`、`resume`、`stop`，停止助手保留客户端 |
+
+查询可加 `--json`。缺失值显示 `—` 或 `null`。没有个人周重置锚点时改用 `--period 7d`。无逐轮或逐响应来源证据时归入“来源未知”，仍计入合并。桌面概览可用相同筛选。工作树变化会让底栏在下一次宿主读取时刷新，有列宽信息时窄屏自动收缩，无法获取宽度时由宿主换行。
 
 ## 功能图解
 
@@ -165,7 +206,20 @@ Windows 更新客户端后，如果重启参数只有 `--codex-update-attempt=<U
 
 ## 更新与移除
 
-### 1、更新到最新版
+### 1、检查与安装发行包
+
+桌面冷启动后自动检查一次，也可在 **Powertools → 设置 → 关于** 点击“检查更新”。确认具体版本后才下载和校验，点“稍后”保留当前版本。正式渠道只接收正式包，测试渠道选择正式与 Beta 中较新者。改变渠道不会自动降级。原生 CLI 的提示依赖已启用的底栏和宿主刷新，全屏面板也会检查一次。
+
+```powershell
+.\codex-pt.cmd update --status
+.\codex-pt.cmd update --check
+.\codex-pt.cmd update --channel dev
+.\codex-pt.cmd update
+```
+
+依次为离线查看、只检查、改为测试渠道、查看并交互确认。安装确认默认拒绝。使用 `--channel main` 返回正式渠道。桌面和新 CLI 进程共用版本选择，已打开的终端会话不受影响。底栏和启动器的变更需要新进程。开发机用“系统与维护”或 `update --switch local`、`update --switch package` 在本机已有包和 `biyi` 之间切换，保留工作区文件和分支。维护者见 [Windows 发布说明](RELEASE.md)。
+
+### 2、更新源码
 
 在项目根目录打开 PowerShell，逐行执行。拉取失败时先处理 Git 提示。
 
@@ -181,7 +235,7 @@ npm.cmd run update
 
 从旧版升级时，如果已开启自动挂载，请在下次登录 Windows 前双击一次 [`Enable-DesktopAutoFollow.cmd`](scripts/launchers/Enable-DesktopAutoFollow.cmd)，更新登录项的脚本路径。自建的旧快捷方式请改指向 [`scripts/launchers/`](scripts/launchers/) 下的同用途脚本。启动器或宿主有改动时，等任务结束并保存草稿，从托盘完全退出后再启动。
 
-### 2、管理本地热更新
+### 3、管理本地热更新
 
 后台监听和前台 `npm.cmd run watch` **仅在当前工作树的本地 `biyi` 分支自动热更新**。监听范围包括 `src` 下的插件源码、前端样式和模板，包含未提交的修改。检查通过后自动切换，失败时保留原版本。
 
@@ -195,11 +249,15 @@ npm.cmd run update
 | --- | --- | --- |
 | `npm.cmd run watch:status` | `npm.cmd run watch:off` | `npm.cmd run watch:on` |
 
-### 3、移动或卸载
+### 4、移动或卸载
+
+使用新安装器时，在**实际安装目录**先执行 `.\install.ps1 -Uninstall -Plan`，确认并正常退出后运行 `.\install.ps1 -Uninstall -Apply`。只清理安装器登记且可核验的文件和注册，保留源码、个人设置和官方应用。托管目录留下重装标记。退回较低的正式版前，先用独立目录的可信安装器预检正式包，核对宿主兼容性和设置后再卸载测试版，按安装步骤重装。遇到冲突先保留原文件。
+
+以下步骤仅用于原有手动部署的源码目录。
 
 1. 如已开启自动挂载，双击 `scripts\launchers\Disable-DesktopAutoFollow.cmd` 移除登录项。
 2. 在项目根目录运行 `npm.cmd run watch:off`。若另有前台监听，按 Ctrl+C 停止。已连接时双击 `scripts\launchers\Stop-DesktopPlugin.cmd` 断开连接。
-3. **移动**后在新目录运行 `npm.cmd run watch:on` 恢复监听，按需重新开启自动挂载。**卸载**前先备份自己的改动，再删除项目文件夹。
+3. 如另行注册了底栏，先执行 `.\codex-pt.cmd statusline disable`。**移动**后在新目录运行 `npm.cmd run watch:on` 恢复监听，按需重新开启自动挂载。移除插件时保留开发仓库。
 
 ## 常见问题
 
@@ -217,6 +275,7 @@ npm.cmd run update
 
 - **本机统计**　插件通过私有管道连接客户端，在本机读取会话记录，不上传对话正文。周期概览只统计能确认属于当前工作空间和成员的记录。
 - **账号额度**　优先使用客户端读数，必要时向官方服务查询。
+- **版本检查**　请求项目的 GitHub 公开发行信息和 Windows 清单。确认后才下载 ZIP。检查不附带对话、项目路径和用户凭据。
 - **公开预告**　默认从 [Codex Resets](https://codex-resets.com/) 同步，异常时使用 [Reset Beacon](https://resetbeacon.com/)。第三方请求不含账号、会话或额度信息。
 
 ### 4、如何排查更新失败？
