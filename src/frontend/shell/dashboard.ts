@@ -22,6 +22,7 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
   let quota: QuotaView = { state: 'loading' };
   const pages = ['overview', 'radar', 'settings'] as const;
   let page: typeof pages[number] = 'overview';
+  let requestedVersion: string | undefined;
   let overview: ReturnType<typeof mountOverview> | undefined;
   let usageRevision: number | undefined;
   let localRevision: number | undefined, supportsLocal = false;
@@ -62,7 +63,10 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
     overviewPane.hidden = reload.hidden = page !== 'overview';
     radarPane.hidden = sync.hidden = page !== 'radar';
     settings.pane.hidden = page !== 'settings';
-    if (page !== 'settings') settings.clear();
+    if (page !== 'settings') {
+      requestedVersion = undefined;
+      settings.clear();
+    }
     for (const tab of tabs.querySelectorAll('button')) {
       const active = tab.getAttribute('aria-controls') === views[page].id;
       tab.setAttribute('aria-selected', String(active));
@@ -91,6 +95,7 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
     timer = undefined;
     quota = { state: 'loading' };
     if (!open) {
+      requestedVersion = undefined;
       settings.clear();
       overview = undefined;
       overviewPane.replaceChildren();
@@ -109,7 +114,16 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
   }
   function update(view: DashboardView) {
     if (timer == null) return;
-    if (page === 'settings') settings.update(view.settings);
+    if (page === 'settings') {
+      settings.update(view.settings);
+      // Resolve a notification against the *current* offer in settings.
+      // If it changed while opening the page, show settings without asking.
+      if (requestedVersion && view.settings) {
+        const offer = view.settings.available;
+        if (offer?.version === requestedVersion && !view.settings.deferred) settings.requestInstall(offer.token);
+        requestedVersion = undefined;
+      }
+    }
     radar.update(view);
     quota = view.quota;
     let usage: UsageView | undefined, local: LocalView | undefined;
@@ -127,6 +141,10 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
     else tick();
   }
   return { update, toggle, clearAccount, remember: radar.remember, preload, revision: radar.revision,
+    showUpdate(version: string) {
+      requestedVersion = version;
+      switchPage('settings');
+    },
     page: () => page,
     usageRevision: () => usageRevision, localRevision: () => localRevision,
     dispose() { window.clearInterval(timer); root.replaceChildren(); } };

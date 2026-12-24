@@ -134,6 +134,36 @@ test('only open settings tabs share maintenance data and can request actions, ev
   assert.deepEqual(actions,['pt:check']);
 });
 
+test('chat notifications expose only the public version, and can only defer that exact release', async t => {
+  const page = new WindowPage();
+  page.tracker.open = false;
+  page.reading.state = 'no-thread';
+  const actions:string[]=[];
+  const app=new Companion(desktop(page),noThread,undefined,undefined,undefined,undefined,undefined,undefined,{
+    dispatch:action=>actions.push(action),
+    view:()=>({source:'source',activeVersion:'0.5.0',channel:'main',density:'standard',
+      local:true,eligible:true,watching:true,phase:'ready',components:['desktop','cli'],
+      available:{version:'0.5.1',channel:'main',notes:'never relay',token:'settings only'}}),
+  });
+  t.after(()=>app.stop());
+  await app.tick();
+  assert.deepEqual(page.last?.updateNotice,{version:'0.5.1',channel:'main',source:true});
+  assert.equal(page.last?.tracker,undefined);
+  page.reading.state='no-composer';
+  page.reading.radarAvailable=true;
+  page.last=undefined;
+  await app.tick();
+  assert.equal((page.last as Presentation | undefined)?.updateNotice?.version,'0.5.1');
+  page.tracker.action='pt:confirm:forged';
+  page.reading.deferUpdate='0.5.2';
+  await app.tick();
+  assert.deepEqual(actions,[]);
+  page.reading.deferUpdate='0.5.1';
+  await app.tick();
+  assert.deepEqual(actions,['pt:later:0.5.1']);
+  assert.equal((page.last as Presentation | undefined)?.updateNotice,null);
+});
+
 test('closing the last tracker keeps shared reads alive until the last eligible window leaves or the worker stops', async t => {
   const utility = new WindowPage(), a = new WindowPage(), b = new WindowPage();
   a.reading.state = b.reading.state = 'no-thread';

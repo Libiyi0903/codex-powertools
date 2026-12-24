@@ -42,7 +42,7 @@ try {
   await page.evaluate(() => {
     const attach = Element.prototype.attachShadow;
     Element.prototype.attachShadow = function (init) {
-      return attach.call(this, this.hasAttribute('data-codex-powertools-page') ? { mode: 'open' } : init);
+      return attach.call(this, this.matches('[data-codex-powertools-page],[data-codex-powertools-update]') ? { mode: 'open' } : init);
     };
   });
   await page.evaluate(bridgeScript(60_000));
@@ -81,7 +81,7 @@ try {
   };
   const local = {
     source: 'source', activeVersion: '1.2.0', channel: 'main', density: 'standard',
-    local: true, eligible: true, watching: true, phase: 'idle', components: ['desktop', 'cli'],
+    local: true, eligible: true, watching: true, phase: 'idle', components: ['desktop', 'cli'], updaterVersion: 2,
   };
   const packageView = { ...local, source: 'package', local: false, eligible: false, watching: false };
   const offer = {
@@ -94,7 +94,50 @@ try {
     alternate: { token: '00000000-0000-4000-8000-000000000002', version: '1.2.0', channel: 'main', notes: '' },
   };
 
-  await page.locator('[data-codex-powertools-nav]').click();
+  const nav = page.locator('[data-codex-powertools-nav]');
+  const notice = page.locator('[data-codex-powertools-update]');
+  const announce = async (version, source = true) => {
+    await page.evaluate(({version, source}) => {
+      const bridge = globalThis.__codexPowertoolsBridge;
+      const {tracker, quotaEpoch, ownerRevision, revision, threadId} = bridge.sample();
+      bridge.present({ quotaEpoch, ownerRevision, revision, threadId, label: null,
+        tracker: tracker ? {serial: tracker.serial, quota: {state:'loading'}} : undefined,
+        updateNotice: version ? {version, source, channel: version.includes('beta')?'dev':'main'} : null });
+    }, {version, source});
+  };
+  const later = notice.getByRole('button',{name:'稍后'});
+  const review = notice.getByRole('button',{name:'现在更新'});
+  await nav.focus();
+  await announce('1.2.1');
+  await announce('1.2.1');
+  assert.equal(await notice.count(),1);
+  assert.equal(await focused(nav),true,'Notification should not take focus');
+  assert.match(await notice.locator('section').innerText(),/正式版 v1\.2\.1.*暂停源码热更新/s);
+  await later.evaluate(el=>el.click());
+  assert.equal(await notice.isVisible(),true);
+  await shot('update-notice');
+  await later.click();
+  assert.equal(await notice.count(),0);
+  const sample = () => page.evaluate(()=>globalThis.__codexPowertoolsBridge.sample());
+  assert.equal((await sample()).deferUpdate,'1.2.1');
+  assert.equal((await sample()).deferUpdate,undefined);
+  await announce('1.2.1');
+  assert.equal(await notice.count(),0);
+  await announce('1.2.2');
+  await review.click();
+  await present(ready);
+  assert.equal(await confirm.isVisible(),false,'Stale notice must not confirm another version');
+  await tab('概览').click();
+  await announce(offer.version);
+  await review.click();
+  await present(ready);
+  assert.equal(await confirm.isVisible(),true);
+  assert.equal(await notice.count(),0);
+  assert.equal(await focused(button('取消')),true);
+  await action(undefined);
+  await button('取消').click();
+  await nav.click();
+  await nav.click();
   assert.deepEqual(await panel.getByRole('tab').allTextContents(), ['概览', '重置雷达', '设置']);
   await tab('概览').focus();
   for (const [key, label] of [['End', '设置'], ['ArrowRight', '概览'], ['ArrowLeft', '设置'],
@@ -111,9 +154,12 @@ try {
   // Local install controls remain usable even during account revalidation.
   await present(local, true);
   assert.deepEqual(await pane.getByRole('heading').allTextContents(), ['系统与维护', '终端显示', '关于']);
-  assert.match(await pane.innerText(), /本地源码 · biyi/);
-  assert.match(await pane.innerText(), /启动自动检查.*确认后安装/);
-  assert.equal(await button('尚未安装发行包').isDisabled(), true);
+  assert.match(await pane.innerText(), /开发模式运行中/);
+  assert.match(await pane.innerText(), /本地源码 · biyi · 基础版本 v1\.2\.0/);
+  assert.match(await pane.innerText(), /已启用.*自动加载本地修改/);
+  assert.match(await pane.innerText(), /启动时自动检查.*确认后安装/);
+  assert.equal(await button('尚未安装发行包').count(), 0);
+  assert.equal(await pane.locator('section').first().getByRole('button').count(), 0);
   assert.equal(await button('标准').getAttribute('aria-pressed'), 'true');
   assert.equal(await button('正式版').getAttribute('aria-pressed'), 'true');
   await button('正式版').click();
@@ -137,37 +183,47 @@ try {
     assert.equal(await pane.locator('button:enabled').count(), 0, phase);
     if (phase === 'checking') assert.match(await pane.innerText(), /正在检查/);
   }
-  await present(ready);
+  const cached = { ...ready, cached: true, message: '已通过备用来源检查更新。' };
+  await present(cached);
+  assert.match(await pane.innerText(), /缓存结果 · 上次检查/);
+  assert.equal(await pane.getByRole('status').innerText(), cached.message);
+  assert.match(await pane.innerText(), /已安装发行包 v1\.2\.0，当前使用本地源码/);
   assert.ok((await pane.innerText()).includes('发现测试版 v' + offer.version));
   await pane.locator('summary').click();
   assert.equal(await pane.locator('details p').innerText(), offer.notes);
   await fits();
   await shot('settings-light');
-  await button('切换并更新').click();
+  await button('现在更新').click();
   await action(undefined);
-  await present(ready);
+  await present(cached);
   assert.match(await confirm.innerText(), /桌面插件 和 CLI.*2\.50 MB/);
+  assert.match(await confirm.innerText(), /暂停 biyi 源码热更新/);
   assert.equal(await focused(button('取消')), true);
   await shot('confirm-light');
   await button('取消').click();
   await action(undefined);
   assert.equal(await confirm.isVisible(), false);
-  await button('切换并更新').click();
+  await button('现在更新').click();
   await present({ ...ready, available: { ...offer, token: '00000000-0000-4000-8000-000000000003' } });
   assert.equal(await confirm.isVisible(), false, 'New offer must revoke old confirmation');
-  await button('切换并更新').click();
+  await button('现在更新').click();
   await tab('概览').click();
   await tab('设置').click();
   await present(ready);
   assert.equal(await confirm.isVisible(), false, 'Leaving settings must revoke confirmation');
   await button('稍后').click();
-  await action('pt:later');
-  await present({ ...local, channel: 'dev', message: '本次已跳过，下次启动会再次检查。' });
-  assert.equal(await button('切换并更新').count(), 0);
+  await action('pt:later:' + offer.version);
+  await present({ ...ready, deferred: true });
+  assert.equal(await button('稍后').count(), 0);
+  assert.match(await pane.getByRole('status').innerText(), /已选择稍后/);
+  await button('现在更新').click();
+  await action(undefined);
+  assert.equal(await confirm.isVisible(), true);
+  await button('取消').click();
   await button('检查更新').click();
   await action('pt:check');
   await present(ready);
-  await button('切换并更新').click();
+  await button('现在更新').click();
   await action(undefined);
   await button('确认下载并更新').click();
   await action('pt:confirm:' + offer.token);
@@ -183,16 +239,26 @@ try {
   await button('确认切换').click();
   await action('pt:confirm:' + source.token);
   await present({ ...packageView, channel: 'dev', local: true });
-  assert.equal(await button('返回本地源码').isDisabled(), true);
+  assert.match(await pane.innerText(), /发行包运行中/);
+  assert.match(await pane.innerText(), /请先回到 biyi 分支/);
+  assert.equal(await button('切换到本地源码 biyi').count(), 0);
   await button('正式版').click();
   await action('pt:channel:main');
-  await present({ ...packageView, components: ['desktop'], phase: 'error', message: '检查失败，请稍后重试。' });
+  const limited = { ...packageView, components: ['desktop'], phase: 'error',
+    message: 'GitHub 请求已达上限，请在 20:47:05 后重试。', retryAt: Date.now() + 60_000 };
+  await present(limited);
   assert.deepEqual(await pane.getByRole('heading').allTextContents(), ['关于']);
-  assert.match(await pane.getByRole('status').innerText(), /检查失败/);
+  assert.equal(await pane.getByRole('status').innerText(), limited.message);
+  assert.equal(await button('检查更新').isDisabled(), true);
+  await present({ ...limited, retryAt: Date.now() - 1000 });
+  assert.equal(await button('检查更新').isEnabled(), true);
+  await present({ ...limited, retryAt: undefined, message: '下载发行清单超时。' });
+  assert.equal(await pane.getByRole('status').innerText(), '下载发行清单超时。');
+  assert.equal(await button('检查更新').isEnabled(), true);
 
   const released = { ...ready, ...packageView, phase: 'ready', channel: 'dev' };
   await present({ ...released, components: ['desktop'] });
-  await button('更新').click();
+  await button('现在更新').click();
   assert.doesNotMatch(await confirm.innerText(), /CLI/);
   assert.doesNotMatch(await pane.innerText(), /已安装发行包/);
   await button('取消').click();
@@ -203,7 +269,7 @@ try {
     await present(released);
     await page.waitForFunction(mode => getComputedStyle(document.querySelector('[data-codex-powertools-page]')
       .shadowRoot.querySelector('[data-pt-root]')).colorScheme === mode, theme);
-    await button('更新').click();
+    await button('现在更新').click();
     await action(undefined);
     assert.equal(await confirm.isVisible(), true);
     await fits();

@@ -1,3 +1,5 @@
+import type { UpdateNotice } from '../../contracts/maintenance.ts';
+
 // Serialized into the same isolated world as the composer widgets. The page
 // belongs to the document, including when the composer is absent or replaced.
 export function mountNavigation(onToggle: (open: boolean) => void, schedule: () => void) {
@@ -298,6 +300,10 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     event.stopPropagation();
     if (stopped || !event.isTrusted || composing) return;
     if (active) return close();
+    openPage(event);
+  }
+
+  function openPage(event: MouseEvent) {
     if (findMore()?.row.nextElementSibling !== button) return;
     const pane = mainPane();
     if (!pane || pane.inert) return;
@@ -315,6 +321,7 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     const selectedTab = event.detail === 0 ? root.querySelector<HTMLElement>('[role=tab][aria-selected=true]') : null;
     (selectedTab ?? root).focus({ preventScroll: true });
     resize.observe(pane);
+    return true;
   }
 
   const controller = new AbortController();
@@ -327,6 +334,75 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
       if (!el.closest('[inert],[data-state=closed]') && visible(el)) return true;
     }
     return false;
+  }
+  // A public release notice lives outside the hidden dashboard. It never
+  // takes focus from the editor, and it cannot initiate a download.
+  let card: HTMLElement | undefined;
+  let shown = '', handled = '';
+  function removeNotice() {
+    card?.remove();
+    card = undefined;
+    shown = '';
+  }
+  function notice(item: UpdateNotice | null, review: (version: string) => void, later: (version: string) => void) {
+    if (!item || stopped || !button.isConnected || !document.hasFocus() || nativePopupOpen()) return removeNotice();
+    const key = item.channel + '/' + item.version;
+    if (handled === key) return removeNotice();
+    const pane = active ?? mainPane();
+    if (!pane) return removeNotice();
+    const bounds = pane.getBoundingClientRect();
+    if (bounds.width < 255 || bounds.height < 175) return removeNotice();
+    if (!card || shown !== key) {
+      removeNotice();
+      card = document.createElement('div');
+      shown = key;
+      card.dataset.codexPowertoolsUpdate = '';
+      card.style.cssText = 'position:fixed;z-index:39;isolation:isolate;-webkit-app-region:no-drag';
+      const content = card.attachShadow({ mode: 'closed' });
+      const style = document.createElement('style');
+      style.textContent = `
+        section{background:#fff;color:#16211d;border:1px solid #15291c22;box-shadow:0 5px 24px #0418211c;
+          font:13px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;padding:15px 17px;border-radius:14px;overflow-wrap:anywhere}
+        :host([data-dark]) section{background:#25272b;color:#f3f7f5;border-color:#fff2;box-shadow:0 6px 22px #0004}
+        strong{font-size:14px;font-weight:600}p{margin:5px 0 14px;opacity:.78}
+        footer{display:flex;justify-content:flex-end;gap:8px}
+        button{font:inherit;font-weight:500;color:inherit;background:transparent;cursor:pointer;
+          border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:8px;padding:5px 12px}
+        button:last-child{background:#1766c2;border-color:transparent;color:white}
+        button:hover{box-shadow:inset 0 0 0 40px #80808022}button:focus-visible{outline:2px solid Highlight;outline-offset:2px}`;
+      const box = document.createElement('section');
+      box.setAttribute('aria-label', 'Powertools 更新');
+      const title = document.createElement('strong');
+      title.setAttribute('role', 'status');
+      title.textContent = 'Powertools ' + (item.channel === 'main' ? '正式版' : '测试版') + ' v' + item.version + ' 可用';
+      const detail = document.createElement('p');
+      detail.textContent = item.source ? '安装发行包后会暂停源码热更新。' : '可在设置中查看更新说明，确认后再安装。';
+      const actions = document.createElement('footer');
+      for (const now of [false, true]) {
+        const action = document.createElement('button');
+        action.type = 'button';
+        action.textContent = now ? '现在更新' : '稍后';
+        action.onclick = event => {
+          event.stopPropagation();
+          if (!event.isTrusted || stopped || composing || shown !== key) return;
+          if (now && !active && !openPage(event)) return;
+          handled = key;
+          removeNotice();
+          if (now) review(item.version);
+          else later(item.version);
+        };
+        actions.append(action);
+      }
+      box.append(title, detail, actions);
+      content.append(style, box);
+      document.body.append(card);
+    }
+    const theme = pane.closest('.dark,.light,[data-theme=dark],[data-theme=light]');
+    card.toggleAttribute('data-dark', theme ? theme.matches('.dark,[data-theme=dark]') :
+      getComputedStyle(pane).colorScheme === 'dark' || matchMedia('(prefers-color-scheme:dark)').matches);
+    card.style.right = Math.max(14, innerWidth - bounds.right + 14) + 'px';
+    card.style.top = Math.max(60, bounds.top + (active ? 62 : 14)) + 'px';
+    card.style.width = Math.min(332, bounds.width - 28) + 'px';
   }
   button.addEventListener('mousedown', e => e.preventDefault(), { signal });
   button.addEventListener('click', toggle, { signal });
@@ -423,6 +499,7 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     if (stopped) return;
     stopped = true;
     controller.abort();
+    removeNotice();
     changes.disconnect();
     resize.disconnect();
     close();
@@ -430,5 +507,5 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     host.remove();
     style.remove();
   }
-  return { root, reconcile, isOpen: () => !!active, available: () => button.isConnected, close, dispose };
+  return { root, reconcile, isOpen: () => !!active, available: () => button.isConnected, close, notice, dispose };
 }

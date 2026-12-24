@@ -35,6 +35,7 @@ type Slot = {
   paneStates?: WindowStatus[];
   quotaEpoch?: number; owner?: QuotaOwner; checking?: boolean; quotaEligible?: boolean; mirrored?: boolean;
   trackerSerial?: number; radarEligible?: boolean; desktopOwner?: 'account' | 'subscription';
+  showingNotice?: boolean;
   coldUsage?: ReturnType<typeof cacheReading>; cacheShown?: boolean; cacheSubscribed?: boolean; cacheReceived?: boolean;
   cacheAt?: number; cacheChanges?: number; cacheCurrent?: boolean; cacheLocal?: boolean;
   cacheWait?: Reading['cacheWait'];
@@ -445,6 +446,15 @@ export class Companion {
       }
       const mirrored = slot.mirrored;
       if (eligible && this.#allowed(slot)) this.#activeQuota = true;
+      // Only the public version and channel leave settings. A notification
+      // can defer a matching offer, never supply an installation token.
+      const maintenance = chat || radarAvailable ? this.#maintenance?.view() : undefined;
+      const offer = maintenance?.phase === 'ready' && !maintenance.deferred ? maintenance.available : undefined;
+      if (offer && page.reading.deferUpdate === offer.version) {
+        this.#maintenance?.dispatch(`pt:later:${offer.version}`);
+      }
+      const notice = offer?.channel && offer.version !== page.reading.deferUpdate
+        ? { version: offer.version, channel: offer.channel, source: maintenance?.source === 'source' } : null;
       this.#track(slot, tracker);
       slot.mirrored = false;
       slot.readings = undefined;
@@ -487,7 +497,9 @@ export class Companion {
       // Both replies carry the same owner check and quota generation.
       const publicRadar = slot.radarEligible || radarRevision !== undefined ?
         this.#preload(tracker, radarRevision) : undefined;
-      const pageUpdate = tracker?.open || publicRadar || clearPage || (eligible && this.#quota?.permits);
+      const pageUpdate = tracker?.open || publicRadar || clearPage || (eligible && this.#quota?.permits) ||
+        notice || slot.showingNotice;
+      slot.showingNotice = !!notice;
       const needsQuota = views.some(view => view.quota);
       const sampled = !needsQuota ? undefined : this.#allowed(slot) ?
         this.#quota?.sample(refreshQuota === true, views.some(view => view.completed), mirrored) :
@@ -502,6 +514,7 @@ export class Companion {
         const { revision, threadId } = inputs[index]!;
         const rendered = await slot.page.present({
           revision, threadId, quotaEpoch, ownerRevision, publicRadar: index === 0 ? publicRadar : undefined,
+          updateNotice: index === 0 ? notice : undefined,
           ...account, quota: view.quota ? account.quota : undefined, ...(view.frame ?? { label: null }),
         }).catch(() => undefined);
         if (rendered) responded = true;

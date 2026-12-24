@@ -102,12 +102,21 @@ a svg{width:13px;height:13px}
 .pt-option{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:17px 0}
 .pt-option+.pt-option{border-top:1px solid var(--line)}
 .pt-option strong{font-size:15px;font-weight:600}
+.pt-source{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+.pt-mode{display:inline-flex;align-items:center;gap:6px;background:var(--mint);color:var(--accent);border-radius:12px;
+  padding:2px 9px;font-size:12px;font-weight:500}
+.pt-mode::before{content:"";width:6px;height:6px;background:var(--fern);border-radius:50%}
 .pt-copy{flex:1 1 245px;overflow-wrap:anywhere}
 .pt-copy p,.pt-settings details{color:var(--muted);font-size:13px;line-height:1.6;margin-top:4px;white-space:pre-wrap}
+.pt-copy p.pt-checked{font-size:12px}
+.pt-copy p:first-child{margin-top:0}
 .pt-settings .pt-choices{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pt-settings .pt-choices:empty{display:none}
+.pt-settings button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .pt-settings .pt-accent{background:var(--blue);color:var(--paper);font-weight:600}
 .pt-settings .pt-accent:hover:not(:disabled){background:color-mix(in srgb,var(--blue) 89%,var(--ink));color:var(--paper)}
 .pt-settings .pt-confirm{border:1px solid var(--blue);border-radius:12px;padding:14px;margin:0 0 16px;background:var(--fill)}
+.pt-settings .pt-confirm .pt-choices{justify-content:flex-end;margin-top:12px}
 .pt-settings summary{color:var(--blue)}
 .pt-settings .pt-error{color:var(--red)}
 .pt-settings .pt-choice[aria-pressed=true]{color:var(--blue);border-color:var(--blue);background:var(--fill)}

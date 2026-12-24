@@ -6,6 +6,7 @@ import type { GitAction, GitView } from './git.ts';
 import type { DashboardAction, DashboardView } from './dashboard.ts';
 import type { RadarView } from './reset-radar.ts';
 import type { TaskReading } from './desktop-task.ts';
+import type { UpdateNotice } from './maintenance.ts';
 
 export type ComposerReading = {
   state: 'identified' | 'no-composer' | 'ambiguous-composer' | 'no-thread' | 'ambiguous-thread' | 'unsupported-id';
@@ -23,6 +24,7 @@ export type Reading = ComposerReading & {
   // are sampled once per document, regardless of the number of panes.
   panes?: ComposerReading[];
   refreshQuota?: boolean;
+  deferUpdate?: string;
   quotaEpoch?: number;
   ownerRevision?: number;
   checkingOwner?: boolean;
@@ -46,6 +48,7 @@ export type Presentation = {
   quotaGeneration?: number;
   canMirror?: boolean;
   publicRadar?: RadarView;
+  updateNotice?: UpdateNotice | null;
   tracker?: DashboardView & { serial: number };
 };
 export type RenderResult = {

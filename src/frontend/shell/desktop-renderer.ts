@@ -49,6 +49,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
   let frame = 0;
   let stopped = false;
   let refreshQuota = false;
+  let deferUpdate: string | undefined;
   let navigation: ReturnType<typeof mountNavigation> | undefined;
   let tracker: ReturnType<typeof mountDashboard> | undefined;
   const trackerActions: DashboardAction[] = [];
@@ -489,6 +490,12 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     // Invalidation still applies when unrelated navigation rejects this frame.
     const matches = (next.quotaEpoch ?? 0) === account.epoch && !account.checking &&
       (next.ownerRevision ?? 0) === account.ownerRevision && account.acceptGeneration(next.quotaGeneration ?? 0);
+    if (next.updateNotice !== undefined && (!next.tracker ? !navigation?.isOpen() : next.tracker.serial === serial)) {
+      const inSettings = navigation?.isOpen() && tracker?.page() === 'settings';
+      navigation?.notice(inSettings ? null : next.updateNotice,
+        version => tracker?.showUpdate(version),
+        version => { deferUpdate = version; notify(); });
+    }
     // A page reply belongs to this opening, independent of the chat behind it.
     // Never accept a late footer frame or use its quota as a fallback here.
     if (navigation?.isOpen()) {
@@ -546,6 +553,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
       const open = !!navigation?.isOpen();
       const [first, ...others] = [...panes.values()].map(pane => pane.sample());
       const sample = { ...(first ?? empty), panes: others.length ? others : undefined,
+        deferUpdate,
         ...(open ? {} : { refreshQuota, radarRevision: tracker?.revision() }),
         radarAvailable: navigation?.available(),
         tracker: open ? { open, serial, action: trackerActions.shift(), radarRevision: tracker?.revision(),
@@ -554,6 +562,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
         ownerRevision: account.ownerRevision, checkingOwner: account.checking,
         quotaEpoch: account.epoch, quotaOwner: account.takeOwner(), quotaSnapshot: account.take() };
       if (trackerActions.length) notify();
+      deferUpdate = undefined;
       refreshQuota = false;
       return sample;
     },
