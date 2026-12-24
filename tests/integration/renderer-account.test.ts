@@ -7,7 +7,7 @@ import { watchDesktopQuota } from '../../src/frontend/quota/desktop-quota-observ
 import type { QuotaView } from '../../src/contracts/quota.ts';
 import { installBridge } from '../../src/frontend/shell/desktop-renderer.ts';
 import type { RenderResult, Presentation, Reading } from '../../src/contracts/desktop-bridge.ts';
-import { threadA } from '../fixtures/metrics-fixtures.ts';
+import { threadA, threadB } from '../fixtures/metrics-fixtures.ts';
 
 const origin = 'app://local';
 const primary = { windowDurationMins: 300, usedPercent: 100, resetsAt: null };
@@ -240,10 +240,12 @@ function fixture(crypto: unknown = webcrypto, salt = 'salt') {
   let placement = 'thread';
   const owner = {
     matches: (s: string) => s === '[data-codex-composer-root]',
+    closest: (_selector: string): object | null => null,
     getAttribute: (s: string) => s === 'data-composer-placement' ? placement : null,
-    children: [{ matches: () => true, getAttribute: () => threadA }],
+    children: [{ matches: () => true, getAttribute: (): string => threadA }],
     querySelectorAll: (s: string) => s.includes('contenteditable') ? editors : [],
-    querySelector: () => null, getBoundingClientRect: rect, appendChild: noop,
+    querySelector: () => null, getBoundingClientRect: rect,
+    appendChild(node: { parentElement: object }) { node.parentElement = this; },
   };
   const roots = [owner];
   const buttons: ReturnType<typeof usageButton>[] = [];
@@ -270,6 +272,12 @@ function fixture(crypto: unknown = webcrypto, salt = 'salt') {
     },
     addRoot(left: number, top: number) {
       roots.push({ ...owner, getBoundingClientRect: () => ({ ...rect(), left, top, right: left + 1, bottom: top + 1 }) });
+    },
+    addSide(id: string) {
+      const root = { ...owner, closest: (s: string) => s.includes('right-panel') ? {} : null,
+        children: [{ matches: () => true, getAttribute: () => id }] };
+      roots.unshift(root);
+      return { change(value: string) { id = value; }, remove() { roots.splice(roots.indexOf(root), 1); } };
     },
     place(value: string) { placement = value; },
     emit(data: object, extra = {}) {
@@ -339,7 +347,7 @@ test('a request card editor is separate from the chat composer, two chat editors
   bridge.dispose();
 });
 
-test('offscreen roots do not change the current binding, two onscreen composers remain ambiguous', () => {
+test('offscreen roots do not change the current binding, two roots outside a split remain ambiguous', () => {
   const { sample, bridge, addRoot } = fixture();
   const before = sample();
   assert.equal(before.state, 'identified');
@@ -348,6 +356,27 @@ test('offscreen roots do not change the current binding, two onscreen composers 
   assert.deepEqual(sample(), before);
   addRoot(5, 5);
   assert.equal(sample().state, 'ambiguous-composer');
+  bridge.dispose();
+});
+
+test('the side pane requires its own ID and rejects stale frames after close and reopen', () => {
+  const { sample, bridge, addSide } = fixture();
+  const main = sample();
+  const side = addSide(threadA);
+  assert.equal(sample().panes?.[0]?.state, 'ambiguous-thread');
+  side.change(threadB);
+  const right = sample().panes![0]!;
+  assert.equal(right.threadId, threadB);
+  assert.notEqual(right.revision, main.revision);
+  const frame = { threadId: threadB, revision: right.revision, label: 'side' };
+  assert.equal(bridge.present(frame).accepted, true);
+  assert.equal(bridge.present({ ...frame, threadId: threadA }).accepted, false);
+  side.remove();
+  assert.deepEqual(sample(), main);
+  addSide(threadB);
+  assert.notEqual(sample().panes![0]!.revision, right.revision);
+  assert.equal(bridge.present(frame).accepted, false);
+  assert.equal(sample().revision, main.revision);
   bridge.dispose();
 });
 

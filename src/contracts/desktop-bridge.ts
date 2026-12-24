@@ -7,11 +7,21 @@ import type { DashboardAction, DashboardView } from './dashboard.ts';
 import type { RadarView } from './reset-radar.ts';
 import type { TaskReading } from './desktop-task.ts';
 
-export type Reading = {
+export type ComposerReading = {
   state: 'identified' | 'no-composer' | 'ambiguous-composer' | 'no-thread' | 'ambiguous-thread' | 'unsupported-id';
+  // Stable for the lifetime of a pane. Revisions are unique across this document,
+  // so a late frame or Git action can never target a newly created composer.
+  paneId?: number;
   revision: number;
   threadId: string | null;
   pending?: { threadId: string; turnId: string };
+  desktopTask?: TaskReading;
+  gitAction?: GitAction;
+};
+export type Reading = ComposerReading & {
+  // The first composer stays at the top level. Account and dashboard state
+  // are sampled once per document, regardless of the number of panes.
+  panes?: ComposerReading[];
   refreshQuota?: boolean;
   quotaEpoch?: number;
   ownerRevision?: number;
@@ -22,8 +32,6 @@ export type Reading = {
   cacheOwner?: QuotaOwner;
   cacheSubscribed?: boolean;
   cacheWait?: CacheWait;
-  desktopTask?: TaskReading;
-  gitAction?: GitAction;
   radarRevision?: number;
   radarAvailable?: boolean;
   tracker?: { open: boolean; serial: number; page: 'overview' | 'radar' | 'settings'; radarRevision?: number;

@@ -1,6 +1,5 @@
-import type { Desktop, Page } from '../../contracts/desktop-bridge.ts';
+import type { ComposerReading, Desktop, Page, Presentation, Reading, RenderResult } from '../../contracts/desktop-bridge.ts';
 import type { TaskReading } from '../../contracts/desktop-task.ts';
-import type { Reading, RenderResult } from '../../contracts/desktop-bridge.ts';
 import type { Resolution } from '../../adapters/local-session/thread-index.ts';
 import { MetricsReader } from '../metrics/metrics-reader.ts';
 import { personalState, preview } from '../quota/personal-reset.ts';
@@ -22,9 +21,18 @@ type TrackerRadar = Pick<ResetRadar, 'tick' | 'view' | 'refresh' | 'stop'>;
 type WindowStatus = Exclude<Reading['state'], 'identified'> | Resolution['state'] |
   'bound-hidden' | 'bound-covered' | 'quota-only' | 'quota-hidden' | 'switching' | 'reconnecting';
 type Cached = { id: string; revision: number; result: Resolution; until: number; misses: number };
-type Slot = {
+type Pane = {
   page: Page; cached?: Cached; reader?: MetricsReader; turns?: number; git?: GitController;
   suspended?: { cwd: string; root?: string };
+  resolving?: boolean;
+};
+type PaneView = {
+  state: WindowStatus; quota?: boolean; completed?: boolean;
+  frame?: Pick<Presentation, 'label' | 'metrics' | 'verifiedTurn' | 'git'>;
+};
+type Slot = {
+  page: Page; panes: Map<number, Pane>;
+  paneStates?: WindowStatus[];
   quotaEpoch?: number; owner?: QuotaOwner; checking?: boolean; quotaEligible?: boolean; mirrored?: boolean;
   trackerSerial?: number; radarEligible?: boolean; desktopOwner?: 'account' | 'subscription';
   coldUsage?: ReturnType<typeof cacheReading>; cacheShown?: boolean; cacheSubscribed?: boolean; cacheReceived?: boolean;
@@ -32,8 +40,9 @@ type Slot = {
   cacheWait?: Reading['cacheWait'];
   readings?: RenderResult['readings'];
 };
+type StatusCounts = Partial<Record<WindowStatus, number>>;
 export type Summary = {
-  windows: number; counts: Partial<Record<WindowStatus, number>>; mirrored?: number; quotaCache?: number;
+  windows: number; counts: StatusCounts; split?: StatusCounts; mirrored?: number; quotaCache?: number;
   cacheMatched?: number;
   cacheSubscribed?: number; cacheReceived?: number; cacheCurrent?: number; cacheLocal?: number; cacheChanges?: number;
   cacheWait?: Reading['cacheWait'];
@@ -43,8 +52,9 @@ const rolloutRetries = [120, 300, 600];
 // A history edit can replace the active file without changing the page or thread.
 const rolloutRecheckMs = 2000;
 
-// One slot per desktop target. Never key a binding by folder, title or the
-// newest rollout. No path or thread ID leaves the assistant in status output.
+// A target owns one account and dashboard. Each composer owns its own session,
+// even when its neighbour is in the same worktree. The status report exposes
+// counts only, never paths, thread IDs, or pane identities.
 export class Companion {
   readonly #desktop: Desktop;
   readonly #resolve: Resolver;
@@ -219,24 +229,20 @@ export class Companion {
         this.#quota?.clear();
         this.#activeQuota = false;
       }
-      await slot.reader?.close();
-      await slot.git?.stop();
+      await Promise.all([...slot.panes.values()].map(pane => this.#unbind(pane)));
       await slot.page.dispose().catch(() => {});
     }
   }
 
-  async #unbind(slot: Slot, protectWorkspace = false) {
-    // The page no longer tracks the conversation, so another window cannot
-    // confirm this worktree is idle. Keep only the last known paths.
-    if (!protectWorkspace) slot.suspended = undefined;
-    else if (slot.reader) slot.suspended = { cwd: slot.reader.activity().cwd, root: slot.git?.root };
-    const reader = slot.reader;
-    slot.reader = undefined;
-    slot.turns = undefined;
-    const git = slot.git;
-    slot.git = undefined;
-    await reader?.close();
-    await git?.stop();
+  async #unbind(pane: Pane, protectWorkspace = false) {
+    // While a pane is suspended we cannot prove its worktree is idle.
+    const { reader, git } = pane;
+    if (!protectWorkspace) pane.suspended = undefined;
+    else if (reader) pane.suspended = { cwd: reader.activity().cwd, root: git?.root };
+    pane.reader = undefined;
+    pane.turns = undefined;
+    pane.git = undefined;
+    await Promise.all([reader?.close(), git?.stop()]);
   }
 
   async #confirmedEnd(reader: MetricsReader, status?: TaskReading | null) {
@@ -247,18 +253,24 @@ export class Companion {
       await this.#verifyTurn(reader.workspace, end.turn, end.bytes) && await reader.isCurrent();
   }
 
-  #controller(slot: Slot, reader: MetricsReader, revision: number) {
+  *#panes() {
+    for (const slot of this.#slots.values()) yield* slot.panes.values();
+  }
+
+  #controller(pane: Pane, reader: MetricsReader, revision: number) {
     const { threadId, rollout, cwd } = reader.workspace;
     return new GitController(async (seq, root, taskEpoch) => {
-      const current = () => !this.#closed && slot.reader === reader && slot.cached?.revision === revision;
-      if (!current() || !slot.page.validGit) return false;
+      const current = () => !this.#closed && pane.reader === reader && pane.cached?.revision === revision;
+      if (!current() || !pane.page.validGit) return false;
       const match = await this.#resolve(threadId);
       if (match.state !== 'bound' || match.workspace.rollout !== rollout || match.workspace.cwd !== cwd ||
           match.workspace.threadId !== threadId || !current()) return false;
       let historyVerified = false;
       if (root) {
-        for (const other of this.#slots.values()) {
-          if (other === slot) continue;
+        for (const other of this.#panes()) {
+          if (other === pane) continue;
+          // A sibling may still be resolving while a branch check is in flight.
+          if (other.page === pane.page && other.resolving && !other.reader) return '正在核对同一窗口的其他会话，请稍后再试';
           const activity = other.reader?.activity();
           const cwd = activity?.cwd ?? other.suspended?.cwd;
           if ((other.git?.root ?? other.suspended?.root) !== root && (!cwd || !inside(root, cwd))) continue;
@@ -269,11 +281,12 @@ export class Companion {
               (status?.task === 'idle' && this.#verifyWorkspace && !await this.#verifyWorkspace(otherReader.workspace)) ||
               (status?.task !== 'idle' && !await this.#confirmedEnd(otherReader, status)) ||
               !await otherReader.isCurrent() || other.reader !== otherReader) {
-            return '另一窗口正在使用该工作区，或无法确认它是否空闲';
+            return other.page === pane.page ? '另一对话正在使用该工作区，或无法确认它是否空闲' :
+              '另一窗口正在使用该工作区，或无法确认它是否空闲';
           }
         }
         if (taskEpoch === undefined || reader.activity().latestTask !== 'idle') return false;
-        const status = await slot.page.taskStatus?.(threadId, revision);
+        const status = await pane.page.taskStatus?.(threadId, revision);
         if (status?.epoch !== taskEpoch) return false;
         if (status.task === 'idle') {
           if (this.#verifyWorkspace && !await this.#verifyWorkspace(reader.workspace)) return '无法核对当前会话索引';
@@ -283,7 +296,7 @@ export class Companion {
           if (!historyVerified) return false;
         }
       }
-      return await slot.page.validGit(threadId, revision, seq, taskEpoch, historyVerified) && current();
+      return await pane.page.validGit(threadId, revision, seq, taskEpoch, historyVerified) && current();
     });
   }
 
@@ -292,7 +305,7 @@ export class Companion {
     if (!slot) {
       const page = await this.#desktop.attach(id);
       if (this.#closed) { await page.dispose(); return; }
-      slot = { page };
+      slot = { page, panes: new Map() };
       this.#slots.set(id, slot);
     }
     return { slot, reading: await slot.page.sample() };
@@ -307,10 +320,15 @@ export class Companion {
         tracker, radarRevision, radarAvailable } = page.reading;
       // During a handover a renderer may still send composer fields alongside
       // an open page. Never let those fields drive a lookup or a quota refresh.
-      const { state, threadId: portalId, pending, refreshQuota, gitAction, desktopTask }: Reading =
-        tracker?.open ? { state: 'no-composer', threadId: null, revision } : page.reading;
-      const hint = state === 'no-thread' && portalId === null ? pending : undefined;
-      const threadId = hint?.threadId ?? portalId;
+      const refreshQuota = !tracker?.open && page.reading.refreshQuota;
+      const inputs: ComposerReading[] = tracker?.open ? [{ state: 'no-composer', threadId: null, revision }] :
+        [page.reading, ...(page.reading.panes ?? [])];
+      const keys = new Set(inputs.map(input => input.paneId ?? 0));
+      if (keys.size !== inputs.length || new Set(inputs.map(input => input.revision)).size !== inputs.length) {
+        // The renderer routes replies by revision. A malformed sample cannot
+        // safely receive even a draft frame.
+        throw new Error('Conflicting composer identities');
+      }
       const current = () => !this.#closed && this.#slots.get(id) === slot;
       if (!current()) return 'switching';
       // A workspace-only reply cannot identify a member, but a mismatch
@@ -353,7 +371,7 @@ export class Companion {
         slot.owner = quotaOwner;
         slot.desktopOwner = 'account';
       }
-      const chat = state === 'identified' || state === 'no-thread' || !!tracker?.open;
+      const chat = !!tracker?.open || inputs.some(input => input.state === 'identified' || input.state === 'no-thread');
       slot.radarEligible = chat || !!radarAvailable;
       const eligible = chat || (!!radarAvailable && !!slot.owner);
       const entering = eligible && !slot.quotaEligible;
@@ -426,121 +444,185 @@ export class Companion {
         slot.desktopOwner = matching && slot.cacheSubscribed ? 'subscription' : undefined;
       }
       const mirrored = slot.mirrored;
-      const sample = (completed = false) => this.#allowed(slot) ?
-        this.#quota?.sample(refreshQuota === true, completed, mirrored) : { state: 'identity' as const };
       if (eligible && this.#allowed(slot)) this.#activeQuota = true;
       this.#track(slot, tracker);
       slot.mirrored = false;
       slot.readings = undefined;
-      if ((!hint && state !== 'identified') || !threadId) {
-        slot.cached = undefined;
-        await this.#unbind(slot, tracker?.open);
-        // A single draft composer can show account limits without resolving
-        // a session, reading a rollout or starting a Git controller.
-        const draft = state === 'no-thread' && threadId === null && !!(this.#quota || this.#radar);
-        const publicRadar = slot.radarEligible || radarRevision !== undefined ?
-          this.#preload(tracker, radarRevision) : undefined;
-        if (draft || tracker?.open || publicRadar || clearPage || (eligible && this.#quota?.permits)) {
-          if (!current()) return 'switching';
-          const sampled = draft ? sample() : undefined;
-          const rendered = await slot.page.present({
-            revision, threadId: portalId, label: null, quotaEpoch, ownerRevision, publicRadar,
-            ...this.#account(slot, tracker, sampled, waiting),
-          });
-          if (!current() || !rendered.accepted) return 'switching';
-          slot.mirrored = rendered.mirrored;
-          slot.cacheShown = rendered.cacheShown;
-          if (draft) return rendered.visible ? 'quota-only' : 'quota-hidden';
-        }
-        return state === 'identified' ? 'no-thread' : state;
-      }
-      const cache = slot.cached;
-      if (cache?.id !== threadId || cache?.revision !== revision) await this.#unbind(slot);
-      if (!cache || cache.id !== threadId || cache.revision !== revision || cache.until <= Date.now()) {
-        slot.cached = undefined;
-        const result = await this.#resolve(threadId);
-        if (!current()) return 'switching';
-        if (result.state === 'bound' && result.workspace.threadId !== threadId) throw new Error('Wrong session');
-        // A new thread can be visible just before its file or header exists.
-        const misses = result.state === 'not-found' || result.state === 'invalid-meta'
-          ? 1 + (cache?.id === threadId && cache.revision === revision ? cache.misses : 0) : 0;
-        const retry = rolloutRetries[misses - 1];
-        slot.cached = {
-          id: threadId, revision, result, misses,
-          until: Date.now() + (retry ?? rolloutRecheckMs),
-        };
-      }
-      const { result, misses, until } = slot.cached!;
-      if (misses && misses <= rolloutRetries.length) this.requestTick(Math.max(1, until - Date.now()));
-      if (result.state !== 'bound') await this.#unbind(slot, true);
-      else if (slot.reader?.workspace.rollout !== result.workspace.rollout ||
-               slot.reader.workspace.cwd !== result.workspace.cwd ||
-               slot.reader.workspace.historyIncomplete !== result.workspace.historyIncomplete ||
-               JSON.stringify(slot.reader.workspace.history) !== JSON.stringify(result.workspace.history)) {
-        await this.#unbind(slot);
-        if (!current()) return 'switching';
-        slot.reader = new MetricsReader(result.workspace);
-        sample(); // preserve a click during first binding
-      }
-      const metrics = await slot.reader?.readBurst(current);
+
+      // Closing a pane retires just that binding. The dashboard instead hides
+      // all panes temporarily, so keep their worktree guards until it closes.
+      await Promise.all([...slot.panes].map(async ([key, pane]) => {
+        if (keys.has(key)) return;
+        if (!tracker?.open) slot.panes.delete(key);
+        pane.cached = undefined;
+        await this.#unbind(pane, tracker?.open);
+      }));
       if (!current()) return 'switching';
-      if (metrics === 'loading') this.requestTick(30);
-      if (metrics === 'unavailable') {
-        slot.cached = undefined;
-        await this.#unbind(slot);
-      }
-      // A pending composer never authorizes workspace controls. Reject
-      // stale rows and incomplete rollouts before sending anything to the UI.
-      const verified = !hint || (typeof metrics === 'object' && slot.reader?.matchesTurn(hint.turnId));
-      if (!hint && slot.reader && slot.page.validGit && current()) {
-        const first = !slot.git;
-        slot.git ??= this.#controller(slot, slot.reader, revision);
-        const { latestTask, cwd, roots, generation, epoch } = slot.reader.activity();
-        const checking = gitAction ? gitAction.kind !== 'open' && gitAction.kind !== 'close' : slot.git.menuOpen;
-        const task = latestTask === 'busy' || desktopTask?.task === 'busy' ? 'busy' :
-          latestTask === 'idle' && (desktopTask?.task === 'idle' ||
-            (checking && await this.#confirmedEnd(slot.reader, desktopTask))) ? 'idle' : 'unknown';
-        if (!current()) return 'switching';
-        slot.git.sample({ cwd, roots, generation, epoch, task, desktopEpoch: desktopTask?.epoch ?? -1 }, gitAction);
-        // Publish metrics without waiting for Git discovery on navigation.
-        if (first || gitAction) {
-          const git = slot.git;
-          const done = git.settled();
-          if (gitAction) await Promise.race([done, delay(280, undefined, { ref: false })]);
-          if (first || git.view()?.waiting) void done.then(() => {
-            if (current() && slot.git === git) this.requestTick();
-          });
+      const panes = inputs.map(input => {
+        const key = input.paneId ?? 0;
+        let pane = slot.panes.get(key);
+        if (!pane) {
+          pane = { page: slot.page };
+          slot.panes.set(key, pane);
         }
-      }
-      if (!current()) return 'switching';
-      const turns = verified && typeof metrics === 'object' ? metrics.turns : undefined;
-      const completed = turns !== undefined && slot.turns !== undefined && turns > slot.turns;
-      if (turns !== undefined) slot.turns = turns;
-      // The first ID can precede the rollout or its complete header.
-      const awaitingRollout = result.state === 'not-found' ||
-        (result.state === 'invalid-meta' && misses <= rolloutRetries.length);
-      const sampled = hint || result.state === 'bound' || awaitingRollout ? sample(completed) : undefined;
-      const rendered = await slot.page.present({
-        revision, threadId: portalId, label: !hint && result.state === 'bound' ? result.workspace.label : null,
-        publicRadar: this.#preload(tracker, radarRevision),
-        verifiedTurn: verified ? hint?.turnId : undefined, metrics: verified ? metrics : undefined, quotaEpoch,
-        ownerRevision, ...this.#account(slot, tracker, sampled, waiting),
-        git: hint ? undefined : slot.git?.view(),
+        return pane;
       });
-      if (!current() || !rendered.accepted) {
-        slot.cached = undefined;
-        await this.#unbind(slot, true);
-        return 'switching';
+      const views = await Promise.all(inputs.map(async (input, index): Promise<PaneView> => {
+        const pane = panes[index]!;
+        pane.resolving = input.state === 'identified' || !!input.pending;
+        try {
+          return await this.#readPane(pane, input, current, tracker?.open);
+        } catch {
+          // Never detach a healthy neighbour when one session cannot be read.
+          pane.cached = undefined;
+          await this.#unbind(pane, true);
+          return { state: 'unavailable', frame: { label: null } };
+        } finally {
+          pane.resolving = false;
+        }
+      }));
+      if (!current()) return 'switching';
+
+      // Fold all completed turns and manual clicks into one account sample.
+      // Both replies carry the same owner check and quota generation.
+      const publicRadar = slot.radarEligible || radarRevision !== undefined ?
+        this.#preload(tracker, radarRevision) : undefined;
+      const pageUpdate = tracker?.open || publicRadar || clearPage || (eligible && this.#quota?.permits);
+      const needsQuota = views.some(view => view.quota);
+      const sampled = !needsQuota ? undefined : this.#allowed(slot) ?
+        this.#quota?.sample(refreshQuota === true, views.some(view => view.completed), mirrored) :
+        { state: 'identity' as const };
+      const account = pageUpdate || views.some(view => view.frame) ?
+        this.#account(slot, tracker, sampled, waiting) : undefined;
+
+      let responded = false;
+      const states = await Promise.all(views.map(async (view, index): Promise<WindowStatus> => {
+        if (!account || (!view.frame && !(index === 0 && pageUpdate))) return view.state;
+        const pane = panes[index]!;
+        const { revision, threadId } = inputs[index]!;
+        const rendered = await slot.page.present({
+          revision, threadId, quotaEpoch, ownerRevision, publicRadar: index === 0 ? publicRadar : undefined,
+          ...account, quota: view.quota ? account.quota : undefined, ...(view.frame ?? { label: null }),
+        }).catch(() => undefined);
+        if (rendered) responded = true;
+        if (!current() || !rendered?.accepted) {
+          pane.cached = undefined;
+          await this.#unbind(pane, true);
+          return rendered ? 'switching' : 'reconnecting';
+        }
+        slot.mirrored ||= rendered.mirrored;
+        slot.cacheShown ||= rendered.cacheShown;
+        if (rendered.readings) {
+          slot.readings ??= { context: false, speed: false };
+          slot.readings.context ||= rendered.readings.context;
+          slot.readings.speed ||= rendered.readings.speed;
+        }
+        if (view.state === 'quota-only' && !rendered.visible) return 'quota-hidden';
+        return view.state === 'bound' && !rendered.visible ? 'bound-hidden' : view.state;
+      }));
+      // A failed render in one pane does not imply a lost document.
+      if (!responded && states.includes('reconnecting')) {
+        await this.#drop(id);
+        return 'reconnecting';
       }
-      slot.mirrored = rendered.mirrored;
-      slot.cacheShown = rendered.cacheShown;
-      slot.readings = rendered.readings;
-      if (!verified) return rendered.visible ? 'quota-only' : 'quota-hidden';
-      return result.state === 'bound' && !rendered.visible ? 'bound-hidden' : result.state;
+      // Ignore a placeholder primary when only side composers are present.
+      const actual = states.filter((_, i) => inputs[i]!.state !== 'no-composer');
+      slot.paneStates = actual.length > 1 ? actual : undefined;
+      // Host health and update checks count real windows, not composers.
+      const priority: WindowStatus[] = ['bound', 'quota-only', 'bound-hidden', 'quota-hidden'];
+      return priority.find(state => states.includes(state)) ?? states[0]!;
     } catch {
       await this.#drop(id);
       return 'reconnecting';
     }
+  }
+
+  async #readPane(pane: Pane, input: ComposerReading, current: () => boolean, protectWorkspace = false): Promise<PaneView> {
+    const { state, threadId: portalId, pending, revision, gitAction, desktopTask } = input;
+    const hint = state === 'no-thread' && portalId === null ? pending : undefined;
+    const threadId = hint?.threadId ?? portalId;
+    if ((!hint && state !== 'identified') || !threadId) {
+      pane.cached = undefined;
+      await this.#unbind(pane, protectWorkspace);
+      if (state === 'no-thread' && threadId === null && (this.#quota || this.#radar)) {
+        return { state: 'quota-only', quota: true, frame: { label: null } };
+      }
+      return { state: state === 'identified' ? 'no-thread' : state };
+    }
+    const cache = pane.cached;
+    if (cache?.id !== threadId || cache?.revision !== revision) await this.#unbind(pane);
+    if (!cache || cache.id !== threadId || cache.revision !== revision || cache.until <= Date.now()) {
+      pane.cached = undefined;
+      const result = await this.#resolve(threadId);
+      if (!current()) return { state: 'switching' };
+      if (result.state === 'bound' && result.workspace.threadId !== threadId) throw new Error('Wrong session');
+      // A new thread can be visible just before its file or header exists.
+      const misses = result.state === 'not-found' || result.state === 'invalid-meta'
+        ? 1 + (cache?.id === threadId && cache.revision === revision ? cache.misses : 0) : 0;
+      const retry = rolloutRetries[misses - 1];
+      pane.cached = {
+        id: threadId, revision, result, misses,
+        until: Date.now() + (retry ?? rolloutRecheckMs),
+      };
+    }
+    const { result, misses, until } = pane.cached!;
+    if (misses && misses <= rolloutRetries.length) this.requestTick(Math.max(1, until - Date.now()));
+    if (result.state !== 'bound') await this.#unbind(pane, true);
+    else if (pane.reader?.workspace.rollout !== result.workspace.rollout ||
+             pane.reader.workspace.cwd !== result.workspace.cwd ||
+             pane.reader.workspace.historyIncomplete !== result.workspace.historyIncomplete ||
+             JSON.stringify(pane.reader.workspace.history) !== JSON.stringify(result.workspace.history)) {
+      await this.#unbind(pane);
+      if (!current()) return { state: 'switching' };
+      pane.reader = new MetricsReader(result.workspace);
+    }
+    const metrics = await pane.reader?.readBurst(current);
+    if (!current()) return { state: 'switching' };
+    if (metrics === 'loading') this.requestTick(30);
+    if (metrics === 'unavailable') {
+      pane.cached = undefined;
+      await this.#unbind(pane, true);
+    }
+    // A pending composer never authorizes workspace controls. Reject
+    // stale rows and incomplete rollouts before sending anything to the UI.
+    const verified = !hint || (typeof metrics === 'object' && pane.reader?.matchesTurn(hint.turnId));
+    if (!hint && pane.reader && pane.page.validGit && current()) {
+      const first = !pane.git;
+      pane.git ??= this.#controller(pane, pane.reader, revision);
+      const { latestTask, cwd, roots, generation, epoch } = pane.reader.activity();
+      const checking = gitAction ? gitAction.kind !== 'open' && gitAction.kind !== 'close' : pane.git.menuOpen;
+      const task = latestTask === 'busy' || desktopTask?.task === 'busy' ? 'busy' :
+        latestTask === 'idle' && (desktopTask?.task === 'idle' ||
+          (checking && await this.#confirmedEnd(pane.reader, desktopTask))) ? 'idle' : 'unknown';
+      if (!current()) return { state: 'switching' };
+      pane.git.sample({ cwd, roots, generation, epoch, task, desktopEpoch: desktopTask?.epoch ?? -1 }, gitAction);
+      // Publish metrics without waiting for Git discovery on navigation.
+      if (first || gitAction) {
+        const git = pane.git;
+        const done = git.settled();
+        if (gitAction) await Promise.race([done, delay(280, undefined, { ref: false })]);
+        if (first || git.view()?.waiting) void done.then(() => {
+          if (current() && pane.git === git) this.requestTick();
+        });
+      }
+    }
+    if (!current()) return { state: 'switching' };
+    const turns = verified && typeof metrics === 'object' ? metrics.turns : undefined;
+    const completed = turns !== undefined && pane.turns !== undefined && turns > pane.turns;
+    if (turns !== undefined) pane.turns = turns;
+    // The first ID can precede the rollout or its complete header.
+    const awaitingRollout = result.state === 'not-found' ||
+      (result.state === 'invalid-meta' && misses <= rolloutRetries.length);
+    return {
+      state: verified ? result.state : 'quota-only',
+      quota: !!hint || result.state === 'bound' || awaitingRollout,
+      completed,
+      frame: {
+        label: !hint && result.state === 'bound' ? result.workspace.label : null,
+        verifiedTurn: verified ? hint?.turnId : undefined, metrics: verified ? metrics : undefined,
+        git: hint ? undefined : pane.git?.view(),
+      },
+    };
   }
 
   async #tick(): Promise<Summary> {
@@ -557,7 +639,7 @@ export class Companion {
       : undefined;
     const candidates = pages ? targets.filter((_, i) => {
       const r = pages[i]?.reading;
-      return !r || r.state !== 'no-composer' || r.radarAvailable || r.tracker?.open || r.quotaEpoch ||
+      return !r || r.state !== 'no-composer' || r.panes?.length || r.radarAvailable || r.tracker?.open || r.quotaEpoch ||
         r.checkingOwner || r.ownerRevision || r.quotaOwner || r.quotaSnapshot || r.cacheOwner || r.usageCache;
     }) : targets;
     const only = candidates.length === 1 ? candidates[0] : undefined;
@@ -567,12 +649,13 @@ export class Companion {
       const page = pages?.[i];
       return pages && !page ? 'reconnecting' as const : this.#sync(id, id === only, page || undefined);
     }));
-    const counts: Summary['counts'] = {};
+    const counts: StatusCounts = {}, split: StatusCounts = {};
     for (const state of states) counts[state] = (counts[state] ?? 0) + 1;
     // Drafts and bound sessions share the account and its in-flight lookup.
     const slots = [...this.#slots.values()];
     // Require fresh page evidence after a conflict, including A -> B -> A.
     for (const slot of slots) {
+      for (const state of slot.paneStates ?? []) split[state] = (split[state] ?? 0) + 1;
       if (slot.owner && !slot.checking && !this.#allowed(slot) && slot.quotaEligible) {
         slot.owner = undefined;
         slot.desktopOwner = undefined;
@@ -622,7 +705,7 @@ export class Companion {
       context: slots.filter(s => s.readings?.context).length,
       speed: slots.filter(s => s.readings?.speed).length,
     } : undefined;
-    return { windows: ids.size, counts, ...(mirrored ? { mirrored } : {}),
+    return { windows: ids.size, counts, ...(Object.keys(split).length ? { split } : {}), ...(mirrored ? { mirrored } : {}),
       ...(cacheSubscribed ? { cacheSubscribed } : {}), ...(cacheReceived ? { cacheReceived } : {}),
       ...(cacheMatched ? { cacheMatched } : {}),
       ...(cacheCurrent ? { cacheCurrent } : {}), ...(cacheLocal ? { cacheLocal } : {}),

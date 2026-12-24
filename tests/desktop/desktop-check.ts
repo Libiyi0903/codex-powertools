@@ -491,6 +491,39 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     await evaluate('fixture.question.remove()');
     assert.equal((await assistant.tick()).counts.bound, 1);
     results.push(stage);
+    stage = 'independent-side-chat';
+    // Exercise the full worker and isolated renderer. Bravo has no usage yet
+    // and must not inherit Alpha's context or speed, even with the same quota.
+    await evaluate(`{
+      const f = fixture, side = f.side = document.createElement('section');
+      f.beforeSplit = f.host();
+      f.savedWidth = f.root.style.width;
+      f.root.style.width = '45vw';
+      side.dataset.appShellFocusArea = 'right-panel';
+      side.dataset.codexComposerRoot = '';
+      side.dataset.composerPlacement = 'thread';
+      side.style.cssText = f.root.style.cssText;
+      side.style.left = '52vw';
+      const portal = f.portal.cloneNode();
+      portal.dataset.aboveComposerConversationId = '${threadB}';
+      side.append(portal, f.editor.cloneNode(true), f.rail.cloneNode(true));
+      document.body.append(side);
+    }`);
+    const split = await assistant.tick();
+    assert.equal(split.windows, 1);
+    assert.deepEqual(split.split, { bound: 2 });
+    assert.equal(await evaluate(context + '.textContent'), '54%');
+    assert.equal(await evaluate(session + '.textContent'), '48.0 tok/s');
+    assert.equal(await evaluate(`(() => {
+      const ui = fixture.side.querySelector('[data-codex-powertools]').shadowRoot;
+      return ui.querySelector('[data-metric=context]').hidden && ui.querySelector('[data-metric=session]').hidden &&
+        ui.querySelector('[data-metric=quota]').textContent === ${quota}.textContent;
+    })()`), true);
+    await evaluate('fixture.side.remove(); fixture.root.style.width = fixture.savedWidth');
+    assert.equal((await assistant.tick()).split, undefined);
+    assert.equal(await evaluate('fixture.host() === fixture.beforeSplit && fixture.inline() && fixture.nativeIntact()'), true);
+    assert.equal(await draftOkay(), true);
+    results.push(stage);
     stage = 'offscreen-composer-does-not-evict-footer';
     await evaluate(`{
       const f = fixture, old = f.other = document.createElement('section');
