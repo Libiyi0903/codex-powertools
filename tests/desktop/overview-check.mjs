@@ -8,7 +8,7 @@ export async function checkOverview({ page, url, panel, openOverview, radarTab, 
   const metrics = overview.locator('.metrics .metric .value');
   const cells = overview.locator('.usage-heat .day-cell');
   const dial = overview.locator('.cycle .dial svg');
-  const workspaceRefresh = panel.locator('.controls').getByRole('button',{name:'刷新工作空间用量'});
+  const reload = overview.locator('.filters').getByRole('button',{name:'刷新工作空间用量'});
   const scrollTop = () => panel.locator('.scroll').evaluate(n => { n.scrollTop = 0; });
   const resize = async viewport => {
     await page.setViewportSize(viewport);
@@ -84,8 +84,8 @@ export async function checkOverview({ page, url, panel, openOverview, radarTab, 
   assert.equal(await cells.count(),0);
   assert.match(await overview.locator('.health').innerText(),/模型健康/);
   assert.equal(await overview.locator('.activity').count(),0);
-  assert.equal(await panel.locator('.controls > button:visible').count(),1);
-  assert.equal(await workspaceRefresh.isEnabled(),true);
+  assert.equal(await panel.locator('.controls > button').count(),0);
+  assert.equal(await reload.isEnabled(),true);
   // Hot attachment can restore the weekly quota before the desktop member.
   await page.evaluate(() => {
     const bridge = __codexPowertoolsBridge;
@@ -96,10 +96,10 @@ export async function checkOverview({ page, url, panel, openOverview, radarTab, 
   });
   assert.equal(await dial.getAttribute('aria-label'), '时间进度 29%');
   assert.match(await overview.getByLabel('账号',{exact:true}).locator('option:checked').innerText(), /待核验/);
-  assert.equal(await workspaceRefresh.isDisabled(),true);
+  assert.equal(await reload.isDisabled(),true,'requires a verified workspace');
   assert.match(await overview.locator('.metric .detail').nth(1).innerText(), /尚未核实/);
   await page.evaluate(() => { usageRevision++; pulse(); });
-  assert.equal(await workspaceRefresh.isEnabled(),true);
+  assert.equal(await reload.isEnabled(),true);
   await idleReading();
   await page.mouse.move(1,1);
   await fitHeight();
@@ -174,15 +174,15 @@ export async function checkOverview({ page, url, panel, openOverview, radarTab, 
   assert.equal(await overview.isVisible(),true);
   await idleReading();
   await page.clock.setFixedTime(new Date('2026-12-20T03:04:05+08:00'));
-  await workspaceRefresh.click();
-  assert.equal(await workspaceRefresh.isDisabled(),true);
+  await reload.press('Enter');
+  assert.equal(await reload.isDisabled(),true);
   const refresh = await page.evaluate(() => {
     const bridge = __codexPowertoolsBridge;
     const reading = bridge.sample();
     const duplicate = bridge.sample();
     return [reading.tracker.action, !!reading.refreshQuota, !!duplicate.tracker.action];
   });
-  assert.deepEqual(refresh,['usage',false,false],'manual refresh only requests one workspace usage read');
+  assert.deepEqual(refresh,['usage',false,false],'only request workspace usage');
 
   // A late private result cannot resurrect a previous member's data.
   await page.evaluate(() => {

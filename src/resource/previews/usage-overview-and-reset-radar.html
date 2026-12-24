@@ -89,9 +89,9 @@ header{border-bottom:1px solid var(--line);width:calc(100% + 48px);padding:15px 
 <footer>
   <div class="preview">离线 · 模拟数据<button id="theme">深色</button></div>
   <select id="scenario" aria-label="模拟场景">
-    <option value="scheduled">已安排重置</option><option value="late">超时待确认</option>
+    <option value="scheduled">已安排重置</option><option value="late">预告时间已过，等待确认</option>
     <option value="banked">发放重置卡</option><option value="backup">备用来源</option>
-    <option value="offline">数据过期</option><option value="empty">暂无预告</option>
+    <option value="offline">公共数据已过期</option><option value="empty">暂无预告</option>
     <option value="watch">可能重置</option><option value="unknown">时间未定</option>
     <option value="conflict">时间冲突</option><option value="partial">部分明细</option>
     <option value="logout">未登录</option>
@@ -219,6 +219,9 @@ function usageFixture(mode) {
   return usage;
 }
 let version = 0, changed = now, checked = now-12000;
+const settings = {source:'source',activeVersion:'0.5.0',channel:'main',density:'standard',components:['desktop','cli'],
+  preferences:{enabled:true,autoCheckUpdates:true,autoInstallUpdates:false,revision:0},
+  local:true,eligible:true,watching:true,phase:'current',checkedAt:now-12000,message:'离线预览 · 使用模拟版本信息。'};
 function demo(reading) {
   const mode = scenario.value, backup = mode==='backup', late = mode==='late', banked = mode==='banked';
   const missing = mode==='logout', partial = mode==='partial';
@@ -250,6 +253,7 @@ function demo(reading) {
   return {revision:reading.revision,threadId:reading.threadId,label:reading.threadId?'atlas':null,
     ...(open ? {} : {metrics:example,git,quota}),quotaEpoch:reading.quotaEpoch,publicRadar:open?undefined:update,
     tracker:open?{quota,personal,radar:update,serial:reading.tracker.serial,usage,usageRevision:usage?usageRevision:undefined,
+      settings:reading.tracker.page==='settings'?settings:undefined,
       local,localRevision:local?localRevision:undefined}:undefined};
 }
 function install() {
@@ -275,7 +279,7 @@ function dashboardControls() {
   const paths = {
     back: 'm14 5-7 7 7 7', next: 'm10 5 7 7-7 7',
     logo: 'M3 5h9m5 0h4M3 12h4m5 0h9M3 19h10m5 0h3M16 2v6M8 9v6M14 16v6',
-    refresh: 'M3 10a9.2 9.2 0 0 1 15.5-4.5L21 8M21 3v5h-5 M21 14a9.2 9.2 0 0 1-15.5 4.5L3 16M3 21v-5h5',
+    refresh: 'M20.5 15a9 9 0 1 1-2.14-9.36L21 8M21 2.5V8h-5.5',
     clock: 'M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9 M12 7v5l3 2',
     card: 'M5 5h14q3 0 3 3v8q0 3-3 3H5q-3 0-3-3V8q0-3 3-3 M2 10h20M6 15h4',
     external: 'M6 18 18 6M7 6h11v11',
@@ -322,18 +326,170 @@ function dashboardControls() {
     if (click) node.onclick = e => { if (e.isTrusted) click(); };
     return node;
   }
-  function roundButton(name        , click            ) {
-    const btn = button('', 'border round', click, 'refresh');
-    btn.setAttribute('aria-label', name);
-    btn.title = name;
-    return btn;
+  function refreshButton(click            ) {
+    let lastClick = -Infinity;
+    const node = button('', 'border round', () => {
+      if (node.disabled || !node.isConnected || node.closest('[hidden]')) return;
+      lastClick = Date.now();
+      node.disabled = true;
+      node.setAttribute('aria-busy', 'true');
+      click();
+    }, 'refresh');
+    function update(name        , loading         , blocked = false, title = name) {
+      if (blocked) lastClick = -Infinity;
+      const elapsed = Date.now() - lastClick;
+      const cooling = elapsed >= 0 && elapsed < 2500;
+      node.disabled = blocked || loading || cooling;
+      node.setAttribute('aria-label', name);
+      node.setAttribute('aria-busy', String(loading || (cooling && elapsed < 600)));
+      node.title = loading ? '正在刷新…' : title;
+    }
+    return { node, update };
   }
-  return { icon, dial, button, roundButton };
+  return { icon, dial, button, refreshButton };
+}
+function createRadarLinks(pane             ) {
+  const tabs = new Map                ();
+  const notice = document.createElement('div');
+  notice.setAttribute('role', 'status');
+  notice.className = 'card warning';
+  notice.hidden = true;
+  notice.style.cssText = 'position:absolute;bottom:20px;left:50%;transform:translateX(-50%);' +
+    'width:max-content;max-width:90%;padding:10px 16px;z-index:2;pointer-events:none';
+  pane.append(notice);
+  let timer                    , pending                    ;
+  let mounting                              ;
+  function reset() {
+    window.clearTimeout(timer);
+    mounting?.disconnect();
+    mounting = undefined;
+    pending = undefined;
+    notice.hidden = true;
+  }
+  function failed() {
+    reset();
+    notice.textContent = '未能在当前窗口显示网页。请检查 Codex 内置浏览器是否可用。';
+    notice.hidden = false;
+    timer = window.setTimeout(reset, 5500);
+  }
+  const inactive = '[hidden],[inert],[aria-hidden=true],[data-app-shell-active-page=false]';
+  function visible(node             ) {
+    return !node.closest(inactive) && node.getClientRects().length > 0 &&
+      node.checkVisibility?.({visibilityProperty:true}) !== false;
+  }
+  function tab(id        ) {
+    const buttons = [...document.querySelectorAll                   (
+      '[data-app-shell-tab-controller][data-tab-id="' + id + '"] button[role=tab]:enabled'
+    )].filter(visible);
+    return buttons.length === 1 ? buttons[0] : undefined;
+  }
+  function view(id        ) {
+    const views = document.querySelectorAll             ('webview[data-browser-sidebar-browser-tab-id="' + id + '"]');
+    return views.length === 1 ? views[0] : undefined;
+  }
+  // The desktop keeps background webviews mounted, sometimes nearly
+  // transparent for capture. Don't use one as proof of an active tab.
+  function displayed(view             ) {
+    const portal = view.closest             ('[data-browser-sidebar-webview]') ?? view;
+    const style = getComputedStyle(portal);
+    const rect = view.getBoundingClientRect();
+    return visible(view) && style.pointerEvents !== 'none' && Number(style.opacity) > 0.01 &&
+      rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.left < innerWidth &&
+      rect.bottom > 0 && rect.top < innerHeight;
+  }
+  function open(url        ) {
+    if (pending === url || !pane.isConnected || pane.hidden) return;
+    reset();
+    const previous = tabs.get(url);
+    const local = previous ? view(previous) : undefined;
+    const button = previous ? tab(previous) : undefined;
+    // Never send an old ID to the shell. Its tab may now be in a detached
+    // window. Only an attached local webview may be reused, even after a redirect.
+    const reuse = previous && local && (button || displayed(local));
+    if (!reuse && !crypto.randomUUID) return failed();
+    const id = reuse ? previous : 'manual:' + crypto.randomUUID();
+    pending = url;
+    try {
+      if (reuse) {
+        if (button && (button.getAttribute('aria-selected') !== 'true' || !displayed(local))) button.click();
+      } else {
+        tabs.set(url, id);
+        // The renderer's open-browser-tab handler stays in this window. No
+        // conversation ID, target-window lookup or global URL matching.
+        window.postMessage({ type:'open-browser-tab', browserTabId:id, initialUrl:url,
+          active:true, source:'manual', initiator:'open_in_browser_bridge', presentationIntent:'split' }, '/');
+      }
+    } catch { failed(); return; }
+
+    const deadline = performance.now() + 4000;
+    let toggled = false, wasActive = false;
+    function check() {
+      window.clearTimeout(timer);
+      if (!pane.isConnected || pane.hidden || !pane.getClientRects().length) return reset();
+      const webview = view(id);
+      const control = tab(id);
+      if (webview) {
+        // A close/reopen can happen before the split animation settles.
+        // The attached view, rather than the pending flag, now handles reuse.
+        mounting?.disconnect();
+        pending = undefined;
+      }
+      const shown = webview && displayed(webview);
+      // Codex can retain full view from a previous tab. Change the layout
+      // only after this request owns the active local browser surface.
+      if (control ? control.getAttribute('aria-selected') === 'true' : shown) {
+        wasActive = true;
+        const exits = [...document.querySelectorAll                   (
+          'button[data-app-shell-workspace-layout-toggle=right-panel][aria-pressed=true]:enabled'
+        )].filter(visible);
+        if (!toggled && exits.length === 1) {
+          toggled = true;
+          exits[0] .click();
+        } else if (!exits.length && shown &&
+            webview.getBoundingClientRect().left >= (pane.getRootNode()              ).host.getBoundingClientRect().right - 1) {
+          return reset();
+        }
+      } else if (wasActive && (!webview || control)) return reset();
+      if (performance.now() >= deadline) return failed();
+      timer = window.setTimeout(check, 80);
+    }
+    if (!reuse) {
+      mounting = new MutationObserver(() => { if (view(id)) check(); });
+      mounting.observe(document.body, { childList:true, subtree:true });
+    }
+    check();
+  }
+
+  function bind(node                   , url        ) {
+    if (url !== 'https://codex-resets.com/' && url !== 'https://resetbeacon.com/' &&
+        !/^https:\/\/x\.com\/thsottiaux\/status\/\d{1,24}$/.test(url)) {
+      node.hidden = true;
+      return;
+    }
+    node.href = url;
+    node.rel = 'noopener noreferrer';
+    // Standalone downloadable previews have no desktop tab controller.
+    if (location.protocol === 'file:') {
+      node.target = '_blank';
+      return;
+    }
+    node.title = '在当前窗口右侧打开';
+    node.draggable = false;
+    function activate(event            ) {
+      if (event.button > 1) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.isTrusted && node.isConnected && pane.contains(node)) open(url);
+    }
+    node.addEventListener('click', activate);
+    node.addEventListener('auxclick', activate);
+  }
+  return { bind, reset };
 }
 function mountRadar(describe                      , dispatch                                   ,
     controls                                      ) {
   const { el, box, span, svg } = createDom();
-  const { icon, dial, button, roundButton } = controls;
+  const { icon, dial, button } = controls;
   function dot(fill        , square = false) {
     const mark = svg('svg', { class: 'dot', width: 8, height: 8, fill, 'aria-hidden': 'true' });
     mark.append(square ? svg('rect', { width: 8, height: 8, rx: 2 }) : svg('circle', { cx: 4, cy: 4, r: 4 }));
@@ -342,9 +498,7 @@ function mountRadar(describe                      , dispatch                    
   const eventColor = { regular: 'var(--auto)', banked: 'var(--banked)', unknown: 'var(--unknown)' };
   function link(label        , url        ) {
     const node = el('a', '', label, icon('external'));
-    node.href = url;
-    node.target = '_blank';
-    node.rel = 'noopener noreferrer';
+    browser.bind(node, url);
     return node;
   }
   function provider(source                             ) {
@@ -379,13 +533,8 @@ function mountRadar(describe                      , dispatch                    
   let saved                             ;
   let quota            = { state: 'loading' };
   let year = new Date().getFullYear(), selected = '', limit = 3, announcements = 3;
-  let lastAccount = '', lastHero = '', lastStatus = '', lastManual = -Infinity, lastSync = -Infinity;
-  const sync = roundButton('同步雷达', () => {
-    lastSync = Date.now();
-    dispatch('refresh');
-    tick();
-  });
-  sync.title = '按数据源缓存周期同步，最快每分钟一次';
+  let lastAccount = '', lastHero = '', lastStatus = '', lastManual = -Infinity;
+  const sync = controls.refreshButton(() => dispatch('refresh'));
   const verify = button('核验账号', 'border', () => {
     lastManual = Date.now();
     dispatch('verify');
@@ -400,6 +549,7 @@ function mountRadar(describe                      , dispatch                    
   const history = el('section', 'card history'), timeline = el('section', 'card timeline');
   const account = box('card account', box('row account-title', el('h2', '', '我的账号'), evidence, checked, verify), profile);
   const pane = box('radar', cacheError, error, hero, stats, history, timeline, account);
+  const browser = createRadarLinks(pane);
 
   let countdown                         ;
   function renderHero(now        ) {
@@ -413,32 +563,35 @@ function mountRadar(describe                      , dispatch                    
       lastStatus = statusKey;
       stamp.hidden = !radar;
       cacheError.hidden = !radar?.cacheFailed;
-      stamp.textContent = radar?.updatedAt ?
+      stamp.textContent = radar?.updatedAt != null ?
         (radar.source === 'backup' ? '备用源 · ' : '') + (stale ? '上次同步 ' + local(radar.updatedAt, now) :
           '更新于 ' + clock(radar.updatedAt, true)) : radar?.loading ? '正在同步…' : '';
-      error.hidden = !radar?.error && !stale;
-      error.textContent = radar?.error || (stale ? '公共数据已过期，等待重新同步。' : '');
+      stamp.title = radar?.syncFailed && !stale ? '本次同步未成功，当前数据仍在有效期内。' : '';
+      // The panel clock can reach the deadline before the next worker message.
+      error.textContent = stale && radar?.updatedAt != null ? '' : radar?.error ?? '';
+      error.hidden = !error.textContent;
     }
     const latest = radar?.history[0], average = radar?.stats.averageMs;
     const until = s && due != null && !late && !stale && !s.conflict ? due : null;
     const elapsed = latest && latest.at <= now ? now - latest.at : null;
     const fraction = until && s && until > s.at && s.at <= now ? (now - s.at) / (until - s.at) :
       !s && elapsed != null && average ? elapsed / average : null;
-    const signature = JSON.stringify([!!radar, radar?.source, !!radar?.updatedAt,
-      !radar?.updatedAt && radar?.loading, s, stale, late, watch, dateKey(now), latest, radar?.announcement,
+    const signature = JSON.stringify([!!radar, radar?.source, radar?.updatedAt != null,
+      radar?.updatedAt == null && radar?.loading, s, stale, late, watch, dateKey(now), latest, radar?.announcement,
       fraction != null && Math.round(fraction * 100), (!s || late) && Math.floor(now / 60000)]);
     if (signature !== lastHero) {
       lastHero = signature;
       countdown = undefined;
       const status = !radar ? '正在加载预告…' :
-        !radar.updatedAt ? radar.loading ? '正在同步预告…' : '暂无可用数据' :
-        stale ? '预告已过期，等待同步' : s?.conflict ? '时间待核实' : late ? '超时待确认' :
+        radar.updatedAt == null ? radar.loading ? '正在同步预告…' : '暂无可用数据' :
+        stale ? '公共数据已过期，等待同步' : s?.conflict ? '时间待核实' : late ? '预告时间已过，等待确认' :
         s ? s.kind === 'banked' ? '已安排发卡' : '已安排重置' : watch ? '可能重置' : '暂无预告';
       const detail = !radar ? '等待预告和历史记录。' :
-        s ? (late ? '预告时间已到，等待新的执行记录。' : '公开计划尚待执行。') + '个人到账情况以账号核验为准。' :
+        s && stale ? (late ? '原预告时间已过，尚未确认是否执行。' : '以下为上次同步的预告，当前安排待核实。') :
+        s ? (late ? '尚未收到执行记录。' : '公开计划尚待执行。') + '个人到账情况以账号核验为准。' :
         watch && !stale ? watch.text + (watch.chance == null ? '' : ' · 上游估计 ' + watch.chance + '%') :
         '';
-      const intro = box('intro', box('signal', status, stamp),
+      const intro = box('intro', box('signal', status, box('sync-time', stamp, sync.node)),
         el('h2', '', span('Codex'), ' 重置雷达'));
       if (detail) intro.append(el('p', '', detail));
       hero.replaceChildren(intro);
@@ -727,15 +880,8 @@ function mountRadar(describe                      , dispatch                    
     const now = Date.now();
     renderHero(now);
     renderProfile(now);
+    sync.update('同步雷达', !!radar?.loading, !radar, '同步公共预告和历史记录，遵循数据源缓存周期');
     verify.disabled = now - lastManual < 2500;
-    sync.setAttribute('aria-busy', String(!!radar?.loading));
-    sync.disabled = !radar || radar.loading || now - lastSync < 2500;
-    if (now - lastSync < 2500 && !radar?.loading) stamp.textContent = '已检查同步周期';
-    else if (lastSync !== -Infinity && now - lastSync >= 2500) {
-      lastSync = -Infinity;
-      lastStatus = '';
-      renderHero(now);
-    }
     const signature = radar?.revision + '/' + Math.floor(now / 60000);
     if (radar && lastStats !== signature) {
       lastStats = signature;
@@ -753,6 +899,7 @@ function mountRadar(describe                      , dispatch                    
     }
   }
   function close() {
+    browser.reset();
     const summary = saved;
     clearAccount(false);
     saved = summary;
@@ -786,7 +933,7 @@ function mountRadar(describe                      , dispatch                    
     if (visible || hero.childElementCount) renderPublic(previous);
   }
   return {
-    pane, sync, tick, open, close, clearAccount, preload, revision: () => radar?.revision,
+    pane, tick, open, close, clearAccount, preload, revision: () => radar?.revision,
     show() { if (!hero.childElementCount) renderPublic(); },
     remember(next                  ) {
       saved = next;
@@ -798,11 +945,306 @@ function mountRadar(describe                      , dispatch                    
     },
   };
 }
+function mountSettings(dispatch                                   , controls                                      ) {
+  const {el,box,svg}=createDom();
+  const {button,icon}=controls;
+  const pane=box('pt-settings');
+  let previous='';
+  let closePicker                     ;
+  let install                                    ;
+  const header=(title       ,...rows              )=>el('section','',el('h2','',title),box('card',...rows));
+  const copy=(title                   ,description       )=>box('pt-copy',el('strong','',title),el('p','',description));
+  const row=(title                   ,description       ,...items              )=>box('pt-option',copy(title,description),box('pt-choices',...items));
+  const channels={main:'稳定版 (Stable)',dev:'测试版 (Beta)'};
+  function channelPicker(channel        ,disabled        ,choose                      ) {
+    const values=['main','dev']         ;
+    const list=box('pt-channel-menu');
+    list.id='pt-channels';
+    list.setAttribute('role','listbox');
+    list.setAttribute('aria-label','更新渠道');
+    list.hidden=true;
+    const trigger=button(channels[channel],'border pt-channel-button',()=>list.hidden?open():close());
+    trigger.id='pt-channel';
+    trigger.disabled=disabled;
+    trigger.setAttribute('role','combobox');
+    trigger.setAttribute('aria-label','更新渠道');
+    trigger.setAttribute('aria-describedby','pt-channel-hint');
+    trigger.setAttribute('aria-controls',list.id);
+    trigger.setAttribute('aria-expanded','false');
+    trigger.append(icon('next'));
+    let active=channel;
+    let viewport             =null;
+    let observer                         ;
+    function close(){
+      observer?.disconnect();
+      viewport?.removeEventListener('scroll',position);
+      viewport=null;
+      closePicker=undefined;
+      list.hidden=true;
+      trigger.setAttribute('aria-expanded','false');
+      trigger.removeAttribute('aria-activedescendant');
+    }
+    function highlight(value        ){
+      active=value;
+      trigger.setAttribute('aria-activedescendant','pt-channel-'+value);
+      for(const item of options)item.toggleAttribute('data-active',item.id==='pt-channel-'+value);
+    }
+    function position(){
+      if(!viewport)return;
+      if(!trigger.isConnected){close();return;}
+      const rect=trigger.getBoundingClientRect();
+      const bounds=viewport.getBoundingClientRect();
+      const before=rect.top-bounds.top,after=bounds.bottom-rect.bottom;
+      list.toggleAttribute('data-above',after<list.scrollHeight+12&&before>after);
+      list.style.maxHeight=Math.max(0,Math.max(before,after)-10)+'px';
+    }
+    function open(){
+      viewport=pane.closest('.scroll');
+      if(!viewport)return;
+      closePicker=close;
+      list.hidden=false;
+      position();
+      observer=new ResizeObserver(position);
+      observer.observe(viewport);
+      viewport.addEventListener('scroll',position,{passive:true});
+      trigger.setAttribute('aria-expanded','true');
+      highlight(channel);
+    }
+    function select(value        ){
+      if(list.hidden||trigger.disabled)return;
+      close();
+      trigger.focus({preventScroll:true});
+      if(value!==channel)choose(value);
+    }
+    const options=values.map(value=>{
+      const item=box('pt-channel-option',channels[value]);
+      item.id='pt-channel-'+value;
+      item.setAttribute('role','option');
+      item.setAttribute('aria-selected',String(value===channel));
+      const tick=svg('svg',{viewBox:'0 0 24 24',width:17,height:17,'aria-hidden':'true'});
+      tick.append(svg('path',{d:'m5 12 4.2 4.3L19 6.7',stroke:'currentColor',fill:'none','stroke-width':2.3,'stroke-linecap':'round','stroke-linejoin':'round'}));
+      item.append(tick);
+      item.onpointermove=()=>{if(active!==value)highlight(value)};
+      item.onclick=e=>{if(e.isTrusted)select(value)};
+      return item;
+    });
+    list.append(...options);
+    // The trigger owns focus. Dismiss on Tab or an outside click without moving
+    // focus back from another control. A highlighted option is only a preview.
+    list.onmousedown=e=>e.preventDefault();
+    trigger.onblur=close;
+    trigger.onkeydown=e=>{
+      if(!e.isTrusted||e.isComposing||trigger.disabled)return;
+      if(e.key==='Escape'&&!list.hidden)close();
+      else if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){
+        if(list.hidden)open();
+        if(e.key==='Home'||e.key==='ArrowUp')highlight('main');
+        else highlight('dev');
+      } else if(!list.hidden&&(e.key==='Enter'||e.key===' '))select(active);
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const result=row('更新渠道','稳定版仅接收正式发布。测试版也会检查预发布版本。切回稳定版不会自动降级。',
+      box('pt-channel',trigger,list));
+    result.querySelector('p') .id='pt-channel-hint';
+    return result;
+  }
+  function requestInstall(token       )         {
+    return install?.(token)??false;
+  }
+  function clear(){
+    closePicker?.();
+    previous='';install=undefined;
+    pane.onkeydown=null;
+    pane.replaceChildren(copy('设置','正在读取本机安装状态…'));
+  }
+  function update(data                          ){
+    const limited=data?.phase==='error'&&(data.retryAt??0)>Date.now();
+    const key=JSON.stringify([data,limited]);
+    if(key===previous)return;
+    previous=key;
+    closePicker?.();
+    // Changing the offer, installation or channel revokes both entry points.
+    install=undefined;
+    pane.onkeydown=null;
+    if(!data) {
+      pane.replaceChildren(copy('设置暂不可用','当前宿主尚未加载更新管理模块。请在下次完整启动后查看。'));
+      return;
+    }
+    const busy=['applying','checking','pending'].includes(data.phase);
+    const prefs=data.preferences;
+    const enabled=prefs?.enabled!==false;
+    const auto=prefs?.autoCheckUpdates!==false;
+    const hot=!!prefs?.autoInstallUpdates&&prefs.authorizedChannel===data.channel;
+    const legacy='当前宿主不支持此设置，下次完整启动后可用。';
+    const source=data.source==='source';
+    const current=source?'本地源码 · '+(data.eligible?'biyi · ':'')+'基础版本 v'+data.activeVersion:'发行包 v'+data.activeVersion;
+    const components=data.components.map(c=>c==='desktop'?'桌面插件':'CLI').join(' 和 ');
+    function select(label       , active        , action                  ){
+      const b=button(label,'border pt-choice',()=>{if(!active)send(action)});
+      b.id='pt-density-'+action.split(':').at(-1);
+      b.setAttribute('aria-pressed',String(active));
+      b.disabled=busy;
+      return b;
+    }
+    const sections              =[];
+    const version=(choice       )=>choice.version==='biyi'?'本地源码 biyi':
+      (choice.channel==='dev'?'测试版':'正式版')+' v'+choice.version;
+    const confirm=box('pt-confirm');
+    confirm.hidden=true;
+    confirm.setAttribute('role','group');
+    let returnTo                      ;
+    function dismiss(){
+      confirm.hidden=true;
+      confirm.replaceChildren();
+      returnTo?.focus();
+      returnTo=undefined;
+    }
+    function send(action                  ){
+      if(!confirm.hidden){returnTo=undefined;dismiss();}
+      dispatch(action);
+    }
+    pane.onkeydown=e=>{
+      if(e.isTrusted&&e.key==='Escape'&&!e.isComposing&&!confirm.hidden){
+        e.preventDefault();
+        dismiss();
+      }
+    };
+    function ask(title       ,text       ,label       ,action                  ,origin            ){
+      const cancel=button('取消','border',dismiss);
+      const accept=button(label,'pt-accent',()=>{
+        if(confirm.hidden||!confirm.contains(accept)||!confirm.isConnected)return;
+        dismiss();
+        dispatch(action);
+      });
+      returnTo=origin;
+      confirm.setAttribute('aria-label',action.startsWith('pt:pref:')?'确认自动热更新':'确认版本切换');
+      confirm.replaceChildren(copy(title,text),box('pt-choices',cancel,accept));
+      confirm.hidden=false;
+      cancel.focus({preventScroll:true});
+      confirm.scrollIntoView({block:'nearest'});
+    }
+    const askInstall=(item       ,download        ,origin            )=>{
+      const size=download&&item.size?'，下载 '+(item.size/1024/1024).toFixed(2)+' MB':'';
+      const startup=data.components.includes('cli')?'CLI 与启动器':'启动器';
+      const impact=source?'切换到发行包后会暂停 biyi 源码热更新，保留 Git 分支和本地修改。':
+        item.version==='biyi'?'将按原有设置恢复 biyi 源码监听。':'';
+      ask('切换至'+version(item)+'？',
+        '影响 '+components+size+'。'+impact+'保留当前窗口，桌面验证通过后切换。'+startup+'在下次启动时生效。',
+        download?'确认下载并更新':'确认切换',`pt:confirm:${item.token}`,origin);
+    };
+    const toggle=(name                                                  ,title       ,hint       ,checked        ,disabled=false)=>{
+      const b=button('','pt-switch',()=>{
+        if(!prefs||b.disabled)return;
+        const target=checked?0:1;
+        if(name==='autoInstallUpdates'){
+          const action=`pt:pref:autoInstallUpdates:${target}:${prefs.revision}:${data.channel}`         ;
+          if(target)ask('启用空闲时自动热更新？','允许在'+channels[data.channel]+'自动下载并安装兼容的同大版本更新，无需逐次确认。所有会话连续空闲 30 秒后才会切换。桌面验证通过后生效。'+
+            (data.components.includes('cli')?'新开的 CLI 将使用新版本。':'')+'可随时关闭。','确认启用',action,b);
+          else send(action);
+        } else send(`pt:pref:${name}:${target}:${prefs.revision}`);
+      });
+      b.id='pt-'+name;
+      b.disabled=!prefs||disabled;
+      b.setAttribute('role','switch');
+      b.setAttribute('aria-label',title);
+      b.setAttribute('aria-checked',String(checked));
+      b.setAttribute('aria-describedby',b.id+'-hint');
+      const option=row(title,!prefs&&name==='enabled'?legacy:hint,b);
+      option.classList.add('pt-toggle');
+      option.querySelector('p') .id=b.id+'-hint';
+      return option;
+    };
+    const general=toggle('enabled','启用 Powertools',enabled?'关闭后暂停所有桌面增强，保留当前设置。':'桌面增强已暂停。可从侧栏返回此处，随时重新启用。',enabled);
+    if(data.preferenceError){
+      const error=el('p','pt-error',data.preferenceError);
+      error.setAttribute('role','alert');
+      general.querySelector('.pt-copy') .append(error);
+    }
+    sections.push(header('通用',general));
+    if(enabled&&data.local) {
+      const alt=data.alternate;
+      const title=el('span','pt-source','运行来源',el('span','pt-mode',source?'开发模式运行中':'发行包运行中'));
+      const actions                    =[];
+      if(alt) {
+        const switcher=button('切换到'+version(alt),'border',()=>askInstall(alt,false,switcher));
+        switcher.disabled=busy;
+        actions.push(switcher);
+      }
+      sections.push(header('系统与维护',
+        row(title,current,...actions),
+        row('保存源码后热更新',source?(data.watching?'已启用。保存后通过检查即可自动加载本地修改。':
+          '已暂停。请在 biyi 分支开启本地监听。'):alt?'已暂停。切回本地源码后可恢复热更新。':
+          '已暂停。请先回到 biyi 分支，再切换到本地源码。')));
+    }
+    if(enabled&&data.components.includes('cli'))sections.push(header('终端显示',row('对话底栏','分支信息随密度调整。下次 CLI 读取设置后生效。',
+      select('精简',data.density==='compact','pt:density:compact'),
+      select('标准',data.density==='standard','pt:density:standard'),
+      select('详细',data.density==='detail','pt:density:detail'))));
+    const check=button(data.phase==='checking'?'正在检查…':'检查更新','border pt-check',()=>send('pt:check'),'refresh');
+    check.id='pt-check';
+    check.disabled=busy||limited;
+    check.setAttribute('aria-busy',String(data.phase==='checking'));
+    const link=el('a','','Codex Powertools',icon('external'));
+    link.href='https://github.com/Libiyi0903/codex-powertools';
+    link.target='_blank';
+    link.rel='noopener noreferrer';
+    link.id='pt-project';
+    const product=box('pt-product',link,el('span','pt-version',(source?'源码基线 v':'v')+data.activeVersion));
+    const offer=data.phase==='ready'?data.available:undefined;
+    const status=el('p',data.phase==='error'||data.manualInstallBlocked?'pt-error':'',data.phase==='checking'?'正在检查可用版本…':
+      data.phase==='applying'?'正在验证并准备版本…':data.manualInstallBlocked??data.message??(offer&&!enabled?'重新启用后可确认安装。':
+        data.deferred?'已选择稍后，12 小时内不会自动安装，仍可手动更新。':''));
+    status.setAttribute('role','status');
+    const summary=box('pt-copy',product,status);
+    if(source&&data.installed)summary.append(el('p','','已安装发行包 v'+data.installed+'，当前使用本地源码。'));
+    if(data.checkedAt)summary.append(el('p','pt-checked',(data.cached?'缓存结果 · ':'')+'上次检查 '+new Date(data.checkedAt).toLocaleString()));
+    const about=[box('pt-option',summary,box('pt-choices',check))];
+    if(offer){
+      const actions=box('pt-choices');
+      const body=box('pt-copy',el('strong','','发现'+version(offer)),
+        el('details','',el('summary','','查看更新说明'),el('p','',offer.notes||'此版本未附加说明。')));
+      if(enabled){
+        if(!data.deferred)actions.append(button('稍后','border',()=>send(
+          data.updaterVersion ? `pt:later:${offer.version}` : 'pt:later')));
+        const now=button('现在更新','pt-accent',()=>requestInstall(offer.token));
+        now.disabled=!!data.manualInstallBlocked;
+        install=token=>{
+          if(!token||token!==offer.token||now.disabled)return false;
+          askInstall(offer,true,now);
+          return true;
+        };
+        actions.append(now);
+      }
+      about.push(box('pt-option pt-offer',body,actions));
+    }
+    about.push(channelPicker(data.channel,busy||!enabled,value=>send(`pt:channel:${value}`)));
+    about.push(toggle('autoCheckUpdates','启动时自动检查更新',!prefs?'沿用当前宿主的启动检查设置。':!enabled?'已随桌面增强暂停，保留原有选择。':
+      auto?'启动时检查 GitHub，此后每 12 小时检查一次。Codex 升级后会重新检查适配版本。':
+        '仅手动检查。空闲热更新随之暂停，原有选择会保留。',auto,!enabled));
+    if(auto){
+      const reason=!prefs?'需支持自动热更新的桌面宿主。':!enabled?'已暂停，重新启用后按原设置执行。':
+        source?'本地源码由 biyi 监听。切换到发行包后可启用此项。':data.autoInstallBlocked;
+      about.push(toggle('autoInstallUpdates','空闲时自动热更新',reason||
+        (hot?'已授权当前渠道。':'默认关闭。')+'所有会话空闲时，自动校验并安装兼容的同大版本更新，无需重启 Codex。',
+        hot,!enabled||(!hot&&!!reason)));
+    }
+    sections.push(header('关于',...about,confirm));
+    const focused=(pane.getRootNode()              ).activeElement;
+    const keep=focused&&pane.contains(focused)?focused.id:'';
+    pane.replaceChildren(...sections);
+    if(keep)pane.querySelector             ('#'+CSS.escape(keep))?.focus({preventScroll:true});
+  }
+  clear();
+  return {pane,clear,update,requestInstall};
+}
 return (function installBridge(leaseMs        , mount                     , place                        , css        ,
     createQuota                      , describe                      , gitMount                 , gitCSS        ,
     overlap                       , watchQuota                          , bindingSalt         ,
     navigationMount                         , dashboardMount                        , dashboardCSS = '',
-    initialRadar            , overviewMount                       , watchTask                          , metricsTemplate = '')       {
+    initialRadar            , overviewMount                       , watchTask                          , metricsTemplate = '',
+    settingsOnly = false)       {
   const scope = globalThis                                                            ;
   scope.__codexPowertoolsBridge?.dispose();
   const rootSelector = '[data-codex-composer-root]';
@@ -818,25 +1260,15 @@ return (function installBridge(leaseMs        , mount                     , plac
   const timelineSelector = '[data-app-action-timeline-scroll]';
   const threadIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const markerSelector = '[data-codex-powertools="metrics"]';
-  let reading          = { state: 'no-composer', revision: 0, threadId: null };
-  let owner                     = null;
-  let editor                     = null;
-  let marker                     = null;
-  let widget                                         = null;
-  let git                                         ;
-  let gitAction                       ;
-  let gitSeq = 0;
   let lease                    ;
   let frame = 0;
   let stopped = false;
   let refreshQuota = false;
-  let shownMetrics                         ;
-  let shownQuota            = { state: 'loading' };
+  let deferUpdate                    ;
   let navigation                                                ;
   let tracker                                               ;
   const trackerActions                    = [];
   let serial = 0;
-  let suppressedRevision = -1;
   let pendingChange = false;
   let waiter                                          ;
   function notify() {
@@ -863,32 +1295,9 @@ return (function installBridge(leaseMs        , mount                     , plac
   }
   const visible = (el             ) => el.getBoundingClientRect().width > 0 && getComputedStyle(el).visibility === 'visible';
 
-  function clear() {
-    controls.disconnect();
-    refreshQuota = false;
-    gitAction = undefined;
-    gitSeq++;
-    git?.dispose();
-    git = undefined;
-    widget?.dispose();
-    widget = null;
-    shownMetrics = undefined;
-    shownQuota = { state: 'loading' };
-    marker?.remove();
-    marker = null;
-  }
-
-  function position() {
-    if (!marker || !owner || !editor) return;
-    place(marker, owner, editor, overlap);
-    widget?.locate();
-    git?.locate();
-  }
-
   // On first send the local timeline can appear before the composer gets
   // its ID. A row only proposes a session. The reader must verify the turn.
-  function pendingThread(root             , elements               )                     {
-    const rows = elements.filter(el => el.matches(activeSelector));
+  function pendingThread(root             , rows               )                             {
     const row = rows[0];
     if (rows.length !== 1 || row?.getAttribute('data-app-action-sidebar-thread-kind') !== 'local' ||
         row.getAttribute('data-app-action-sidebar-thread-host-id') !== 'local') return;
@@ -906,202 +1315,374 @@ return (function installBridge(leaseMs        , mount                     , plac
     if (turnId && threadIdPattern.test(turnId)) return { threadId, turnId };
   }
 
+  const structural = [rootSelector, editorSelector, activeSelector].join(',');
+  const waiting = new MutationObserver(schedule);
+  const pendingStructure = '[data-turn-key],[' + turnAttribute + '],[' + sidebarId + ']';
+  // One account and dashboard per document. Each composer owns its controls,
+  // pending actions and task listener, including during a sibling's remount.
+  let version = 0;
+  function createPane(paneId        ) {
+    let reading                  = { paneId, state: 'no-composer', revision: ++version, threadId: null };
+    let owner                     = null;
+    let editor                     = null;
+    let marker                     = null;
+    let widget                                         = null;
+    let git                                         ;
+    let gitAction                       ;
+    let gitSeq = 0;
+    let shownMetrics                         ;
+    let shownQuota            = { state: 'loading' };
+    let suppressedRevision = -1;
+    const task = watchTask?.(notify);
+
+    function clear() {
+      controls.disconnect();
+      gitAction = undefined;
+      gitSeq++;
+      git?.dispose();
+      git = undefined;
+      widget?.dispose();
+      widget = null;
+      shownMetrics = undefined;
+      shownQuota = { state: 'loading' };
+      marker?.remove();
+      marker = null;
+    }
+
+    function position() {
+      if (!marker || !owner || !editor) return;
+      place(marker, owner, editor, overlap);
+      widget?.locate();
+      git?.locate();
+    }
+
+    function sync(roots               , rows               , mainId                ) {
+      const nextOwner = roots.length === 1 ? roots[0]  : null;
+      // The question card's free-text answer is also a visible ProseMirror.
+      // It shares the root with the chat input but has no composer footer.
+      const inputs = nextOwner ? [...nextOwner.querySelectorAll             (editorSelector)]
+        .filter(el => !el.closest('[data-composer-request-card]')) : [];
+      const editors = inputs.filter(visible);
+      const nextEditor = editors.length === 1 ? editors[0]  : null;
+      // A native pane can be retained under display:none. Observe the specific
+      // hidden/ambiguous paths, so restoring a class needs no polling round.
+      if (!nextOwner || !nextEditor || inputs.length > editors.length) watchHidden([...roots, ...inputs]);
+      let id                = null;
+      let pending                    ;
+      let state                   = 'no-composer';
+      if (roots.length > 1 || editors.length > 1) state = 'ambiguous-composer';
+      else if (nextOwner && nextEditor) {
+        // The home composer can keep its previous ID until the next render.
+        const placement = nextOwner.getAttribute(placementAttribute);
+        const portals = placement === 'home' ? [] :
+          [...nextOwner.children].filter(el => el.matches(portalSelector));
+        const ids = new Set(portals.map(el => el.getAttribute(idAttribute)?.trim().toLowerCase() || ''));
+        const candidate = [...ids][0];
+        // During creation a copied portal can briefly carry the main thread.
+        // Wait for the side pane's own ID before reading a second session.
+        if (ids.size > 1 || (candidate && candidate === mainId)) state = 'ambiguous-thread';
+        else if (!candidate) {
+          state = 'no-thread';
+          if (paneId === 0 && placement === 'thread' && portals.length === 1 && portals[0] .hasAttribute(portalAttribute)) {
+            pending = pendingThread(nextOwner, rows);
+          }
+        } else if (!threadIdPattern.test(candidate)) state = 'unsupported-id';
+        else {
+          // A visible active row may veto a stale composer during navigation.
+          // Never use a sidebar row key or infer a missing composer ID from it.
+          const conflict = rows.some(el => {
+            const active = el.getAttribute(sidebarId)?.trim().toLowerCase();
+            return active && threadIdPattern.test(active) && active !== candidate;
+          });
+          state = conflict ? 'ambiguous-thread' : 'identified';
+          if (!conflict) id = candidate;
+        }
+      }
+      if (nextOwner !== owner || nextEditor !== editor || id !== reading.threadId || state !== reading.state ||
+          pending?.threadId !== reading.pending?.threadId || pending?.turnId !== reading.pending?.turnId) {
+        clear();
+        owner = nextOwner;
+        editor = nextEditor;
+        reading = { paneId, state, revision: ++version, threadId: id, pending };
+      }
+      if ((marker && marker.parentElement !== owner) || (git && !git.connected())) {
+        clear();
+        reading.revision = ++version;
+      }
+      // Create the shell and the real quota control together, before sample()
+      // returns to the worker. A missing reading must not invent either metric.
+      if (owner && editor && !marker && suppressedRevision !== reading.revision &&
+          (state === 'identified' || state === 'no-thread')) {
+        for (const copy of owner.querySelectorAll(':scope > ' + markerSelector + ',:scope > [data-codex-powertools-git]')) {
+          copy.remove();
+        }
+        marker = document.createElement('span');
+        marker.dataset.codexPowertools = 'metrics';
+        widget = mount(marker, css, createQuota, describe, () => { refreshQuota = true; notify(); }, metricsTemplate);
+        owner.appendChild(marker);
+        widget.update(undefined, shownQuota);
+        watchControls();
+        position();
+      }
+      task?.bind(reading.threadId, reading.revision);
+      return reading.threadId ?? reading.pending?.threadId;
+    }
+
+    // ResizeObserver runs after layout and before paint. Waiting another frame
+    // here leaves the chips at the previous width during a continuous resize.
+    // Only the fixed widgets move. Their size is not an input to this observer.
+    const controls = new ResizeObserver(() => {
+      if (stopped || !marker) return;
+      if (!owner || !editor || !visible(owner) || !visible(editor)) schedule();
+      else position();
+    });
+    function watchControls() {
+      controls.disconnect();
+      if (!owner || !editor || !marker) return;
+      controls.observe(owner);
+      controls.observe(editor);
+      for (const el of owner.querySelectorAll('button,[role=button],a,input,select,[role=menuitem]')) {
+        if (!editor.contains(el)) controls.observe(el);
+      }
+    }
+    function identityChanged(r                ) {
+      if (r.attributeName) {
+        const placement = r.attributeName === placementAttribute && r.target === owner;
+        const portal = (r.attributeName === idAttribute || r.attributeName === portalAttribute) && r.target.parentNode === owner;
+        // Rewriting the same value must not reset the metrics reader. In an
+        // A -> B -> A batch at least the second record still has a different oldValue.
+        return (placement || portal) && r.target instanceof Element && r.oldValue !== r.target.getAttribute(r.attributeName);
+      }
+      return r.target === owner && [...r.addedNodes, ...r.removedNodes].some(
+        node => node instanceof Element && node.matches(portalSelector));
+    }
+    function structureChanged(r                ) {
+      if (r.attributeName) {
+        if (r.attributeName === turnAttribute) return reading.state === 'no-thread';
+        if (r.attributeName === activeAttribute || r.attributeName === sidebarId) {
+          return r.target instanceof Element && (reading.pending || r.target.matches(activeSelector)) &&
+            r.oldValue !== r.target.getAttribute(r.attributeName);
+        }
+        return r.attributeName === 'data-codex-composer-root' || r.attributeName === 'data-app-shell-focus-area' ||
+          (r.attributeName === 'contenteditable' && owner?.contains(r.target));
+      }
+      // A detached composer/editor was already detected by the caller. Don't
+      // walk entire discarded transcripts when switching away from a long chat.
+      if (reading.state === 'no-thread' && [...r.addedNodes, ...r.removedNodes].some(node =>
+        node instanceof Element && (node.matches(pendingStructure) || !!node.querySelector(pendingStructure)))) return true;
+      const nodes = reading.state === 'ambiguous-composer' || reading.state === 'ambiguous-thread' ?
+        [...r.addedNodes, ...r.removedNodes] : [...r.addedNodes];
+      return nodes.some(node => node instanceof Element &&
+        (node.matches(structural) || !!node.querySelector(structural)));
+    }
+    function changed(records                  ) {
+      // Drafts also need to track native controls and clear on navigation.
+      if (!owner || !editor || (reading.state !== 'identified' && reading.state !== 'no-thread')) {
+        if (records.some(identityChanged) || records.some(structureChanged)) schedule();
+        return;
+      }
+      // Clear immediately on identity changes, even A -> B -> A in one batch.
+      if (!owner.isConnected || !owner.contains(editor) || records.some(identityChanged)) {
+        clear();
+        reading.revision = ++version;
+        notify();
+      } else if (marker && records.some(r => r.type === 'childList' && owner .contains(r.target) && !editor .contains(r.target))) {
+        watchControls();
+      } else if (!records.some(structureChanged)) return;
+      schedule();
+    }
+
+    function render(next              , matches         )               {
+      const draft = reading.state === 'no-thread';
+      if (next.publicRadar) {
+        tracker?.preload(next.publicRadar);
+      }
+      const bound = !draft && !!next.label;
+      const allowMetrics = bound || (draft && !!reading.pending && next.verifiedTurn === reading.pending.turnId);
+      shownMetrics = allowMetrics ? next.metrics : undefined;
+      if (matches) {
+        tracker?.remember(next.personalPreview);
+        shownQuota = accountView(next.quota ?? { state: 'unavailable' }, next.canMirror);
+      }
+      if (!owner || !editor || (!draft && reading.state !== 'identified')) {
+        return { accepted: !!next.publicRadar || next.quotaGeneration !== undefined, visible: false };
+      }
+      if (!allowMetrics && !next.quota) {
+        suppressedRevision = reading.revision;
+        clear();
+        return { accepted: true, visible: false };
+      }
+      if (!marker) return { accepted: false, visible: false };
+      widget?.update(shownMetrics, shownQuota);
+      if (bound && next.git) {
+        git ??= gitMount(owner, marker, css + gitCSS, action => {
+          gitAction = { ...action, seq: ++gitSeq };
+          notify();
+          return gitSeq;
+        }, overlap);
+        git.update(next.git);
+      } else if (git) {
+        git.dispose();
+        git = gitAction = undefined;
+        gitSeq++;
+      }
+      position();
+      const rect = marker.getBoundingClientRect();
+      const shown = marker.style.visibility === 'visible' && rect.width > 0 && rect.height > 0 &&
+        rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth &&
+        widget?.clickable() === true;
+      return { accepted: true, visible: shown, mirrored: account?.mirrored,
+        cacheShown: matches && shownQuota.state === 'ready' && shownQuota.fromCache,
+        readings: shown && allowMetrics ? widget?.readings() : undefined };
+    }
+
+    return {
+      sync, changed, position, render,
+      matches: (id               , revision        ) => reading.threadId === id && reading.revision === revision,
+      inside: (el         ) => !!owner && el.contains(owner),
+      restore() { suppressedRevision = -1; },
+      resetAccount() {
+        shownQuota = { state: 'loading' };
+        widget?.update(shownMetrics, shownQuota);
+      },
+      sample()                  {
+        const result = { ...reading, gitAction, desktopTask: reading.threadId ? task?.read() : undefined };
+        gitAction = undefined;
+        return result;
+      },
+      taskStatus: () => task?.read() ?? null,
+      validGit(seq        , taskEpoch         , historyVerified          ) {
+        const status = task?.read();
+        return !!git && seq === gitSeq && git.active(taskEpoch !== undefined) &&
+          (taskEpoch === undefined || (status?.epoch === taskEpoch && (status.task === 'idle' ||
+            (historyVerified === true && status.task === 'unknown' && status.historyTurn !== undefined))));
+      },
+      dispose() {
+        task?.dispose();
+        clear();
+      },
+    };
+  }
+
+  const panes = new Map                                       ();
+  function releasePanes() {
+    for (const pane of panes.values()) pane.dispose();
+    panes.clear();
+    version++;
+  }
+
+  function watchHidden(nodes               ) {
+    const watched = new Set         ();
+    for (const start of nodes) {
+      for (let node                 = start; node && !watched.has(node); node = node.parentElement) {
+        watched.add(node);
+        waiting.observe(node, { attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'inert'] });
+      }
+    }
+  }
+
+  // Prefer the native app shell. With no pane attributes, only two disjoint
+  // columns on the same row qualify. Never pair old/new roots by DOM order.
+  function columns(roots               )                                 {
+    const right = roots.filter(el => el.closest?.('[data-app-shell-focus-area="right-panel"]'));
+    if (right.length) return [roots.filter(el => !right.includes(el)), right];
+    if (roots.length === 2 && !roots.some(el => el.closest?.('[data-app-shell-focus-area="main"]'))) {
+      const a = roots[0] , b = roots[1] ;
+      const x = a.getBoundingClientRect(), y = b.getBoundingClientRect();
+      if (x.bottom > y.top && y.bottom > x.top) {
+        if (x.right <= y.left) return [[a], [b]];
+        if (y.right <= x.left) return [[b], [a]];
+      }
+    }
+    return [roots, []];
+  }
+
   function reconcile() {
     navigation?.reconcile();
-    if (navigation?.isOpen()) return;
+    if (settingsOnly || navigation?.isOpen()) return;
     const candidates = [...document.querySelectorAll             (rootSelector + ',' + activeSelector)];
     const elements = candidates.filter(visible);
     // An outgoing page can keep a full-size composer outside the viewport.
     // Check only the root here. A tall attachment can push the editor itself
     // offscreen inside the current composer without moving its footer.
-    const roots = elements.filter(el => {
-      if (!el.matches(rootSelector)) return false;
+    const allRoots = elements.filter(el => el.matches(rootSelector));
+    const roots = allRoots.filter(el => {
       const b = el.getBoundingClientRect();
       return b.height > 0 && b.right > 0 && b.left < innerWidth && b.bottom > 0 && b.top < innerHeight;
     });
-    const nextOwner = roots.length === 1 ? roots[0]  : null;
-    // The question card's free-text answer is also a visible ProseMirror.
-    // It shares the root with the chat input but has no composer footer.
-    const inputs = nextOwner ? [...nextOwner.querySelectorAll             (editorSelector)]
-      .filter(el => !el.closest('[data-composer-request-card]')) : [];
-    const editors = inputs.filter(visible);
-    const nextEditor = editors.length === 1 ? editors[0]  : null;
-    // A native pane can be retained under display:none. Observe the specific
-    // hidden/ambiguous paths, so restoring a class needs no polling round.
     waiting.disconnect();
-    if (!nextOwner || !nextEditor || candidates.length > elements.length || inputs.length > editors.length) {
-      const watched = new Set         ();
-      for (const start of [...inputs, ...candidates]) {
-        for (let node                 = start; node && !watched.has(node); node = node.parentElement) {
-          watched.add(node);
-          waiting.observe(node, { attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'inert'] });
-        }
-      }
+    if (candidates.length > elements.length || roots.length < allRoots.length) {
+      watchHidden(candidates);
     }
-    let id                = null;
-    let pending                    ;
-    let state                   = 'no-composer';
-    if (roots.length > 1 || editors.length > 1) state = 'ambiguous-composer';
-    else if (nextOwner && nextEditor) {
-      // The home composer can keep its previous ID until the next render.
-      const placement = nextOwner.getAttribute(placementAttribute);
-      const portals = placement === 'home' ? [] :
-        [...nextOwner.children].filter(el => el.matches(portalSelector));
-      const ids = new Set(portals.map(el => el.getAttribute(idAttribute)?.trim().toLowerCase() || ''));
-      const candidate = [...ids][0];
-      if (ids.size > 1) state = 'ambiguous-thread';
-      else if (!candidate) {
-        state = 'no-thread';
-        if (placement === 'thread' && portals.length === 1 && portals[0] .hasAttribute(portalAttribute)) {
-          pending = pendingThread(nextOwner, elements);
-        }
-      } else if (!threadIdPattern.test(candidate)) state = 'unsupported-id';
-      else {
-        // A visible active row may veto a stale composer during navigation.
-        // Never use a sidebar row key or infer a missing composer ID from it.
-        const conflict = elements.some(el => {
-          const active = el.getAttribute(sidebarId)?.trim().toLowerCase();
-          return active && threadIdPattern.test(active) && active !== candidate;
-        });
-        state = conflict ? 'ambiguous-thread' : 'identified';
-        if (!conflict) id = candidate;
-      }
+    const [main, right] = columns(roots);
+    if (!right.length && panes.has(1)) {
+      panes.get(1) .dispose();
+      panes.delete(1);
+      version++;
     }
-    if (nextOwner !== owner || nextEditor !== editor || id !== reading.threadId || state !== reading.state ||
-        pending?.threadId !== reading.pending?.threadId || pending?.turnId !== reading.pending?.turnId) {
-      clear();
-      owner = nextOwner;
-      editor = nextEditor;
-      reading = { state, revision: reading.revision + 1, threadId: id, pending };
+    if (!panes.has(0)) panes.set(0, createPane(0));
+    const mainId = panes.get(0) .sync(main, elements.filter(el => el.matches(activeSelector)));
+    if (right.length) {
+      if (!panes.has(1)) panes.set(1, createPane(1));
+      // The active navigation row belongs only to the main conversation.
+      panes.get(1) .sync(right, [], mainId);
     }
-    if ((marker && marker.parentElement !== owner) || (git && !git.connected())) {
-      clear();
-      reading.revision++;
-    }
-    // Create the shell and the real quota control together, before sample()
-    // returns to the worker. A missing reading must not invent either metric.
-    if (owner && editor && !marker && suppressedRevision !== reading.revision &&
-        (state === 'identified' || state === 'no-thread')) {
-      for (const copy of owner.querySelectorAll(':scope > ' + markerSelector + ',:scope > [data-codex-powertools-git]')) {
-        copy.remove();
-      }
-      marker = document.createElement('span');
-      marker.dataset.codexPowertools = 'metrics';
-      widget = mount(marker, css, createQuota, describe, () => { refreshQuota = true; notify(); }, metricsTemplate);
-      owner.appendChild(marker);
-      widget.update(undefined, shownQuota);
-      watchControls();
-      position();
-    }
-    task?.bind(reading.threadId, reading.revision);
   }
 
   function schedule() {
     if (stopped || frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      const before = reading.revision;
+      const before = version;
       reconcile();
-      if (before !== reading.revision) notify();
-      position();
+      if (before !== version) notify();
+      for (const pane of panes.values()) pane.position();
     });
   }
   function onScroll(event       ) {
-    // Scrolling the transcript or sidebar cannot move the composer.
-    if (marker && owner && (event.target === window || event.target === document ||
-        (event.target instanceof Element && event.target.contains(owner)))) schedule();
-  }
-  // ResizeObserver runs after layout and before paint. Waiting another frame
-  // here leaves the chips at the previous width during a continuous resize.
-  // Only the fixed widgets move. Their size is not an input to this observer.
-  const controls = new ResizeObserver(() => {
-    if (stopped || !marker) return;
-    if (!owner || !editor || !visible(owner) || !visible(editor)) schedule();
-    else position();
-  });
-  function watchControls() {
-    controls.disconnect();
-    if (!owner || !editor || !marker) return;
-    controls.observe(owner);
-    controls.observe(editor);
-    for (const el of owner.querySelectorAll('button,[role=button],a,input,select,[role=menuitem]')) {
-      if (!editor.contains(el)) controls.observe(el);
-    }
-  }
-  function identityChanged(r                ) {
-    if (r.attributeName) {
-      const placement = r.attributeName === placementAttribute && r.target === owner;
-      const portal = (r.attributeName === idAttribute || r.attributeName === portalAttribute) && r.target.parentNode === owner;
-      // Rewriting the same value must not reset the metrics reader. In an
-      // A -> B -> A batch at least the second record still has a different oldValue.
-      return (placement || portal) && r.target instanceof Element && r.oldValue !== r.target.getAttribute(r.attributeName);
-    }
-    return r.target === owner && [...r.addedNodes, ...r.removedNodes].some(
-      node => node instanceof Element && node.matches(portalSelector));
-  }
-  const structural = [rootSelector, editorSelector, activeSelector].join(',');
-  const waiting = new MutationObserver(schedule);
-  const pendingStructure = '[data-turn-key],[' + turnAttribute + '],[' + sidebarId + ']';
-  function structureChanged(r                ) {
-    if (r.attributeName) {
-      if (r.attributeName === turnAttribute) return reading.state === 'no-thread';
-      if (r.attributeName === activeAttribute || r.attributeName === sidebarId) {
-        return r.target instanceof Element && (reading.pending || r.target.matches(activeSelector)) &&
-          r.oldValue !== r.target.getAttribute(r.attributeName);
-      }
-      return r.attributeName === 'data-codex-composer-root' ||
-        (r.attributeName === 'contenteditable' && owner?.contains(r.target));
-    }
-    // A detached composer/editor was already detected by the caller. Don't
-    // walk entire discarded transcripts when switching away from a long chat.
-    if (reading.state === 'no-thread' && [...r.addedNodes, ...r.removedNodes].some(node =>
-      node instanceof Element && (node.matches(pendingStructure) || !!node.querySelector(pendingStructure)))) return true;
-    const nodes = reading.state === 'ambiguous-composer' || reading.state === 'ambiguous-thread' ?
-      [...r.addedNodes, ...r.removedNodes] : [...r.addedNodes];
-    return nodes.some(node => node instanceof Element &&
-      (node.matches(structural) || !!node.querySelector(structural)));
+    const target = event.target;
+    if (target === window || target === document ||
+        (target instanceof Element && [...panes.values()].some(pane => pane.inside(target)))) schedule();
   }
   const changes = new MutationObserver(records => {
-    // Drafts also need to track native controls and clear on navigation.
-    if (!owner || !editor || (reading.state !== 'identified' && reading.state !== 'no-thread')) {
-      if (records.some(identityChanged) || records.some(structureChanged)) schedule();
-      return;
-    }
-    // Clear immediately on identity changes, even A -> B -> A in one batch.
-    if (!owner.isConnected || !owner.contains(editor) || records.some(identityChanged)) {
-      clear();
-      reading.revision++;
-      notify();
-    } else if (marker && records.some(r => r.type === 'childList' && owner .contains(r.target) && !editor .contains(r.target))) {
-      watchControls();
-    } else if (!records.some(structureChanged)) return;
-    schedule();
+    for (const pane of panes.values()) pane.changed(records);
   });
   function observeComposer() {
     changes.observe(document.documentElement, {
       subtree: true, childList: true, attributeOldValue: true,
       attributeFilter: [idAttribute, placementAttribute, portalAttribute, 'data-codex-composer-root',
-        'contenteditable', activeAttribute, sidebarId, turnAttribute],
+        'contenteditable', 'data-app-shell-focus-area', activeAttribute, sidebarId, turnAttribute],
     });
   }
-  observeComposer();
-  addEventListener('resize', schedule);
-  addEventListener('scroll', onScroll, true);
   addEventListener('pagehide', dispose, { once: true });
-  // A wake-up only. Values come from the page-scoped handle, never an event.
-  addEventListener('codex-powertools-usage-changed', notify);
-  const account = watchQuota(bindingSalt, () => {
+  let account                                                  ;
+  function resetAccount() {
     refreshQuota = false;
     for (const action of ['verify', 'usage', 'local']         ) {
       const index = trackerActions.indexOf(action);
       if (index !== -1) trackerActions.splice(index, 1);
     }
-    shownQuota = { state: 'loading' };
     tracker?.clearAccount();
-    widget?.update(shownMetrics, shownQuota);
-  }, notify);
-
-  const task = watchTask?.(notify);
+    for (const pane of panes.values()) pane.resetAccount();
+  }
+  function startEnhancements() {
+    if (!navigation?.isOpen()) observeComposer();
+    addEventListener('resize', schedule);
+    addEventListener('scroll', onScroll, true);
+    // A wake-up only. Values come from the page-scoped handle, never an event.
+    addEventListener('codex-powertools-usage-changed', notify);
+    account = watchQuota(bindingSalt, resetAccount, notify);
+  }
+  function stopEnhancements() {
+    account?.dispose();
+    account = undefined;
+    changes.disconnect();
+    waiting.disconnect();
+    removeEventListener('scroll', onScroll, true);
+    removeEventListener('resize', schedule);
+    removeEventListener('codex-powertools-usage-changed', notify);
+    releasePanes();
+  }
 
   function renew() {
     window.clearTimeout(lease);
@@ -1112,88 +1693,54 @@ return (function installBridge(leaseMs        , mount                     , plac
     stopped = true;
     navigation?.dispose();
     tracker?.dispose();
-    account.dispose();
-    task?.dispose();
+    stopEnhancements();
     waiter?.(false);
     window.clearTimeout(lease);
-    changes.disconnect();
-    waiting.disconnect();
-    removeEventListener('scroll', onScroll, true);
-    removeEventListener('resize', schedule);
     removeEventListener('pagehide', dispose);
-    removeEventListener('codex-powertools-usage-changed', notify);
     cancelAnimationFrame(frame);
-    clear();
     delete scope.__codexPowertoolsBridge;
   }
   function accountView(view           , canMirror          )            {
+    if (!account) return { state: 'loading' };
     if (view.state === 'ready' && view.fromCache) return account.local(view);
     if (!canMirror) return account.local(view);
     const projected = account.project(view);
     return projected.state === 'ready' ? { ...projected, mirrored: account.mirrored } : projected;
   }
   function present(next              )               {
-    if (stopped) return { accepted: false, visible: false };
-    if (next.quota || next.label) suppressedRevision = -1;
+    if (stopped || settingsOnly || !account) return { accepted: false, visible: false };
+    if (next.quota || next.label) findPane(next.threadId, next.revision)?.restore();
     reconcile();
-    const draft = reading.state === 'no-thread';
     // Invalidation still applies when unrelated navigation rejects this frame.
     const matches = (next.quotaEpoch ?? 0) === account.epoch && !account.checking &&
       (next.ownerRevision ?? 0) === account.ownerRevision && account.acceptGeneration(next.quotaGeneration ?? 0);
+    if (next.updateNotice !== undefined && (!next.tracker ? !navigation?.isOpen() : next.tracker.serial === serial)) {
+      const inSettings = navigation?.isOpen() && tracker?.page() === 'settings';
+      navigation?.notice(inSettings ? null : next.updateNotice,
+        version => tracker?.showUpdate(version),
+        version => { deferUpdate = version; notify(); });
+    }
     // A page reply belongs to this opening, independent of the chat behind it.
     // Never accept a late footer frame or use its quota as a fallback here.
     if (navigation?.isOpen()) {
       if (next.tracker?.serial !== serial) return { accepted: false, visible: false };
-      if (matches) {
+      if (tracker?.page() === 'settings') {
+        // Installation controls have no account dependency. Don't forward
+        // private fields when an identity change is still in progress.
+        const { settings, radar } = next.tracker;
+        tracker.update({ quota: { state: 'loading' }, settings, radar });
+      } else if (matches) {
         tracker?.remember(next.personalPreview);
         tracker?.update({ ...next.tracker, quota: accountView(next.tracker.quota, next.canMirror) });
       }
       return { accepted: true, visible: false, mirrored: matches && account.mirrored,
         cacheShown: matches && next.tracker.quota.state === 'ready' && next.tracker.quota.fromCache };
     }
-    if (next.tracker || next.revision !== reading.revision || next.threadId !== reading.threadId) {
-      return { accepted: false, visible: false };
-    }
-    if (next.publicRadar) {
-      tracker?.preload(next.publicRadar);
-    }
-    const bound = !draft && !!next.label;
-    const allowMetrics = bound || (draft && !!reading.pending && next.verifiedTurn === reading.pending.turnId);
-    shownMetrics = allowMetrics ? next.metrics : undefined;
-    if (matches) {
-      tracker?.remember(next.personalPreview);
-      shownQuota = accountView(next.quota ?? { state: 'unavailable' }, next.canMirror);
-    }
-    if (!owner || !editor || (!draft && reading.state !== 'identified')) {
-      return { accepted: !!next.publicRadar || next.quotaGeneration !== undefined, visible: false };
-    }
-    if (!allowMetrics && !next.quota) {
-      suppressedRevision = reading.revision;
-      clear();
-      return { accepted: true, visible: false };
-    }
-    if (!marker) return { accepted: false, visible: false };
-    widget?.update(shownMetrics, shownQuota);
-    if (bound && next.git) {
-      git ??= gitMount(owner, marker, css + gitCSS, action => {
-        gitAction = { ...action, seq: ++gitSeq };
-        notify();
-        return gitSeq;
-      }, overlap);
-      git.update(next.git);
-    } else if (git) {
-      git.dispose();
-      git = gitAction = undefined;
-      gitSeq++;
-    }
-    position();
-    const rect = marker.getBoundingClientRect();
-    const shown = marker.style.visibility === 'visible' && rect.width > 0 && rect.height > 0 &&
-      rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth &&
-      widget?.clickable() === true;
-    return { accepted: true, visible: shown, mirrored: account.mirrored,
-      cacheShown: matches && shownQuota.state === 'ready' && shownQuota.fromCache,
-      readings: shown && allowMetrics ? widget?.readings() : undefined };
+    const pane = !next.tracker && findPane(next.threadId, next.revision);
+    return pane ? pane.render(next, matches) : { accepted: false, visible: false };
+  }
+  function findPane(threadId               , revision        ) {
+    return [...panes.values()].find(pane => pane.matches(threadId, revision));
   }
 
   // Only remove our own marker on a new connection, never native controls.
@@ -1208,32 +1755,54 @@ return (function installBridge(leaseMs        , mount                     , plac
         // Stop collecting even the old values of conversation ID attributes.
         changes.disconnect();
         waiting.disconnect();
-        clear();
-        owner = editor = null;
-        reading = { state: 'no-composer', revision: reading.revision + 1, threadId: null };
-        task?.bind(null, reading.revision);
-      } else observeComposer();
+        releasePanes();
+      } else if (!settingsOnly) observeComposer();
       tracker?.toggle(open);
       notify();
       schedule();
     }, schedule);
     tracker = dashboardMount(navigation.root, dashboardCSS, describe, action => {
+      if (settingsOnly && action !== 'pt:check' && !action.startsWith('pt:pref:enabled:1:')) return;
       if (!trackerActions.includes(action)) trackerActions.push(action);
       notify();
-    }, overviewMount, notify);
-    if (initialRadar) tracker.preload(initialRadar);
+    }, overviewMount, notify, settingsOnly);
+    if (settingsOnly) navigation.setPaused(true);
+    else if (initialRadar) tracker.preload(initialRadar);
   }
+  if (!settingsOnly) startEnhancements();
   scope.__codexPowertoolsBridge = {
     waitForChange,
+    settingsOnly(only, view) {
+      if (stopped || !navigation || !tracker) throw new Error('Settings unavailable');
+      renew();
+      if (only !== settingsOnly) {
+        settingsOnly = only;
+        serial++;
+        trackerActions.length = 0;
+        deferUpdate = undefined;
+        refreshQuota = pendingChange = false;
+        waiter?.(false);
+        if (only) stopEnhancements();
+        else startEnhancements();
+        navigation.setPaused(only);
+      }
+      reconcile();
+      const open = navigation.isOpen();
+      const ready = tracker.setMode(only, open, view);
+      const action = only && open ? trackerActions.shift()                                  : undefined;
+      return { available: ready && navigation.settingsAvailable(), action };
+    },
     sample() {
-      if (stopped) return { state: 'no-composer', revision: reading.revision, threadId: null };
+      const empty                  = { state: 'no-composer', revision: version, threadId: null };
+      if (stopped || settingsOnly || !account) return empty;
       renew();
       pendingChange = false;
       reconcile();
       const open = !!navigation?.isOpen();
-      const sample = { ...reading,
-        ...(open ? {} : { refreshQuota, gitAction, desktopTask: reading.threadId ? task?.read() : undefined,
-          radarRevision: tracker?.revision() }),
+      const [first, ...others] = [...panes.values()].map(pane => pane.sample());
+      const sample = { ...(first ?? empty), panes: others.length ? others : undefined,
+        deferUpdate,
+        ...(open ? {} : { refreshQuota, radarRevision: tracker?.revision() }),
         radarAvailable: navigation?.available(),
         tracker: open ? { open, serial, action: trackerActions.shift(), radarRevision: tracker?.revision(),
           page: tracker?.page() ?? 'overview', usageRevision: tracker?.usageRevision(),
@@ -1241,20 +1810,19 @@ return (function installBridge(leaseMs        , mount                     , plac
         ownerRevision: account.ownerRevision, checkingOwner: account.checking,
         quotaEpoch: account.epoch, quotaOwner: account.takeOwner(), quotaSnapshot: account.take() };
       if (trackerActions.length) notify();
+      deferUpdate = undefined;
       refreshQuota = false;
-      gitAction = undefined;
       return sample;
     },
     taskStatus(threadId, revision) {
+      if (stopped) return null;
       reconcile();
-      return !stopped && !navigation?.isOpen() && reading.threadId === threadId && reading.revision === revision ?
-        task?.read() ?? null : null;
+      return findPane(threadId, revision)?.taskStatus() ?? null;
     },
     validGit(threadId, revision, seq, taskEpoch, historyVerified) {
-      const status = this.taskStatus(threadId, revision);
-      return !stopped && !navigation?.isOpen() && !!git && seq === gitSeq && reading.threadId === threadId && reading.revision === revision &&
-        git.active(taskEpoch !== undefined) && (taskEpoch === undefined || (status?.epoch === taskEpoch &&
-          (status.task === 'idle' || (historyVerified === true && status.task === 'unknown' && status.historyTurn !== undefined))));
+      if (stopped) return false;
+      reconcile();
+      return findPane(threadId, revision)?.validGit(seq, taskEpoch, historyVerified) ?? false;
     },
     present,
     dispose,
@@ -2971,14 +3539,14 @@ return (function installBridge(leaseMs        , mount                     , plac
 
   // The host is a body sibling of the app, so it does not inherit tokens
   // scoped to the active pane. Ignore hidden copies of the shell.
-  function syncTheme(pane             ) {
+  function paneTheme(pane             ) {
     const css = getComputedStyle(pane);
     function color(name        ) {
       const value = css.getPropertyValue(name).trim();
       return value && value !== 'transparent' && CSS.supports('color', value) ? value : '';
     }
     const surface = color('--color-surface') || color('--app-color-background-surface');
-    const card = color('--color-surface-card') || color('--app-color-background-card');
+    const cardColor = color('--color-surface-card') || color('--app-color-background-card');
     const marker = pane.closest('.dark,.light,[data-theme=dark],[data-theme=light]');
     let dark = marker ? marker.matches('.dark,[data-theme=dark]') :
       css.colorScheme === 'dark' ? true : css.colorScheme === 'light' ? false : undefined;
@@ -2995,9 +3563,13 @@ return (function installBridge(leaseMs        , mount                     , plac
     }
     dark ??= matchMedia('(prefers-color-scheme:dark)').matches;
     backing ||= dark ? '#181818' : '#fff';
+    return { css, surface, cardColor, dark, backing };
+  }
+  function syncTheme(pane             ) {
+    const { surface, cardColor, dark, backing } = paneTheme(pane);
     host.style.backgroundColor = backing;
     root.style.setProperty('--pt-surface', surface || backing);
-    root.style.setProperty('--pt-card', card);
+    root.style.setProperty('--pt-card', cardColor);
     root.classList.toggle('dark', dark);
   }
 
@@ -3108,6 +3680,10 @@ return (function installBridge(leaseMs        , mount                     , plac
     event.stopPropagation();
     if (stopped || !event.isTrusted || composing) return;
     if (active) return close();
+    openPage(event);
+  }
+
+  function openPage(event            ) {
     if (findMore()?.row.nextElementSibling !== button) return;
     const pane = mainPane();
     if (!pane || pane.inert) return;
@@ -3122,9 +3698,11 @@ return (function installBridge(leaseMs        , mount                     , plac
     host.style.display = 'block';
     onToggle(true);
     // 鼠标打开时聚焦页面容器，避免把选中的标签绘制成键盘焦点。
-    const selectedTab = event.detail === 0 ? root.querySelector             ('[role=tab][aria-selected=true]') : null;
+    const selectedTab = event.detail === 0 ? root.querySelector             (
+      '[role=tablist]:not([hidden]) [role=tab][aria-selected=true]') : null;
     (selectedTab ?? root).focus({ preventScroll: true });
     resize.observe(pane);
+    return true;
   }
 
   const controller = new AbortController();
@@ -3137,6 +3715,154 @@ return (function installBridge(leaseMs        , mount                     , plac
       if (!el.closest('[inert],[data-state=closed]') && visible(el)) return true;
     }
     return false;
+  }
+  // A public release notice lives outside the hidden dashboard. It never
+  // takes focus from the editor, and it cannot initiate a download.
+  let card                         ;
+  let shown = '', handled = '';
+  const noticeGap = 18;
+  const noticeTargets = new Set             ();
+  const noticeResize = new ResizeObserver(positionNotice);
+  function removeNotice() {
+    noticeResize.disconnect();
+    noticeTargets.clear();
+    card?.remove();
+    card = undefined;
+    shown = '';
+  }
+  function positionNotice() {
+    if (!card) return;
+    // The notice belongs to the viewport. Include the other side of a split,
+    // but ignore composers covered by the dashboard.
+    const boxes = [...noticeTargets].filter(el => !el.closest('[inert]') && visible(el))
+      .map(el => el.getBoundingClientRect()).sort((a, b) => b.bottom - a.bottom);
+    const right = innerWidth - noticeGap;
+    // Use the gutter when there's room for a readable card. Measure the
+    // wrapped text at that width without observing our own size changes.
+    let width = Math.min(332, right - noticeGap);
+    for (const box of boxes) {
+      const beside = Math.floor(right - box.right - noticeGap);
+      if (beside >= 300) width = Math.min(width, beside);
+    }
+    card.style.width = width + 'px';
+    const height = card.getBoundingClientRect().height;
+    let bottom = innerHeight - noticeGap;
+    // Work upward from the composer to the Git toolbar floating above it.
+    for (const box of boxes) {
+      if (box.right <= right - width - noticeGap || box.top >= bottom + noticeGap ||
+          box.bottom <= bottom - height - noticeGap) continue;
+      bottom = box.top - noticeGap;
+    }
+    card.style.bottom = innerHeight - bottom + 'px';
+    card.style.visibility = bottom - height >= noticeGap ? 'visible' : 'hidden';
+  }
+  function syncNotice() {
+    const pane = active ?? mainPane();
+    if (!card || !pane || !card.isConnected || !button.isConnected) return removeNotice();
+    const { css, dark, backing } = paneTheme(pane);
+    card.toggleAttribute('data-dark', dark);
+    card.style.fontFamily = getComputedStyle(button).fontFamily;
+    card.style.setProperty('--pt-backing', backing);
+    // The notification is a body sibling. Mirror only the theme properties
+    // it needs from the active Codex surface, including per-window overrides.
+    for (const name of ['--color-surface-elevated', '--color-surface-card', '--app-color-background-elevated-primary-opaque',
+      '--color-text-primary', '--color-text-secondary', '--app-color-border', '--shadow-popover-overlay',
+      '--color-background-primary-solid', '--color-background-primary-solid-hover', '--color-text-primary-solid',
+      '--color-background-secondary-ghost-hover', '--radius-button-action', '--radius-2xl', '--text-sm', '--text-base']) {
+      card.style.setProperty(name, css.getPropertyValue(name).trim());
+    }
+    const targets = [...document.querySelectorAll             ('[data-codex-composer-root],[data-codex-powertools-git]')];
+    for (const el of noticeTargets) if (!targets.includes(el)) {
+      noticeResize.unobserve(el);
+      noticeTargets.delete(el);
+    }
+    for (const el of targets) if (!noticeTargets.has(el)) {
+      noticeTargets.add(el);
+      noticeResize.observe(el);
+    }
+    positionNotice();
+  }
+  function notice(item                     , review                           , later                           ) {
+    if (!item || stopped || !button.isConnected || !document.hasFocus() || nativePopupOpen()) return removeNotice();
+    const key = item.channel + '/' + item.version;
+    if (handled === key) return removeNotice();
+    if (!card || shown !== key) {
+      removeNotice();
+      card = document.createElement('div');
+      shown = key;
+      card.dataset.codexPowertoolsUpdate = '';
+      card.style.cssText = 'position:fixed;right:' + noticeGap + 'px;' +
+        'overflow:auto;z-index:39;isolation:isolate;-webkit-app-region:no-drag';
+      const content = card.attachShadow({ mode: 'open' });
+      const style = document.createElement('style');
+      style.textContent = `
+        :host{color-scheme:light;--ink:var(--color-text-primary,light-dark(#181818,#f5f5f5));
+          --paper:var(--app-color-background-elevated-primary-opaque,var(--color-surface-elevated,var(--color-surface-card,light-dark(#fff,#2b2b2b))));
+          border-radius:var(--radius-2xl,16px);background:var(--pt-backing);color:var(--ink);text-align:left;
+          box-shadow:var(--shadow-popover-overlay,0 2px 6px #0000000a,0 8px 24px light-dark(#00000014,#0004))}
+        :host([data-dark]){color-scheme:dark}
+        section{display:grid;grid-template-columns:18px minmax(0,1fr) 22px;gap:4px 10px;border-radius:inherit;
+          border:1px solid var(--app-color-border,light-dark(#00000017,#ffffff20));background:var(--paper);
+          padding:15px 15px 12px;color:inherit;font-size:var(--text-sm,13px);line-height:1.5;overflow-wrap:anywhere}
+        section>svg{align-self:start;margin-top:2px}
+        strong{font-size:var(--text-base,14px);font-weight:600;line-height:1.5}
+        p{grid-column:2/-1;margin:0;color:var(--color-text-secondary,light-dark(#656565,#b5b5b5));text-wrap:pretty}
+        footer{grid-column:1/-1;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;margin-top:9px}
+        button{font:inherit;font-weight:500;color:inherit;background:transparent;cursor:pointer;border:0;
+          border-radius:var(--radius-button-action,10px);min-height:30px;padding:5px 12px}
+        button:hover{background:var(--color-background-secondary-ghost-hover,light-dark(#0001,#fff1))}
+        .dismiss{display:grid;place-items:center;align-self:start;justify-self:end;width:28px;height:28px;
+          min-height:0;padding:0;margin:-4px -6px -3px 0;color:var(--color-text-secondary,light-dark(#656565,#b5b5b5))}
+        .dismiss:hover{color:var(--ink)}
+        footer button:last-child{background:var(--color-background-primary-solid,var(--ink));color:var(--color-text-primary-solid,light-dark(white,#181818))}
+        footer button:last-child:hover{background:var(--color-background-primary-solid-hover,light-dark(#333,#ddd))}
+        button:active{opacity:.8}button:focus-visible{outline:2px solid Highlight;outline-offset:2px}`;
+      const box = document.createElement('section');
+      box.setAttribute('aria-label', 'Powertools 更新');
+      const title = document.createElement('strong');
+      title.setAttribute('role', 'status');
+      title.textContent = 'Powertools ' + (item.channel === 'main' ? '正式版' : '测试版') + ' v' + item.version + ' 可用';
+      const detail = document.createElement('p');
+      detail.textContent = item.source ? '安装发行包后会暂停源码热更新。' : '可在设置中查看更新说明，确认后再安装。';
+      const makeAction = (kind                                ) => {
+        const action = document.createElement('button');
+        action.type = 'button';
+        action.onmousedown = event => event.preventDefault();
+        action.onclick = event => {
+          event.stopPropagation();
+          if (!event.isTrusted || stopped || composing || shown !== key) return;
+          if (kind === 'review' && !active && !openPage(event)) return;
+          handled = key;
+          removeNotice();
+          if (kind === 'review') review(item.version);
+          if (kind === 'later') later(item.version);
+        };
+        return action;
+      };
+      const dismiss = makeAction('dismiss');
+      dismiss.className = 'dismiss';
+      dismiss.title = '关闭更新提示';
+      dismiss.setAttribute('aria-label', dismiss.title);
+      const cross = svg.cloneNode(false)                 ;
+      cross.style.width = cross.style.height = '16px';
+      cross.style.strokeLinecap = 'round';
+      const lines = document.createElementNS(svg.namespaceURI, 'path');
+      lines.setAttribute('d', 'M5 5l14 14M19 5 5 19');
+      cross.append(lines);
+      dismiss.append(cross);
+      const actions = document.createElement('footer');
+      const defer = makeAction('later');
+      defer.textContent = '稍后';
+      const update = makeAction('review');
+      update.textContent = '现在更新';
+      actions.append(defer, update);
+      const mark = svg.cloneNode(true)                 ;
+      mark.style.width = mark.style.height = '18px';
+      box.append(mark, title, dismiss, detail, actions);
+      content.append(style, box);
+      document.body.append(card);
+    }
+    syncNotice();
   }
   button.addEventListener('mousedown', e => e.preventDefault(), { signal });
   button.addEventListener('click', toggle, { signal });
@@ -3152,7 +3878,8 @@ return (function installBridge(leaseMs        , mount                     , plac
   addEventListener('keydown', e => {
     if (!active || !e.isTrusted || e.key !== 'Escape' || composing || e.isComposing) return;
     if (e.defaultPrevented || (e.target instanceof Element && e.target.closest(rightArea)) ||
-        root.querySelector('select:open') || nativePopupOpen()) return;
+        root.querySelector('select:open,[role=combobox][aria-expanded=true],.pt-confirm:not([hidden])') ||
+        nativePopupOpen()) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     close();
@@ -3178,6 +3905,11 @@ return (function installBridge(leaseMs        , mount                     , plac
   const changes = new MutationObserver(records => {
     if (stopped) return;
     if (!host.isConnected || (active && !active.isConnected)) return schedule();
+    // A fixed Git bar can move or hide without changing size. Reposition
+    // only the notice here, as a full reconciliation also moves the bar.
+    if (card && records.some(r => r.attributeName && r.target instanceof HTMLElement && noticeTargets.has(r.target))) {
+      positionNotice();
+    }
     for (const record of records) {
       const el = record.target instanceof Element ? record.target : record.target.parentElement;
       if (!el || el === host || button.contains(el) ||
@@ -3217,6 +3949,7 @@ return (function installBridge(leaseMs        , mount                     , plac
       align(match.more);
       if (match.row.nextElementSibling !== button) match.row.after(button);
     }
+    if (card) syncNotice();
     if (!active) return;
     // A missing/zero-width anchor during layout is not a close request.
     // Keep the same shadow tree, scroll position, tab and request serial.
@@ -3233,6 +3966,7 @@ return (function installBridge(leaseMs        , mount                     , plac
     if (stopped) return;
     stopped = true;
     controller.abort();
+    removeNotice();
     changes.disconnect();
     resize.disconnect();
     close();
@@ -3240,33 +3974,44 @@ return (function installBridge(leaseMs        , mount                     , plac
     host.remove();
     style.remove();
   }
-  return { root, reconcile, isOpen: () => !!active, available: () => button.isConnected, close, dispose };
+  return { root, reconcile, isOpen: () => !!active, available: () => button.isConnected, close, notice, dispose,
+    settingsAvailable() {
+      if (active) return active.isConnected && visible(host);
+      const pane = mainPane();
+      return !!pane && !pane.inert && button.isConnected && visible(button, true);
+    },
+    setPaused(paused         ) {
+      if (paused) removeNotice();
+      button.lastChild .textContent = paused ? 'Powertools · 已暂停' : 'Powertools';
+    },
+  };
 },function mountDashboard(root             , css        , describe                      ,
     dispatch                                   , overviewMount                      ,
-    changed            ) {
+    changed            , settingsOnly = false) {
   const { el, box } = createDom();
   const controls = dashboardControls();
-  const { icon, button, roundButton, dial } = controls;
-  const radar = mountRadar(describe, dispatch, controls);
-  const { sync } = radar;
+  const { icon, button } = controls;
+  let radar = settingsOnly ? undefined : mountRadar(describe, dispatch, controls);
   let timer                    ;
   let quota            = { state: 'loading' };
+  const pages = ['overview', 'radar', 'settings']         ;
   let page                       = 'overview';
+  let requestedVersion                    ;
   let overview                                              ;
   let usageRevision                    ;
   let localRevision                    , supportsLocal = false;
-  const reload = roundButton('刷新本机统计', () => overview?.reload());
   const tabs = box('pill tabs');
   tabs.setAttribute('role', 'tablist');
   tabs.setAttribute('aria-label', 'Powertools 视图');
   const toolbar = box('toolbar', box('brand', box('tile', icon('logo')), 'Powertools'),
-    box('controls', tabs, reload, sync));
+    box('controls', tabs));
   const overviewPane = box('overview');
-  const radarPane = radar.pane;
-  const scroll = box('scroll', box('content', overviewPane, radarPane));
-  const views = { overview: overviewPane, radar: radarPane };
-  for (const key of ['overview', 'radar']         ) {
-    const tab = button(key === 'overview' ? '概览' : '重置雷达', '', () => switchPage(key));
+  const radarPane = radar?.pane ?? box('radar');
+  const settings = mountSettings(dispatch, controls);
+  const scroll = box('scroll', box('content', overviewPane, radarPane, settings.pane));
+  const views = { overview: overviewPane, radar: radarPane, settings: settings.pane };
+  for (const key of pages) {
+    const tab = button(({overview:'概览',radar:'重置雷达',settings:'设置'})[key], '', () => switchPage(key));
     const pane = views[key];
     pane.id = 'pt-' + key;
     tab.id = pane.id + '-tab';
@@ -3277,64 +4022,111 @@ return (function installBridge(leaseMs        , mount                     , plac
     tabs.append(tab);
   }
   tabs.onkeydown = event => {
-    if (!event.isTrusted || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    if (settingsOnly || !event.isTrusted || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    const first = event.key === 'Home' || (event.key !== 'End' && page === 'radar');
-    switchPage(first ? 'overview' : 'radar');
+    const offset = event.key === 'ArrowLeft' ? -1 : 1;
+    switchPage(event.key === 'Home' ? 'overview' : event.key === 'End' ? 'settings' :
+      pages[(pages.indexOf(page)+offset+pages.length)%pages.length] );
     tabs.querySelector             ('[aria-selected=true]')?.focus();
   };
   function switchPage(next             , opening = false) {
-    if (!opening && page === next) return;
+    if ((settingsOnly && next !== 'settings') || (!opening && page === next)) return;
     page = next;
     root.dataset.page = page;
-    overviewPane.hidden = reload.hidden = page !== 'overview';
-    radarPane.hidden = sync.hidden = page !== 'radar';
+    overviewPane.hidden = page !== 'overview';
+    views.radar.hidden = page !== 'radar';
+    settings.pane.hidden = page !== 'settings';
+    if (page !== 'settings') {
+      requestedVersion = undefined;
+      settings.clear();
+    }
     for (const tab of tabs.querySelectorAll('button')) {
       const active = tab.getAttribute('aria-controls') === views[page].id;
       tab.setAttribute('aria-selected', String(active));
       tab.tabIndex = active ? 0 : -1;
     }
-    if (page === 'radar') radar.show();
+    if (page === 'radar') radar?.show();
     if (page === 'overview') overview?.update(quota);
     tick();
     scroll.scrollTop = 0;
     if (!opening) changed();
   }
   root.append(el('style', '', css), box('head', toolbar), scroll);
+  tabs.hidden = settingsOnly;
 
   function tick() {
     if (page === 'overview') overview?.tick(new Date());
-    else radar.tick();
+    else if (page === 'radar') radar?.tick();
   }
   function clearAccount() {
-    radar.clearAccount(timer != null);
+    radar?.clearAccount(timer != null);
     quota = { state: 'loading' };
     usageRevision = localRevision = undefined;
     overview?.update(quota, { state: 'identity' }, supportsLocal ? { state: 'identity' } : undefined);
   }
-  function toggle(open         ) {
+  function toggle(open         , keepSettings = false) {
     window.clearInterval(timer);
     timer = undefined;
     quota = { state: 'loading' };
     if (!open) {
+      requestedVersion = undefined;
+      if (!keepSettings && !settingsOnly) settings.clear();
       overview = undefined;
       overviewPane.replaceChildren();
       usageRevision = localRevision = undefined;
-      radar.close();
+      radar?.close();
       return;
     }
-    radar.open();
-    overview = overviewMount(overviewPane, dial, dispatch, reload);
-    switchPage('overview', true);
+    if (settingsOnly) {
+      switchPage('settings', true);
+      return;
+    }
+    radar?.open();
+    overview = overviewMount(overviewPane, controls, dispatch);
+    if (!keepSettings) switchPage('overview', true);
     timer = window.setInterval(tick, 1000);
   }
+  function setMode(only         , open         , view                  ) {
+    if (only !== settingsOnly) {
+      // Keep the settings node, its scrolling container and the user's current
+      // navigation intact. Retire all data-bearing panels, including a closed
+      // radar's cached personal preview and a hidden overview.
+      toggle(false, true);
+      supportsLocal = false;
+      settingsOnly = only;
+      tabs.hidden = only;
+      radar = only ? undefined : mountRadar(describe, dispatch, controls);
+      const next = radar?.pane ?? box('radar');
+      next.id = 'pt-radar';
+      next.hidden = true;
+      next.setAttribute('role', 'tabpanel');
+      next.setAttribute('aria-labelledby', 'pt-radar-tab');
+      views.radar.replaceWith(next);
+      views.radar = next;
+      if (page !== 'settings') switchPage('settings', true);
+      if (open && !only) toggle(true, true);
+    }
+    if (only || open) settings.update(view);
+    const control = settings.pane.querySelector                   ('#pt-enabled[role=switch]');
+    return !!control && !control.disabled && control.getAttribute('aria-checked') === String(!only);
+  }
   function preload(next           ) {
-    radar.preload(next, timer != null && page === 'radar');
+    radar?.preload(next, timer != null && page === 'radar');
     if (timer != null) tick();
   }
   function update(view               ) {
     if (timer == null) return;
-    radar.update(view);
+    if (page === 'settings') {
+      settings.update(view.settings);
+      // Resolve a notification against the *current* offer in settings.
+      // If it changed while opening the page, show settings without asking.
+      if (requestedVersion && view.settings) {
+        const offer = view.settings.available;
+        if (offer?.version === requestedVersion && !view.settings.deferred) settings.requestInstall(offer.token);
+        requestedVersion = undefined;
+      }
+    }
+    radar?.update(view);
     quota = view.quota;
     let usage                       , local                       ;
     if (view.local && (view.localRevision === undefined || localRevision === undefined || view.localRevision > localRevision)) {
@@ -3346,17 +4138,23 @@ return (function installBridge(leaseMs        , mount                     , plac
       usageRevision = view.usageRevision;
       usage = view.usage;
     }
-    if (usage || local || page === 'overview') overview?.update(quota, usage, local);
+    if (usage || local || page === 'overview') overview?.update(quota, usage, local, view.overviewRefreshing);
     if (view.radar) preload(view.radar);
     else tick();
   }
-  return { update, toggle, clearAccount, remember: radar.remember, preload, revision: radar.revision,
+  return { update, toggle, setMode, clearAccount, remember: (next                  ) => radar?.remember(next),
+    preload, revision: () => radar?.revision(),
+    showUpdate(version        ) {
+      requestedVersion = version;
+      switchPage('settings');
+    },
     page: () => page,
     usageRevision: () => usageRevision, localRevision: () => localRevision,
     dispose() { window.clearInterval(timer); root.replaceChildren(); } };
-},":host([hidden]),[hidden]{display:none!important}\n[data-pt-root]{\n  color-scheme:light;--paper:var(--pt-card,#fff);\n  --pale:#f7f8fa;--empty:#eff0f2;--blue:#216ed5;\n  --forest:#0d6637;--fern:#147641;--mint:#e7f3eb;--gold:#d89221;\n  --grey:#505e56;--fir:#0e1913;--moss:rgba(13,102,55,.13);\n  --shadow:0 1px 0 #ffffffec inset,0 1px 2px #0c18120a,0 8px 22px -12px #0c181214;\n  --face:\"Segoe UI Variable\",\"Segoe UI\",\"Microsoft YaHei UI\",\"PingFang SC\",system-ui,sans-serif;\n}\n[data-pt-root].dark{\n  color-scheme:dark;--paper:var(--pt-card,#212326);\n  --pale:#272a2e;--empty:#32363c;--blue:#78b4ff;\n  --forest:#83dca6;--fern:#51b47b;--mint:#233e30;--gold:#eda846;\n  --grey:#a8b8b0;--fir:#f1f7f4;--moss:rgba(71,173,113,.16);\n  --shadow:0 1px 2px #0002,0 8px 22px -12px #0003;\n}\n[data-pt-root][data-page=overview]{\n --fir:#101d30;--grey:#516176;--forest:#145fb8;--fern:var(--blue);--mint:#e7f1ff;\n --moss:rgba(36,117,220,.125);--empty:#eef1f5;--pale:#f2f5f9;\n --shadow:0 1px 0 #ffffffed inset,0 1px 2px #122a4c09,0 8px 22px -12px #122a4c16;\n}\n[data-pt-root].dark[data-page=overview]{\n --fir:#f0f5ff;--grey:#b2c0d3;--forest:#83bfff;--mint:#243a53;--moss:rgba(61,140,246,.17);\n --empty:#303741;--pale:#252b34;--shadow:0 1px 2px #0002,0 8px 22px -12px #0003;\n}\n[data-pt-root] {\n  --ink:var(--fir);--muted:var(--grey);--line:color-mix(in srgb,var(--ink) 10%,transparent);--subtle:var(--line);\n  --glow:var(--moss);--edge:var(--line);--fill:var(--pale);--auto:var(--fern);--banked:var(--gold);--accent:var(--forest);\n  --red:#bf3445;--warning:#995510;--unknown:#9a829d;--future:color-mix(in srgb,var(--empty) 32%,transparent);\n  container:tracker / inline-size;isolation:isolate;font:400 14px/1.5 var(--face);\n  font-variant-numeric:tabular-nums;letter-spacing:normal;text-align:left;\n  display:flex;flex-direction:column;background-color:var(--pt-surface);color:var(--ink);outline:none;overflow:hidden;\n  -webkit-app-region:no-drag;user-select:text;cursor:default;\n}\n[data-pt-root].dark{--red:#ff929b;--warning:#ffc27a;--unknown:#ceafcf}\n*{box-sizing:border-box;min-width:0}\nh1,h2,p{margin:0}\nh1{font-size:25px;line-height:1.3;letter-spacing:-.7px}\nh2{font-size:16px;line-height:1.4;letter-spacing:-.25px}\nh1,h2,b,strong,.brand{font-weight:600}\nsvg{flex:none}\nbutton,a,summary{font:inherit;cursor:pointer;outline-offset:3px;color:inherit}\nbutton,a{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;white-space:nowrap}\nbutton{border:0;background:none;border-radius:8px;padding:6px 10px;line-height:18px;user-select:none}\nbutton:hover:not(:disabled){background:var(--fill);color:var(--ink)}\nbutton:disabled{opacity:.52;cursor:default}\nbutton:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--blue);outline-offset:1px}\nbutton:focus:not(:focus-visible){outline:none}\na,.more{color:var(--blue);text-decoration:none}\na{gap:2px}\na:hover{text-decoration:underline}\na svg{width:13px;height:13px}\n.flat{color:var(--muted)}\n.border{border:1px solid var(--line);padding:6px 12px;background:var(--paper)}\n@media (prefers-reduced-motion:no-preference){\n  @keyframes radar-sync{to{transform:rotate(1turn)}}\n  .border[aria-busy=true] svg{animation:radar-sync 1.2s linear infinite}\n}\n.toolbar,.brand,.controls,.row,.signal,.sources,.account-title,.profile,.pair,.year,.legend,.meta,.note,.dialbox,.filters{\n  display:flex;align-items:center;gap:10px\n}\n.row,.signal{flex-wrap:wrap}\n.head{flex:none;padding:24px 36px 14px}\n.toolbar,.content{width:100%;max-width:1088px;margin-inline:auto}\n.controls,.pair b{margin-left:auto}\n.brand{font-size:22px;line-height:1.3;letter-spacing:-.65px}\n.tile{width:29px;height:29px;display:grid;place-items:center;color:var(--accent);background:var(--mint);border-radius:8px}\n.tile svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}\n.brand .tile{width:34px;height:34px;border-radius:9px}\n.brand svg{width:19px;height:19px}\n.pill{--pill-gap:2px;--pill-selection-shadow:0 1px 4px #10244818;--pill-motion:180ms cubic-bezier(.22,.61,.36,1);\n  display:inline-flex;align-items:center;\n  border-radius:50px;background:var(--fill);border:1px solid var(--line);padding:2px;gap:var(--pill-gap)}\n.pill button{height:27px;padding:0 11px;font-size:13px;border-radius:50px}\n.pill button:hover:not(:disabled){background:var(--line)}\n.pill button:is([aria-pressed=true],[aria-selected=true]){background:var(--paper);color:var(--accent);font-weight:500;box-shadow:var(--pill-selection-shadow)}\n.tabs button{height:29px;padding-inline:15px;font-size:14px}\n@supports (anchor-scope:--overview-tab) and (left:anchor(--overview-tab left)){\n  .tabs{position:relative;isolation:isolate;anchor-scope:--overview-tab,--radar-tab}\n  .tabs button:first-child{anchor-name:--overview-tab}\n  .tabs button:last-child{anchor-name:--radar-tab}\n  /* 两个标签宽度不同，底片的左右边缘分别对齐目标按钮。 */\n  .tabs::after{content:\"\";position:absolute;inset-block:2px;z-index:-1;pointer-events:none;\n    border-radius:inherit;background:var(--paper);box-shadow:var(--pill-selection-shadow);\n    left:anchor(--overview-tab left);right:anchor(--overview-tab right)}\n  .tabs:has(>button:last-child[aria-selected=true])::after{\n    left:anchor(--radar-tab left);right:anchor(--radar-tab right)\n  }\n  .pill.tabs button[aria-selected=true]{background:transparent;box-shadow:none}\n  @media (prefers-reduced-motion:no-preference){\n    .tabs::after{transition:left var(--pill-motion),right var(--pill-motion)}\n  }\n}\n.round{border-radius:50%;width:31px;height:31px;color:var(--muted);padding:0;background:none}\n.scroll{flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:9px 36px 44px}\n.overview,.radar,.stats,.metrics{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}\n.card{padding:23px 26px;background:var(--paper);border-radius:16px;border:1px solid var(--line);box-shadow:var(--shadow)}\n.card h2{font:600 17px/1.35 \"Source Serif 4\",\"Noto Serif SC\",\"Songti SC\",SimSun,serif;letter-spacing:-.17px}\n.fill,.windows{flex:1}\n.stamp,.note,.legend,.post,.info,.window span,.windows,.sources,.record,.evidence,.muted,.detail,.day-readout{color:var(--muted);font-size:12.5px}\n.stamp{font-size:12px}\n.window b,.pair b,.record span:first-child,.meta b{color:var(--ink)}\n.warning{color:var(--warning);font-size:13px}\n.banner{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px 32px;position:relative;isolation:isolate;overflow:hidden;\n  border-radius:20px;padding:20px 28px;min-height:240px;align-items:center;\n  background:radial-gradient(480px at 80% 42%,var(--moss),transparent 72%),radial-gradient(52% 92% at 84% 50%,var(--moss),transparent 74%),radial-gradient(44% 89% at 0% 0%,var(--mint),transparent 78%),var(--paper);\n  box-shadow:var(--shadow),0 34px 46px -38px var(--moss)}\n.banner:before{content:\"\";position:absolute;inset:0;z-index:-1;background-image:linear-gradient(90deg,var(--forest) 1px,transparent 1px),linear-gradient(var(--forest) 1px,transparent 1px);background-size:28px 28px;mask-image:radial-gradient(ellipse 51% 85% at 86% 50%,#000,transparent);opacity:.07}\n.signal{color:var(--grey);font-size:12px;display:flex;align-items:center;gap:7px}\n.signal:before{background:var(--fern);box-shadow:0 0 0 3px var(--moss)}\n.banner h2{font-family:var(--face);font-size:clamp(28px,3.65cqw,36px);line-height:1.13;font-weight:650;letter-spacing:-.04em;margin:9px 0 7px}\n.banner h2 span{color:var(--forest)}\n.hero:has(.intro h2:last-child){min-height:0}\n.hero .intro h2:last-child{margin-bottom:0}\n.banner p{overflow-wrap:anywhere;max-width:570px;font-size:13px;color:var(--grey);line-height:1.65}\n.signal:before{content:\"\";width:6px;height:6px;border-radius:50%}\n.signal .stamp:not(:empty):before{content:\"· \";margin-right:2px}\n.pending .signal{color:var(--warning)}\n.pending .signal:before{background:var(--banked)}\n.dialbox{grid-row:1/3;grid-column:2;padding:0 0 0 32px;gap:26px;align-self:stretch;border-left:1px solid var(--edge)}\n.timer{font-size:clamp(28px,3.85cqw,44px);font-weight:650;line-height:1.15;letter-spacing:-.04em;margin:4px 0 8px;white-space:nowrap}\n.timer small{font-size:.36em;margin:0 10px 0 3px;font-weight:500;letter-spacing:0}\n.dial{width:124px;text-align:center;font-size:12px;color:var(--grey)}\n.dial svg{width:100%;margin-bottom:-6px}\n.dial text{font:600 19px var(--face);fill:var(--ink)}\n.dialbox{color:var(--muted);font-size:12px}\n.dial-time p{font-size:12px}\n.timer{color:var(--ink)}\n.timer small{color:var(--muted)}\n.timer small:last-child{margin-right:0}\n.dial{flex:none}\n.dial svg{display:block}\n.cycle{min-height:212px;gap:6px 24px}\n.cycle .timer{font-size:clamp(28px,3.45cqw,42px)}\n.filters{gap:8px;flex-wrap:wrap}\n.field{display:flex;position:relative;align-items:center}\n.field select{font:inherit;font-size:13px;color:inherit;appearance:none;border-radius:40px;border:1px solid var(--line);\n  height:37px;padding:0 32px 0 12px;background:color-mix(in srgb,var(--paper) 88%,transparent);max-width:100%;cursor:pointer}\n.field select:disabled{padding-right:14px;color:var(--muted);cursor:help;background:color-mix(in srgb,var(--fill) 68%,transparent)}\n.field select:enabled:hover{border-color:color-mix(in srgb,var(--blue) 40%,var(--line));background:var(--paper)}\n.field select:focus-visible{outline:2px solid var(--blue)}\n.field:has(select:enabled):after{content:\"\";position:absolute;right:14px;width:6px;height:6px;transform:rotate(45deg);\n  margin-top:-3px;border-right:1.5px solid;border-bottom:1.5px solid;pointer-events:none}\n@supports (appearance:base-select){\n  .field select:enabled,.field select::picker(select){appearance:base-select}\n  .field select:enabled{width:178px;align-items:center;white-space:nowrap}\n  .field select::picker-icon{display:none}\n  .field select:open{outline:none;border-color:var(--blue);background:var(--paper);box-shadow:0 0 0 3px var(--glow)}\n  .field:has(select:open):after{transform:rotate(225deg);margin-top:3px;color:var(--accent)}\n  .field select::picker(select){\n    margin-block:6px;padding:5px;min-width:max(178px,anchor-size(width));border:1px solid var(--line);\n    border-radius:14px;background:var(--paper);color:var(--ink);font:400 13px/1.5 var(--face);\n    box-shadow:var(--shadow),0 10px 28px -8px light-dark(#122a4c38,#0009);scrollbar-width:thin\n  }\n  .field option{padding:7px 10px;border-radius:9px;gap:12px;cursor:pointer}\n  .field option:hover,.field option:focus-visible{background:var(--fill)}\n  .field option:checked{background:var(--mint);color:var(--accent);font-weight:600}\n  .field option:focus-visible{outline:1px solid var(--blue);outline-offset:-1px}\n  .field option::checkmark{order:1;margin-left:auto;color:var(--accent)}\n}\n.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}\n.metric{display:flex;flex-direction:column;padding:16px 20px;gap:7px;color:var(--muted);font-size:13px}\n.value{display:flex;align-items:baseline;gap:6px;line-height:1.15;font-size:14px;margin-bottom:2px}\n.value strong,.metric .value{font-size:34px;font-weight:600;letter-spacing:-.04em;color:var(--ink)}\n.detail{margin-top:auto}\n.local .metric{background:linear-gradient(155deg,color-mix(in srgb,var(--blue) 5%,var(--paper)),var(--paper) 70%)}\n.local .metric .value{overflow-wrap:anywhere;font-size:clamp(23px,3.45cqw,34px)}\n.local .detail{margin-top:0;line-height:1.65}\n.local .detail .done{color:var(--done)}\n.local .detail .failed{color:var(--red)}\n.local .detail .unpriced,.local .detail .low-hit{color:var(--warning)}\n.local .detail .done,.local .detail .low-hit{font-weight:600}\n.request-counts{display:flex;flex-wrap:wrap;gap:0 14px}\n.request-counts span:first-child:before,.request-counts .failed:before{\n  content:\"\";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin:0 6px 1px 0}\n@container tracker (min-width:651px){\n  .local .metric .spark{margin-top:auto}\n}\n.local-scope{display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between;color:var(--muted);font-size:12px;margin-top:-6px}\n.local-scope .warning{flex-basis:100%}\n.local-scope span:last-child{margin-left:auto}\n.spark{width:100%;height:34px;color:var(--blue);overflow:visible}\n.spark polygon{fill:currentColor;opacity:.08}\n.spark polyline{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}\n.health p,.heat-body{margin-top:14px}\n.shortcut{color:var(--accent);background:var(--mint);margin-top:10px;border-radius:16px;font-size:12px;padding:5px 12px}\n.daily-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(55px,1fr));gap:5px}\n.daily-grid .day-cell{font-size:11px;padding:6px 3px;background:var(--empty);border-radius:6px}\n.day-cell.missing{background:repeating-linear-gradient(135deg,var(--line) 0 2px,transparent 2px 4px)}\n.day-cell[data-level=\"1\"]{background:#cce7ff;color:#14243d}\n.day-cell[data-level=\"2\"]{background:#65b5ff;color:#10213b}\n.day-cell[data-level=\"3\"]{background:#176acc;color:white}\n.day-cell[data-level=\"4\"]{background:#124d94;color:white}\n.daily-grid .day-cell:hover:not(:disabled){outline:1.5px solid var(--accent)}\n.usage-heat{padding:16px 20px 18px;border-radius:14px}\n.usage-heat h2{font:500 16px/1.4 var(--face)}\n.usage-heat .pill{display:inline-grid;grid-template-columns:repeat(3,1fr);position:relative;isolation:isolate}\n.usage-heat .pill::before{content:\"\";position:absolute;grid-area:1/1/2/2;inset:0;z-index:-1;pointer-events:none;\n  border-radius:inherit;background:var(--paper);box-shadow:var(--pill-selection-shadow);\n  translate:calc(var(--selection-index,0) * (100% + var(--pill-gap))) 0}\n.usage-heat .pill:has(>button:nth-child(2)[aria-pressed=true]){--selection-index:1}\n.usage-heat .pill:has(>button:nth-child(3)[aria-pressed=true]){--selection-index:2}\n.usage-heat .pill button{height:29px;font-size:14px}\n.usage-heat .pill button[aria-pressed=true]{background:transparent;box-shadow:none}\n@media (prefers-reduced-motion:no-preference){\n  .usage-heat .pill::before{transition:translate var(--pill-motion)}\n}\n.heat-body{position:relative}\n.local-heat{display:grid;grid-template-rows:repeat(7,1fr);grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);\n  gap:clamp(1px,calc(.48cqw - .75px),4px);aspect-ratio:53/7;width:100%;\n  --cold:light-dark(#f1f1f1,#34383e);--hot:light-dark(#2876cb,#81bbff)}\n.local-heat button.heat-cell{padding:0;border-radius:clamp(1px,.34cqw,3.5px);background:var(--cold)}\n.local-heat .heat-cell[data-level]{background:color-mix(in srgb,var(--hot) var(--strength),var(--paper))}\n.heat-cell[data-level=\"1\"]{--strength:40%}\n.heat-cell[data-level=\"2\"]{--strength:60%}\n.heat-cell[data-level=\"3\"]{--strength:80%}\n.heat-cell[data-level=\"4\"]{--strength:100%}\n.local-heat .heat-cell[data-state=unpriced]{background:repeating-linear-gradient(135deg,var(--line) 0 2px,var(--cold) 2px 4px)}\n.local-heat .heat-cell[data-state=partial]{background-image:repeating-linear-gradient(135deg,#fff5 0 2px,transparent 2px 5px)}\n.local-heat .heat-cell:is([data-state=known],[data-state=partial]):not([data-level]){box-shadow:inset 0 0 0 1px var(--hot)}\n.local-heat .heat-cell:is(:hover,:focus-visible){outline:1.5px solid var(--ink);outline-offset:0}\n.heat-axis{display:flex;justify-content:space-between;gap:2px;margin-top:6px;font-size:10.5px;color:var(--muted)}\n.heat-tip{position:absolute;transform:translateY(calc(-100% - 6px));pointer-events:none;z-index:1;\n  width:max-content;max-width:100%;padding:5px 9px;border-radius:7px;background:var(--ink);color:var(--paper);font-size:12px}\n.daily-caption{justify-content:space-between;font-size:12px;margin-top:12px;color:var(--muted)}\n.overview{--done:light-dark(#178045,#73d99d)}\n.health-rows{display:grid;gap:10px;padding-top:15px}\n.health-row,.turn-row{display:grid;grid-template-columns:135px minmax(0,1fr) 76px;align-items:center;gap:10px;font-size:12px}\n.health-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.rail-total{text-align:right;color:var(--muted)}\n.health-rail{display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:3px}\n.health-rail button.health-cell{width:100%;padding:0;height:16px;border-radius:3px;background:var(--empty)}\n.health-rail .health-cell[data-state=recorded]{background:color-mix(in srgb,var(--blue) 45%,var(--empty))}\n.health-rail .health-cell[data-state=completed],.turn-counts .done:before{background:var(--done)}\n.health-rail .health-cell[data-state=failed],.turn-counts .failed:before{background:var(--red)}\n.health-rail .health-cell[data-state=interrupted],.turn-counts .interrupted:before{background:var(--gold)}\n.health-cell:is(:hover,:focus-visible){outline:1.5px solid var(--ink);outline-offset:1px}\n.turn-row{padding-top:12px;border-top:1px solid var(--line)}\n.turn-rate{color:var(--ink);font-size:14px;font-weight:600}\n.turn-counts{margin-top:10px;gap:6px 16px;font-size:12px}\n.turn-counts span:before{content:\"\";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}\n.health-readout{display:block;margin-top:10px;overflow-wrap:anywhere}\n.day-readout:empty,.health-readout:empty{display:none}\n.turn-errors{margin-top:12px;border-top:1px solid var(--line);padding-top:12px;font-size:13px}\n.turn-errors summary{color:var(--red);width:fit-content}\n.turn-error{display:grid;grid-template-columns:1.5fr 1.3fr 1.3fr .7fr;gap:4px 12px;padding-top:10px;overflow-wrap:anywhere}\n.turn-error span:first-child,.turn-error span:last-child{color:var(--muted)}\n.bulletin{border-radius:16px;background:color-mix(in srgb,var(--paper) 84%,transparent);border:1px solid var(--line);padding:10px 14px;font-size:12px;color:var(--muted)}\n.bulletin button,.account-title .stamp{margin-left:auto}\n.bulletin p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--ink);margin-top:4px}\n.tag{background:var(--mint);color:var(--accent);border-radius:9px;padding:3px 8px}\n.tag.banked{color:var(--warning);background:color-mix(in srgb,var(--banked) 18%,transparent)}\n.stats{grid-template-columns:1.6fr 1fr 1fr}\n.stat{display:flex;flex-direction:column;gap:8px;min-height:163px;padding:16px 20px;color:var(--muted);font-size:13px}\n.stat .row{row-gap:4px}\n.bottom,.ruler{margin-top:auto}\n.track{display:flex;background:var(--empty);border-radius:12px;overflow:hidden;gap:2px;height:8px;margin-bottom:10px}\n.ruler{position:relative;margin-bottom:11px}\n.tick{position:absolute;left:66.66%;top:-4px;display:flex;align-items:center;flex-direction:column;transform:translateX(-50%);font-size:11px;gap:3px}\n.tick:before{content:\"\";width:2px;height:16px;background:var(--muted);border-radius:3px}\n.ruler i{background:linear-gradient(90deg,var(--moss),var(--auto));border-radius:12px}\n.profile{--weekly-quota:light-dark(#78c8a1,#96dbb6);gap:24px;padding-top:16px;margin-top:14px;border-top:1px solid var(--line)}\n.gauge{width:74px}\n.windows,.info{display:grid;gap:12px}\n.windows{margin-right:12px}\n.window{display:grid;align-items:center;grid-template-columns:9px 1fr auto auto;gap:9px;font-size:13px}\n.window b:last-child{font-size:17px;text-align:right;min-width:55px}\n.window .red{color:var(--red)}\n.info{width:33%;gap:6px;border-left:1px solid var(--line);padding-left:24px}\n.pair b{font-size:14px}\n.credit summary{display:flex;align-items:center;gap:5px}\n.disclosure{margin-left:auto}\n.credit[open] .disclosure{transform:rotate(90deg)}\n.credit p{padding-top:7px;overflow-wrap:anywhere}\n.credit p+p{border-top:1px solid var(--line);margin-top:7px}\n.year{gap:5px}\n.year button{padding:5px}\n.note,.legend,.meta,.sources{flex-wrap:wrap;row-gap:5px}\n.note{justify-content:space-between;margin:6px 0 14px;line-height:1.6}\n.heatmap{overflow-x:auto;scrollbar-width:thin;overscroll-behavior:contain}\n.calendar{display:flex;gap:8px;min-width:595px;padding:4px 3px 5px 0}\n.grid,.weekdays{display:grid;gap:clamp(2px,.36cqw,4px);grid-template-rows:18px repeat(7,clamp(8px,1.23cqw,13px));color:var(--muted);font-size:11px;line-height:1}\n.grid{flex:1}\n.weekdays{align-items:center;font-size:10px}\n.month{white-space:nowrap}\n.cell{background:var(--empty);padding:0;min-width:0;border-radius:3px;width:100%;height:100%}\n.cell.future{background:var(--future)}\n.cell[data-kind=regular]{background:var(--auto)}\n.cell[data-kind=banked]{background:var(--banked)}\n.cell[data-kind=unknown]{background:var(--unknown)}\nbutton.cell:hover:not(:disabled),button.cell[aria-pressed=true]{outline:1.5px solid var(--ink);outline-offset:1px}\nbutton.cell[data-kind]:hover{background:var(--ink)}\n.legend{gap:16px;margin-top:9px}\n.legend .dot{margin-right:6px}\n.list{margin-top:15px}\n.record{display:grid;align-items:center;grid-template-columns:2fr 1.3fr 1.2fr 1fr;gap:8px;padding:10px 12px;border-bottom:1px solid var(--subtle)}\n.record a{justify-self:end}\n.record span:first-child{font-size:13px}\n.record .regular{color:var(--accent)}\n.record .banked{color:var(--blue)}\n.more{margin-top:6px;font-size:12px}\n.timeline>.row:first-child{margin-bottom:18px}\n.post{position:relative;padding:0 0 22px 20px;margin-left:5px;overflow-wrap:anywhere}\n.post .dot{position:absolute;top:6px;left:-4px}\n.post:has(+.post):after{content:\"\";position:absolute;left:0;top:17px;bottom:-3px;width:1px;background:var(--line)}\n.meta b,.post p{font-size:13px}\n.post p{margin-top:5px;line-height:1.65}\n@container tracker (max-width:960px){\n  .scroll,.head{padding-inline:24px}\n  .stats{grid-template-columns:1fr 1fr}\n  .stat:first-child{grid-column:span 2}\n  .banner{gap:12px 18px;padding:20px}\n  .dialbox{gap:12px;padding-left:16px}\n  .dial{width:102px}\n  .timer,.cycle .timer{font-size:30px}\n  .metric{padding:14px}\n}\n@container tracker (max-width:790px){\n  .banner{grid-template-columns:minmax(0,1fr);gap:16px}\n  .dialbox{grid-area:auto;padding:12px 0 0;border:0;border-top:1px solid var(--line);justify-content:space-between}\n  .cycle .filters{grid-row:2}\n  .timer,.cycle .timer{font-size:34px}\n  .metric .value{font-size:25px}\n  .profile{gap:16px}\n  .windows{margin-right:0}\n  .window{grid-template-columns:9px 1fr auto;gap:0 7px}\n  .window span{grid-area:2 / 2 / 3 / 4}\n  .info{width:37%;padding-left:16px}\n  .gauge{width:64px}\n  .account-title .stamp{order:4}\n  .account-title .border{margin-left:auto}\n  .controls{gap:6px}\n  .toolbar{gap:6px;flex-wrap:wrap}\n}\n@container tracker (max-width:650px){\n  .scroll{padding:10px 16px 36px}\n  .head{padding:16px 16px 8px}\n  .controls{width:100%}\n  .controls .tabs,.tabs button{flex:1}\n  .brand{font-size:19px}\n  .overview,.radar,.stats,.metrics{gap:12px}\n  .card{padding:16px}\n  .metrics{grid-template-columns:minmax(0,1fr)}\n  .metric{display:grid;grid-template-columns:1fr auto;align-items:center;padding:12px 15px;gap:5px;border-radius:13px}\n  .metric .row{flex-direction:row-reverse;gap:7px}\n  .metric .detail{grid-column:1/-1;font-size:12px}\n  .metric .tile{width:23px;height:23px}\n  .metric .value{font-size:23px;margin:0}\n  .local .metric{grid-template-columns:minmax(0,1fr) minmax(0,34%)}\n  .local .metric .value,.local .metric .detail{grid-column:1}\n  .metric .spark{grid-area:1/2/4/3}\n  .health-row,.turn-row{grid-template-columns:minmax(0,1fr) auto;gap:5px}\n  .health-rail{grid-area:2/1/3/3;gap:2px}\n  .turn-error{grid-template-columns:1.3fr 1fr}\n  .turn-error+.turn-error{border-top:1px solid var(--line);margin-top:10px}\n  .stat{padding:14px;font-size:12px;min-height:146px}\n  .value strong{font-size:30px}\n  .filters{gap:6px}\n  .field select{font-size:12px;height:33px;padding:0 26px 0 10px}\n  .profile{flex-wrap:wrap}\n  .info{width:100%;border-left:0;border-top:1px solid var(--line);padding:12px 0 0}\n  .row{gap:6px}\n  .record{grid-template-columns:1fr 1fr auto;gap:3px;padding-inline:0}\n  .record span:first-child{grid-column:1/3;width:100%}\n  .record a{grid-area:1/3/3/4}\n  .meta .fill{flex:auto}\n  .note{align-items:flex-start;flex-direction:column}\n  .pill button{padding-inline:8px;font-size:12px}\n  .tabs button{font-size:13px}\n  .legend,.stat .legend{gap:7px;font-size:11px}\n}\n@container tracker (max-width:505px){\n  .filters{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}\n  .usage-heat .pill button{font-size:12px;height:25px}\n  .field select,.field select:enabled{width:100%}\n  .dialbox{gap:4px}\n  .dial{width:88px;font-size:11px}\n  .timer,.cycle .timer{font-size:clamp(21px,7.1cqw,30px)}\n  .timer small{margin-right:5px}\n  .dial-time p{font-size:11px}\n  .gauge{width:54px}\n  .legend .fill,.year,.account-title .stamp{flex-basis:100%}\n  .stat{padding:12px}\n  .banner h2{font-size:27px}\n}\n@container tracker (max-width:365px){\n  .gauge{display:none}\n  .head,.scroll{padding-inline:10px}\n  .dial{width:71px}\n  .card{padding:12px}\n  .field select{font-size:11px;padding-inline:8px 20px}\n  .field:has(select:enabled):after{right:9px}\n  .tabs button,.pill button{padding-inline:6px}\n  .stats{grid-template-columns:minmax(0,1fr)}\n  .stat:first-child{grid-column:1}\n  .stat{min-height:136px}\n}\n@container tracker (max-width:285px){\n  .filters{display:flex;flex-direction:column}\n  .dialbox{flex-wrap:wrap}\n  .controls{flex-wrap:wrap}\n  .controls .tabs{flex-basis:100%}\n  .card h2.fill{flex-basis:100%}\n  .brand{font-size:16px}\n}\n@media (forced-colors:active){\n  .dot{fill:CanvasText}\n  .pill button[aria-selected=true]{outline:2px solid}\n  .usage-heat .pill::before{outline:1px solid Highlight;outline-offset:-1px}\n}\n",undefined,function mountOverview(root             , dial                                                         ,
-    dispatch                                     , reload                   ) {
+},":host([hidden]),[hidden]{display:none!important}\n[data-pt-root]{\n  color-scheme:light;--paper:var(--pt-card,#fff);\n  --pale:#f7f8fa;--empty:#eff0f2;--blue:#216ed5;\n  --forest:#0d6637;--fern:#147641;--mint:#e7f3eb;--gold:#d89221;\n  --grey:#505e56;--fir:#0e1913;--moss:rgba(13,102,55,.13);\n  --shadow:0 1px 0 #ffffffec inset,0 1px 2px #0c18120a,0 8px 22px -12px #0c181214;\n  --face:\"Segoe UI Variable\",\"Segoe UI\",\"Microsoft YaHei UI\",\"PingFang SC\",system-ui,sans-serif;\n}\n[data-pt-root].dark{\n  color-scheme:dark;--paper:var(--pt-card,#212326);\n  --pale:#272a2e;--empty:#32363c;--blue:#78b4ff;\n  --forest:#83dca6;--fern:#51b47b;--mint:#233e30;--gold:#eda846;\n  --grey:#a8b8b0;--fir:#f1f7f4;--moss:rgba(71,173,113,.16);\n  --shadow:0 1px 2px #0002,0 8px 22px -12px #0003;\n}\n[data-pt-root][data-page=overview]{\n --fir:#101d30;--grey:#516176;--forest:#145fb8;--fern:var(--blue);--mint:#e7f1ff;\n --moss:rgba(36,117,220,.125);--empty:#eef1f5;--pale:#f2f5f9;\n --shadow:0 1px 0 #ffffffed inset,0 1px 2px #122a4c09,0 8px 22px -12px #122a4c16;\n}\n[data-pt-root].dark[data-page=overview]{\n --fir:#f0f5ff;--grey:#b2c0d3;--forest:#83bfff;--mint:#243a53;--moss:rgba(61,140,246,.17);\n --empty:#303741;--pale:#252b34;--shadow:0 1px 2px #0002,0 8px 22px -12px #0003;\n}\n[data-pt-root] {\n  --ink:var(--fir);--muted:var(--grey);--line:color-mix(in srgb,var(--ink) 10%,transparent);--subtle:var(--line);\n  --glow:var(--moss);--edge:var(--line);--fill:var(--pale);--auto:var(--fern);--banked:var(--gold);--accent:var(--forest);\n  --red:#bf3445;--warning:#995510;--unknown:#9a829d;--future:color-mix(in srgb,var(--empty) 32%,transparent);\n  container:tracker / inline-size;isolation:isolate;font:400 14px/1.5 var(--face);\n  font-variant-numeric:tabular-nums;letter-spacing:normal;text-align:left;\n  display:flex;flex-direction:column;background-color:var(--pt-surface);color:var(--ink);outline:none;overflow:hidden;\n  -webkit-app-region:no-drag;user-select:text;cursor:default;\n}\n[data-pt-root].dark{--red:#ff929b;--warning:#ffc27a;--unknown:#ceafcf}\n*{box-sizing:border-box;min-width:0}\nh1,h2,p{margin:0}\nh1{font-size:25px;line-height:1.3;letter-spacing:-.7px}\nh2{font-size:16px;line-height:1.4;letter-spacing:-.25px}\nh1,h2,b,strong,.brand{font-weight:600}\nsvg{flex:none}\nbutton,a,summary{font:inherit;cursor:pointer;outline-offset:3px;color:inherit}\nbutton,a{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;white-space:nowrap}\nbutton{border:0;background:none;border-radius:8px;padding:6px 10px;line-height:18px;user-select:none}\nbutton:hover:not(:disabled){background:var(--fill);color:var(--ink)}\nbutton:disabled{opacity:.52;cursor:default}\nbutton:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--blue);outline-offset:1px}\nbutton:focus:not(:focus-visible){outline:none}\na,.more{color:var(--blue);text-decoration:none}\na{gap:2px}\na:hover{text-decoration:underline}\na svg{width:13px;height:13px}\n.flat{color:var(--muted)}\n.border{border:1px solid var(--line);padding:6px 12px;background:var(--paper)}\n@media (prefers-reduced-motion:no-preference){\n  @keyframes radar-sync{to{transform:rotate(1turn)}}\n  .border[aria-busy=true] svg{animation:radar-sync 1.2s linear infinite}\n}\n.toolbar,.brand,.controls,.row,.signal,.sources,.account-title,.profile,.pair,.year,.legend,.meta,.note,.dialbox,.filters{\n  display:flex;align-items:center;gap:10px\n}\n.row,.signal{flex-wrap:wrap}\n.head{flex:none;padding:24px 36px 14px}\n.toolbar,.content{width:100%;max-width:1088px;margin-inline:auto}\n.controls,.pair b{margin-left:auto}\n.brand{font-size:22px;line-height:1.3;letter-spacing:-.65px}\n.tile{width:29px;height:29px;display:grid;place-items:center;color:var(--accent);background:var(--mint);border-radius:8px}\n.tile svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}\n.brand .tile{width:34px;height:34px;border-radius:9px}\n.brand svg{width:19px;height:19px}\n.pill{--pill-gap:2px;--pill-selection-shadow:0 1px 4px #10244818;--pill-motion:180ms cubic-bezier(.22,.61,.36,1);\n  display:inline-flex;align-items:center;\n  border-radius:50px;background:var(--fill);border:1px solid var(--line);padding:2px;gap:var(--pill-gap)}\n.pill button{height:27px;padding:0 11px;font-size:13px;border-radius:50px}\n.pill button:hover:not(:disabled){background:var(--line)}\n.pill button:is([aria-pressed=true],[aria-selected=true]){background:var(--paper);color:var(--accent);font-weight:500;box-shadow:var(--pill-selection-shadow)}\n.controls{--tab-active:#ededee;--control-edge:#ededf0;--tab-fill:#fafafa;--tab-ink:#20202a}\n.dark .controls{--tab-active:#414146;--control-edge:#414146;--tab-fill:#29292d;--tab-ink:#ededf0}\n.tabs{--pill-selection-shadow:none;background:var(--tab-fill);border-color:var(--control-edge);color:var(--tab-ink)}\n.tabs button{height:30px;padding-inline:13px;font-size:14px}\n.tabs button[aria-selected=true]{background:var(--tab-active);color:inherit;font-weight:400}\n@supports (anchor-scope:--overview-tab) and (left:anchor(--overview-tab left)){\n  .tabs{position:relative;isolation:isolate;anchor-scope:--overview-tab,--radar-tab,--settings-tab}\n  .tabs button:first-child{anchor-name:--overview-tab}\n  .tabs button:nth-child(2){anchor-name:--radar-tab}\n  .tabs button:nth-child(3){anchor-name:--settings-tab}\n  .tabs::after{content:\"\";position:absolute;inset-block:2px;z-index:-1;pointer-events:none;\n    border-radius:inherit;background:var(--tab-active);\n    left:anchor(--overview-tab left);right:anchor(--overview-tab right)}\n  .tabs:has(>button:nth-child(2)[aria-selected=true])::after{\n    left:anchor(--radar-tab left);right:anchor(--radar-tab right)\n  }\n  .tabs:has(>button:nth-child(3)[aria-selected=true])::after{\n    left:anchor(--settings-tab left);right:anchor(--settings-tab right)\n  }\n  .pill.tabs button[aria-selected=true]{background:transparent;box-shadow:none}\n  @media (prefers-reduced-motion:no-preference){\n    .tabs::after{transition:left var(--pill-motion),right var(--pill-motion)}\n  }\n}\n.round{border-radius:50%;width:37px;height:37px;padding:0;color:var(--muted)}\n.round:hover:not(:disabled){color:var(--accent);background:var(--mint);border-color:var(--accent)}\n.round:active:not(:disabled){background:var(--glow)}\n.round svg{stroke-width:2}\n.sync-time{display:inline-flex;align-items:center;gap:7px}\n.sync-time .round{width:28px;height:28px}\n.sync-time .round svg{width:15px;height:15px}\n.scroll{flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:9px 36px 44px}\n.pt-settings{display:grid;gap:22px;max-width:940px;margin:10px auto;--pt-soft:light-dark(#edf5ff,#253a51)}\n.pt-settings section>h2{margin:0 0 9px 2px;font-size:16px}\n.pt-settings .card{padding:0;box-shadow:none}\n.pt-option{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap;padding:14px 18px}\n.pt-option+.pt-option{border-top:1px solid var(--line)}\n.pt-option strong{font-size:15px;font-weight:500}\n.pt-source{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px 10px}\n.pt-mode{display:inline-flex;align-items:center;gap:6px;background:var(--mint);color:var(--accent);border-radius:12px;\n  padding:2px 9px;font-size:12px;font-weight:500}\n.pt-mode::before{content:\"\";width:6px;height:6px;background:var(--fern);border-radius:50%}\n.pt-copy{flex:1 1 245px;overflow-wrap:anywhere}\n.pt-copy p,.pt-settings details{color:var(--muted);font-size:13px;line-height:1.6;margin-top:2px;white-space:pre-wrap}\n.pt-copy p:empty{display:none}\n.pt-copy p.pt-checked{font-size:12px}\n.pt-copy p:first-child{margin-top:0}\n.pt-settings .pt-choices{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto;max-width:100%}\n.pt-settings .pt-choices:empty{display:none}\n.pt-settings button{max-width:100%;white-space:normal;overflow-wrap:anywhere;border-radius:24px}\n.pt-settings .pt-accent{background:var(--blue);color:var(--paper);font-weight:600}\n.pt-settings .pt-accent:hover:not(:disabled){background:color-mix(in srgb,var(--blue) 89%,var(--ink));color:var(--paper)}\n.pt-settings .pt-confirm{border:1px solid var(--blue);border-radius:12px;padding:14px;margin:0 14px 14px;background:var(--fill)}\n.pt-settings .pt-confirm .pt-choices{justify-content:flex-end;margin-top:12px}\n.pt-settings summary{color:var(--blue)}\n.pt-settings .pt-error{color:var(--red)}\n.pt-settings .pt-choice[aria-pressed=true]{color:var(--blue);border-color:var(--blue);background:var(--fill)}\n.pt-product{display:flex;gap:8px;align-items:center;flex-wrap:wrap}\n.pt-product a{font-size:16px;color:var(--ink);gap:5px;font-weight:500;white-space:normal;max-width:100%}\n.pt-product a svg{width:16px;height:16px}\n.pt-version{font-size:13px;color:var(--muted);font-weight:600;background:var(--fill);border-radius:20px;padding:2px 9px}\n.pt-offer{background:var(--fill)}\n.pt-settings .pt-check{background:var(--fill);border-color:transparent}\n.pt-settings .pt-check:hover:not(:disabled){color:var(--blue)}\n.pt-toggle{flex-wrap:nowrap}\n.pt-toggle .pt-choices{flex:none}\n.pt-toggle button.pt-switch{display:block;width:44px;height:24px;padding:3px;background:light-dark(#c6cbd2,#5a626c)}\n.pt-toggle button.pt-switch[aria-checked=true]{background:#2c73c7}\n.pt-toggle button.pt-switch:hover:enabled{filter:brightness(.93)}\n.pt-switch::before{content:\"\";display:block;width:18px;height:18px;border-radius:50%;background:white;box-shadow:0 1px 2px #1113}\n.pt-switch[aria-checked=true]::before{transform:translateX(20px)}\n.pt-channel{position:relative}\n.pt-settings .pt-channel-button{width:100%;justify-content:space-between;gap:15px;padding:8px 13px 8px 15px}\n.pt-channel-button svg{transform:rotate(90deg);width:15px;height:15px}\n.pt-channel-button[aria-expanded=true]{border-color:var(--blue);box-shadow:0 0 0 3px var(--pt-soft)}\n.pt-channel-button[aria-expanded=true] svg{transform:rotate(-90deg)}\n.pt-channel-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:2;width:min(194px,100cqw - 64px);padding:5px;\n  overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;\n  border-radius:14px;background:var(--paper);border:1px solid var(--line);\n  box-shadow:0 10px 32px -5px light-dark(#132b4b2e,#0007),0 2px 5px #0c1c3010}\n.pt-channel-menu[data-above]{top:auto;bottom:calc(100% + 6px)}\n.pt-channel-option{display:flex;align-items:center;justify-content:space-between;gap:6px;border-radius:9px;\n  padding:9px 11px;cursor:pointer;overflow-wrap:anywhere;user-select:none}\n.pt-channel-option[aria-selected=true]{color:var(--blue);font-weight:500}\n.pt-channel-option[aria-selected=false] svg{visibility:hidden}\n.pt-channel-option[data-active]{background:var(--fill)}\n.pt-channel-option[data-active][aria-selected=true]{background:var(--pt-soft)}\n@media(prefers-reduced-motion:no-preference){\n  .pt-switch::before,.pt-channel-button svg{transition:transform .15s}\n}\n@media(forced-colors:active){\n  .pt-switch{outline:1px solid ButtonText}\n  .pt-switch::before{background:ButtonText}\n  .pt-channel-option[data-active]{outline:2px solid Highlight}\n}\n@container tracker (max-width:460px){\n  .pt-option{gap:9px;padding:13px}\n  .pt-settings button{font-size:13px;padding:6px 9px}\n  .pt-settings .pt-confirm{margin-inline:10px;padding:11px}\n}\n.overview,.radar,.stats,.metrics{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}\n.card{padding:23px 26px;background:var(--paper);border-radius:16px;border:1px solid var(--line);box-shadow:var(--shadow)}\n.card h2{font:600 17px/1.35 \"Source Serif 4\",\"Noto Serif SC\",\"Songti SC\",SimSun,serif;letter-spacing:-.17px}\n.fill,.windows{flex:1}\n.stamp,.note,.legend,.post,.info,.window span,.windows,.sources,.record,.evidence,.muted,.detail,.day-readout{color:var(--muted);font-size:12.5px}\n.stamp{font-size:12px}\n.window b,.pair b,.record span:first-child,.meta b{color:var(--ink)}\n.warning{color:var(--warning);font-size:13px}\n.banner{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px 32px;position:relative;isolation:isolate;overflow:hidden;\n  border-radius:20px;padding:20px 28px;min-height:240px;align-items:center;\n  background:radial-gradient(480px at 80% 42%,var(--moss),transparent 72%),radial-gradient(52% 92% at 84% 50%,var(--moss),transparent 74%),radial-gradient(44% 89% at 0% 0%,var(--mint),transparent 78%),var(--paper);\n  box-shadow:var(--shadow),0 34px 46px -38px var(--moss)}\n.banner:before{content:\"\";position:absolute;inset:0;z-index:-1;background-image:linear-gradient(90deg,var(--forest) 1px,transparent 1px),linear-gradient(var(--forest) 1px,transparent 1px);background-size:28px 28px;mask-image:radial-gradient(ellipse 51% 85% at 86% 50%,#000,transparent);opacity:.07}\n.signal{color:var(--grey);font-size:12px;display:flex;align-items:center;gap:7px}\n.signal:before{background:var(--fern);box-shadow:0 0 0 3px var(--moss)}\n.banner h2{font-family:var(--face);font-size:clamp(28px,3.65cqw,36px);line-height:1.13;font-weight:650;letter-spacing:-.04em;margin:9px 0 7px}\n.banner h2 span{color:var(--forest)}\n.hero:has(.intro h2:last-child){min-height:0}\n.hero .intro h2:last-child{margin-bottom:0}\n.banner p{overflow-wrap:anywhere;max-width:570px;font-size:13px;color:var(--grey);line-height:1.65}\n.signal:before{content:\"\";width:6px;height:6px;border-radius:50%}\n.signal .stamp:not(:empty):before{content:\"· \";margin-right:2px}\n.pending .signal{color:var(--warning)}\n.pending .signal:before{background:var(--banked)}\n.dialbox{grid-row:1/3;grid-column:2;padding:0 0 0 32px;gap:26px;align-self:stretch;border-left:1px solid var(--edge)}\n.timer{font-size:clamp(28px,3.85cqw,44px);font-weight:650;line-height:1.15;letter-spacing:-.04em;margin:4px 0 8px;white-space:nowrap}\n.timer small{font-size:.36em;margin:0 10px 0 3px;font-weight:500;letter-spacing:0}\n.dial{width:124px;text-align:center;font-size:12px;color:var(--grey)}\n.dial svg{width:100%;margin-bottom:-6px}\n.dial text{font:600 19px var(--face);fill:var(--ink)}\n.dialbox{color:var(--muted);font-size:12px}\n.dial-time p{font-size:12px}\n.timer{color:var(--ink)}\n.timer small{color:var(--muted)}\n.timer small:last-child{margin-right:0}\n.dial{flex:none}\n.dial svg{display:block}\n.cycle{min-height:212px;gap:6px 24px}\n.cycle .timer{font-size:clamp(28px,3.45cqw,42px)}\n.filters{gap:8px;flex-wrap:wrap}\n.field{display:flex;position:relative;align-items:center}\n.field select{font:inherit;font-size:13px;color:inherit;appearance:none;border-radius:40px;border:1px solid var(--line);\n  height:37px;padding:0 32px 0 12px;background:color-mix(in srgb,var(--paper) 88%,transparent);max-width:100%;cursor:pointer}\n.field select:disabled{padding-right:14px;color:var(--muted);cursor:help;background:color-mix(in srgb,var(--fill) 68%,transparent)}\n.field select:enabled:hover{border-color:color-mix(in srgb,var(--blue) 40%,var(--line));background:var(--paper)}\n.field select:focus-visible{outline:2px solid var(--blue)}\n.field:has(select:enabled):after{content:\"\";position:absolute;right:14px;width:6px;height:6px;transform:rotate(45deg);\n  margin-top:-3px;border-right:1.5px solid;border-bottom:1.5px solid;pointer-events:none}\n@supports (appearance:base-select){\n  .field select:enabled,.field select::picker(select){appearance:base-select}\n  .field select:enabled{width:178px;align-items:center;white-space:nowrap}\n  .field select::picker-icon{display:none}\n  .field select:open{outline:none;border-color:var(--blue);background:var(--paper);box-shadow:0 0 0 3px var(--glow)}\n  .field:has(select:open):after{transform:rotate(225deg);margin-top:3px;color:var(--accent)}\n  .field select::picker(select){\n    margin-block:6px;padding:5px;min-width:max(178px,anchor-size(width));border:1px solid var(--line);\n    border-radius:14px;background:var(--paper);color:var(--ink);font:400 13px/1.5 var(--face);\n    box-shadow:var(--shadow),0 10px 28px -8px light-dark(#122a4c38,#0009);scrollbar-width:thin\n  }\n  .field option{padding:7px 10px;border-radius:9px;gap:12px;cursor:pointer}\n  .field option:hover,.field option:focus-visible{background:var(--fill)}\n  .field option:checked{background:var(--mint);color:var(--accent);font-weight:600}\n  .field option:focus-visible{outline:1px solid var(--blue);outline-offset:-1px}\n  .field option::checkmark{order:1;margin-left:auto;color:var(--accent)}\n}\n.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}\n.metric{display:flex;flex-direction:column;padding:16px 20px;gap:7px;color:var(--muted);font-size:13px}\n.value{display:flex;align-items:baseline;gap:6px;line-height:1.15;font-size:14px;margin-bottom:2px}\n.value strong,.metric .value{font-size:34px;font-weight:600;letter-spacing:-.04em;color:var(--ink)}\n.detail{margin-top:auto}\n.local .metric{background:linear-gradient(155deg,color-mix(in srgb,var(--blue) 5%,var(--paper)),var(--paper) 70%)}\n.local .metric .value{overflow-wrap:anywhere;font-size:clamp(23px,3.45cqw,34px)}\n.local .detail{margin-top:0;line-height:1.65}\n.local .detail .done{color:var(--done)}\n.local .detail .failed{color:var(--red)}\n.local .detail .unpriced,.local .detail .low-hit{color:var(--warning)}\n.local .detail .done,.local .detail .low-hit{font-weight:600}\n.request-counts{display:flex;flex-wrap:wrap;gap:0 14px}\n.request-counts span:first-child:before,.request-counts .failed:before{\n  content:\"\";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin:0 6px 1px 0}\n@container tracker (min-width:651px){\n  .local .metric .spark{margin-top:auto}\n}\n.local-scope{display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between;color:var(--muted);font-size:12px;margin-top:-6px}\n.local-scope .warning{flex-basis:100%}\n.local-scope span:last-child{margin-left:auto}\n.spark{width:100%;height:34px;color:var(--blue);overflow:visible}\n.spark polygon{fill:currentColor;opacity:.08}\n.spark polyline{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}\n.health p,.heat-body{margin-top:14px}\n.shortcut{color:var(--accent);background:var(--mint);margin-top:10px;border-radius:16px;font-size:12px;padding:5px 12px}\n.daily-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(55px,1fr));gap:5px}\n.daily-grid .day-cell{font-size:11px;padding:6px 3px;background:var(--empty);border-radius:6px}\n.day-cell.missing{background:repeating-linear-gradient(135deg,var(--line) 0 2px,transparent 2px 4px)}\n.day-cell[data-level=\"1\"]{background:#cce7ff;color:#14243d}\n.day-cell[data-level=\"2\"]{background:#65b5ff;color:#10213b}\n.day-cell[data-level=\"3\"]{background:#176acc;color:white}\n.day-cell[data-level=\"4\"]{background:#124d94;color:white}\n.daily-grid .day-cell:hover:not(:disabled){outline:1.5px solid var(--accent)}\n.usage-heat{padding:16px 20px 18px;border-radius:14px}\n.usage-heat h2{font:500 16px/1.4 var(--face)}\n.usage-heat .pill{display:inline-grid;grid-template-columns:repeat(3,1fr);position:relative;isolation:isolate}\n.usage-heat .pill::before{content:\"\";position:absolute;grid-area:1/1/2/2;inset:0;z-index:-1;pointer-events:none;\n  border-radius:inherit;background:var(--paper);box-shadow:var(--pill-selection-shadow);\n  translate:calc(var(--selection-index,0) * (100% + var(--pill-gap))) 0}\n.usage-heat .pill:has(>button:nth-child(2)[aria-pressed=true]){--selection-index:1}\n.usage-heat .pill:has(>button:nth-child(3)[aria-pressed=true]){--selection-index:2}\n.usage-heat .pill button{height:29px;font-size:14px}\n.usage-heat .pill button[aria-pressed=true]{background:transparent;box-shadow:none}\n@media (prefers-reduced-motion:no-preference){\n  .usage-heat .pill::before{transition:translate var(--pill-motion)}\n}\n.heat-body{position:relative}\n.local-heat{display:grid;grid-template-rows:repeat(7,1fr);grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);\n  gap:clamp(1px,calc(.48cqw - .75px),4px);aspect-ratio:53/7;width:100%;\n  --cold:light-dark(#f1f1f1,#34383e);--hot:light-dark(#2876cb,#81bbff)}\n.local-heat button.heat-cell{padding:0;border-radius:clamp(1px,.34cqw,3.5px);background:var(--cold)}\n.local-heat .heat-cell[data-level]{background:color-mix(in srgb,var(--hot) var(--strength),var(--paper))}\n.heat-cell[data-level=\"1\"]{--strength:40%}\n.heat-cell[data-level=\"2\"]{--strength:60%}\n.heat-cell[data-level=\"3\"]{--strength:80%}\n.heat-cell[data-level=\"4\"]{--strength:100%}\n.local-heat .heat-cell[data-state=unpriced]{background:repeating-linear-gradient(135deg,var(--line) 0 2px,var(--cold) 2px 4px)}\n.local-heat .heat-cell[data-state=partial]{background-image:repeating-linear-gradient(135deg,#fff5 0 2px,transparent 2px 5px)}\n.local-heat .heat-cell:is([data-state=known],[data-state=partial]):not([data-level]){box-shadow:inset 0 0 0 1px var(--hot)}\n.local-heat .heat-cell:is(:hover,:focus-visible){outline:1.5px solid var(--ink);outline-offset:0}\n.heat-axis{display:flex;justify-content:space-between;gap:2px;margin-top:6px;font-size:10.5px;color:var(--muted)}\n.heat-tip{position:absolute;transform:translateY(calc(-100% - 6px));pointer-events:none;z-index:1;\n  width:max-content;max-width:100%;padding:5px 9px;border-radius:7px;background:var(--ink);color:var(--paper);font-size:12px}\n.daily-caption{justify-content:space-between;font-size:12px;margin-top:12px;color:var(--muted)}\n.overview{--done:light-dark(#178045,#73d99d)}\n.health-rows{display:grid;gap:10px;padding-top:15px}\n.health-row,.turn-row{display:grid;grid-template-columns:135px minmax(0,1fr) 76px;align-items:center;gap:10px;font-size:12px}\n.health-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.rail-total{text-align:right;color:var(--muted)}\n.health-rail{display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:3px}\n.health-rail button.health-cell{width:100%;padding:0;height:16px;border-radius:3px;background:var(--empty)}\n.health-rail .health-cell[data-state=recorded]{background:color-mix(in srgb,var(--blue) 45%,var(--empty))}\n.health-rail .health-cell[data-state=completed],.turn-counts .done:before{background:var(--done)}\n.health-rail .health-cell[data-state=failed],.turn-counts .failed:before{background:var(--red)}\n.health-rail .health-cell[data-state=interrupted],.turn-counts .interrupted:before{background:var(--gold)}\n.health-cell:is(:hover,:focus-visible){outline:1.5px solid var(--ink);outline-offset:1px}\n.turn-row{padding-top:12px;border-top:1px solid var(--line)}\n.turn-rate{color:var(--ink);font-size:14px;font-weight:600}\n.turn-counts{margin-top:10px;gap:6px 16px;font-size:12px}\n.turn-counts span:before{content:\"\";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}\n.health-readout{display:block;margin-top:10px;overflow-wrap:anywhere}\n.day-readout:empty,.health-readout:empty{display:none}\n.turn-errors{margin-top:12px;border-top:1px solid var(--line);padding-top:12px;font-size:13px}\n.turn-errors summary{color:var(--red);width:fit-content}\n.turn-error{display:grid;grid-template-columns:1.5fr 1.3fr 1.3fr .7fr;gap:4px 12px;padding-top:10px;overflow-wrap:anywhere}\n.turn-error span:first-child,.turn-error span:last-child{color:var(--muted)}\n.bulletin{border-radius:16px;background:color-mix(in srgb,var(--paper) 84%,transparent);border:1px solid var(--line);padding:10px 14px;font-size:12px;color:var(--muted)}\n.bulletin button,.account-title .stamp{margin-left:auto}\n.bulletin p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--ink);margin-top:4px}\n.tag{background:var(--mint);color:var(--accent);border-radius:9px;padding:3px 8px}\n.tag.banked{color:var(--warning);background:color-mix(in srgb,var(--banked) 18%,transparent)}\n.stats{grid-template-columns:1.6fr 1fr 1fr}\n.stat{display:flex;flex-direction:column;gap:8px;min-height:163px;padding:16px 20px;color:var(--muted);font-size:13px}\n.stat .row{row-gap:4px}\n.bottom,.ruler{margin-top:auto}\n.track{display:flex;background:var(--empty);border-radius:12px;overflow:hidden;gap:2px;height:8px;margin-bottom:10px}\n.ruler{position:relative;margin-bottom:11px}\n.tick{position:absolute;left:66.66%;top:-4px;display:flex;align-items:center;flex-direction:column;transform:translateX(-50%);font-size:11px;gap:3px}\n.tick:before{content:\"\";width:2px;height:16px;background:var(--muted);border-radius:3px}\n.ruler i{background:linear-gradient(90deg,var(--moss),var(--auto));border-radius:12px}\n.profile{--weekly-quota:light-dark(#78c8a1,#96dbb6);gap:24px;padding-top:16px;margin-top:14px;border-top:1px solid var(--line)}\n.gauge{width:74px}\n.windows,.info{display:grid;gap:12px}\n.windows{margin-right:12px}\n.window{display:grid;align-items:center;grid-template-columns:9px 1fr auto auto;gap:9px;font-size:13px}\n.window b:last-child{font-size:17px;text-align:right;min-width:55px}\n.window .red{color:var(--red)}\n.info{width:33%;gap:6px;border-left:1px solid var(--line);padding-left:24px}\n.pair b{font-size:14px}\n.credit summary{display:flex;align-items:center;gap:5px}\n.disclosure{margin-left:auto}\n.credit[open] .disclosure{transform:rotate(90deg)}\n.credit p{padding-top:7px;overflow-wrap:anywhere}\n.credit p+p{border-top:1px solid var(--line);margin-top:7px}\n.year{gap:5px}\n.year button{padding:5px}\n.note,.legend,.meta,.sources{flex-wrap:wrap;row-gap:5px}\n.note{justify-content:space-between;margin:6px 0 14px;line-height:1.6}\n.heatmap{overflow-x:auto;scrollbar-width:thin;overscroll-behavior:contain}\n.calendar{display:flex;gap:8px;min-width:595px;padding:4px 3px 5px 0}\n.grid,.weekdays{display:grid;gap:clamp(2px,.36cqw,4px);grid-template-rows:18px repeat(7,clamp(8px,1.23cqw,13px));color:var(--muted);font-size:11px;line-height:1}\n.grid{flex:1}\n.weekdays{align-items:center;font-size:10px}\n.month{white-space:nowrap}\n.cell{background:var(--empty);padding:0;min-width:0;border-radius:3px;width:100%;height:100%}\n.cell.future{background:var(--future)}\n.cell[data-kind=regular]{background:var(--auto)}\n.cell[data-kind=banked]{background:var(--banked)}\n.cell[data-kind=unknown]{background:var(--unknown)}\nbutton.cell:hover:not(:disabled),button.cell[aria-pressed=true]{outline:1.5px solid var(--ink);outline-offset:1px}\nbutton.cell[data-kind]:hover{background:var(--ink)}\n.legend{gap:16px;margin-top:9px}\n.legend .dot{margin-right:6px}\n.list{margin-top:15px}\n.record{display:grid;align-items:center;grid-template-columns:2fr 1.3fr 1.2fr 1fr;gap:8px;padding:10px 12px;border-bottom:1px solid var(--subtle)}\n.record a{justify-self:end}\n.record span:first-child{font-size:13px}\n.record .regular{color:var(--accent)}\n.record .banked{color:var(--blue)}\n.more{margin-top:6px;font-size:12px}\n.timeline>.row:first-child{margin-bottom:18px}\n.post{position:relative;padding:0 0 22px 20px;margin-left:5px;overflow-wrap:anywhere}\n.post .dot{position:absolute;top:6px;left:-4px}\n.post:has(+.post):after{content:\"\";position:absolute;left:0;top:17px;bottom:-3px;width:1px;background:var(--line)}\n.meta b,.post p{font-size:13px}\n.post p{margin-top:5px;line-height:1.65}\n@container tracker (max-width:960px){\n  .scroll,.head{padding-inline:24px}\n  .stats{grid-template-columns:1fr 1fr}\n  .stat:first-child{grid-column:span 2}\n  .banner{gap:12px 18px;padding:20px}\n  .dialbox{gap:12px;padding-left:16px}\n  .dial{width:102px}\n  .timer,.cycle .timer{font-size:30px}\n  .metric{padding:14px}\n}\n@container tracker (max-width:790px){\n  .banner{grid-template-columns:minmax(0,1fr);gap:16px}\n  .dialbox{grid-area:auto;padding:12px 0 0;border:0;border-top:1px solid var(--line);justify-content:space-between}\n  .cycle .filters{grid-row:2}\n  .timer,.cycle .timer{font-size:34px}\n  .metric .value{font-size:25px}\n  .profile{gap:16px}\n  .windows{margin-right:0}\n  .window{grid-template-columns:9px 1fr auto;gap:0 7px}\n  .window span{grid-area:2 / 2 / 3 / 4}\n  .info{width:37%;padding-left:16px}\n  .gauge{width:64px}\n  .account-title .stamp{order:4}\n  .account-title .border{margin-left:auto}\n  .toolbar{gap:6px;flex-wrap:wrap}\n}\n@container tracker (max-width:650px){\n  .scroll{padding:10px 16px 36px}\n  .head{padding:16px 16px 8px}\n  .controls{width:100%}\n  .controls .tabs,.tabs button{flex:1}\n  .brand{font-size:19px}\n  .overview,.radar,.stats,.metrics{gap:12px}\n  .card{padding:16px}\n  .metrics{grid-template-columns:minmax(0,1fr)}\n  .metric{display:grid;grid-template-columns:1fr auto;align-items:center;padding:12px 15px;gap:5px;border-radius:13px}\n  .metric .row{flex-direction:row-reverse;gap:7px}\n  .metric .detail{grid-column:1/-1;font-size:12px}\n  .metric .tile{width:23px;height:23px}\n  .metric .value{font-size:23px;margin:0}\n  .local .metric{grid-template-columns:minmax(0,1fr) minmax(0,34%)}\n  .local .metric .value,.local .metric .detail{grid-column:1}\n  .metric .spark{grid-area:1/2/4/3}\n  .health-row,.turn-row{grid-template-columns:minmax(0,1fr) auto;gap:5px}\n  .health-rail{grid-area:2/1/3/3;gap:2px}\n  .turn-error{grid-template-columns:1.3fr 1fr}\n  .turn-error+.turn-error{border-top:1px solid var(--line);margin-top:10px}\n  .stat{padding:14px;font-size:12px;min-height:146px}\n  .value strong{font-size:30px}\n  .filters{gap:6px}\n  .filters .round{width:33px;height:33px}\n  .field select{font-size:12px;height:33px;padding:0 26px 0 10px}\n  .profile{flex-wrap:wrap}\n  .info{width:100%;border-left:0;border-top:1px solid var(--line);padding:12px 0 0}\n  .row{gap:6px}\n  .record{grid-template-columns:1fr 1fr auto;gap:3px;padding-inline:0}\n  .record span:first-child{grid-column:1/3;width:100%}\n  .record a{grid-area:1/3/3/4}\n  .meta .fill{flex:auto}\n  .note{align-items:flex-start;flex-direction:column}\n  .pill button{padding-inline:8px;font-size:12px}\n  .tabs button{font-size:13px}\n  .legend,.stat .legend{gap:7px;font-size:11px}\n}\n@container tracker (max-width:505px){\n  .filters{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) auto}\n  .filters:has(.field[hidden]){grid-template-columns:minmax(0,1fr) auto}\n  .usage-heat .pill button{font-size:12px;height:25px}\n  .field select,.field select:enabled{width:100%}\n  .dialbox{gap:4px}\n  .dial{width:88px;font-size:11px}\n  .timer,.cycle .timer{font-size:clamp(21px,7.1cqw,30px)}\n  .timer small{margin-right:5px}\n  .dial-time p{font-size:11px}\n  .gauge{width:54px}\n  .legend .fill,.year,.account-title .stamp{flex-basis:100%}\n  .stat{padding:12px}\n  .banner h2{font-size:27px}\n}\n@container tracker (max-width:365px){\n  .gauge{display:none}\n  .head,.scroll{padding-inline:10px}\n  .dial{width:71px}\n  .card{padding:12px}\n  .field select{font-size:11px;padding-inline:8px 20px}\n  .field:has(select:enabled):after{right:9px}\n  .tabs button,.pill button{padding-inline:6px}\n  .stats{grid-template-columns:minmax(0,1fr)}\n  .stat:first-child{grid-column:1}\n  .stat{min-height:136px}\n}\n@container tracker (max-width:285px){\n  .filters{display:flex;flex-direction:column}\n  .dialbox{flex-wrap:wrap}\n  .card h2.fill{flex-basis:100%}\n  .brand{font-size:16px}\n}\n@media (forced-colors:active){\n  .dot{fill:CanvasText}\n  .pill button[aria-selected=true]{outline:2px solid}\n  .usage-heat .pill::before{outline:1px solid Highlight;outline-offset:-1px}\n}\n",undefined,function mountOverview(root             , controls                                      ,
+    dispatch                                     ) {
   const { el, box, span } = createDom();
+  const { dial, refreshButton } = controls;
   const pad = (n        ) => String(n).padStart(2, '0');
   const date = (d      ) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
   const stamp = (d      ) => date(d).replaceAll('-', '/') + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
@@ -3376,17 +4174,11 @@ return (function installBridge(leaseMs        , mount                     , plac
     week: '近 7 日（含今天）', month: '近 30 个日历日', latest: '截至最新记录的 7 天' });
   const account = field('账号', { current: '当前账号' }, '仅支持当前工作空间的已核验成员，无法查询其他账号。');
   const range = el('p', 'range'), dialBox = box('dialbox'), state = span('');
-  const lastRefresh = { local: -Infinity, usage: -Infinity };
-  function refreshSource() {
-    if (reload.disabled) return;
-    const action = local ? 'local' : 'usage';
-    lastRefresh[action] = Date.now();
-    reload.disabled = true;
-    dispatch(action);
-  }
+  let refreshing = false;
+  const reload = refreshButton(() => dispatch(local ? 'local' : 'usage'));
   const cycle = el('section', 'card banner cycle',
     box('intro', box('signal', state), el('h2', '', span('Codex'), ' 周期概览'), range),
-    dialBox, box('filters', period.label, account.label));
+    dialBox, box('filters', period.label, account.label, reload.node));
 
   function icon(path        ) {
     const symbol = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -3767,12 +4559,12 @@ return (function installBridge(leaseMs        , mount                     , plac
     first.setDate(first.getDate() - Math.max(0, count - 1));
     const reset = quota.state === 'ready' ? quota.windows.find(w => w.minutes === 10080)?.resetsAt : null;
     const fresh = reset && reset * 1000 > now.getTime();
+    account.label.hidden = !!view;
     let summary = view?.state === 'ready' ? view.ranges[key] : undefined;
     if (summary && key === 'cycle' && (!fresh || summary.start !== reset * 1000 - 7 * 86400000)) summary = undefined;
     const state = view?.state ?? usage.state;
-    reload.disabled = state === 'loading' || state === 'identity' || state === 'idle' ||
-      now.getTime() - lastRefresh[view ? 'local' : 'usage'] < 2500;
-    reload.setAttribute('aria-busy', String(state === 'loading'));
+    reload.update(view ? '刷新本机统计' : '刷新工作空间用量', refreshing || state === 'loading',
+      state === 'idle' || state === 'identity' || state === 'signed-out' || state === 'unsupported');
     const headerKey = [key, last, Math.floor(now.getTime() / 60_000), reset, quota.state, fresh, !!view].join('/');
     if (headerKey !== lastHeader) {
       lastHeader = headerKey;
@@ -3786,8 +4578,6 @@ return (function installBridge(leaseMs        , mount                     , plac
     }
     if (boardKey !== lastBoard) {
       lastBoard = boardKey;
-      reload.title = view ? '刷新本机统计' : '刷新工作空间用量';
-      reload.setAttribute('aria-label', reload.title);
       account.select.options[0] .text = state === 'identity' ? '当前账号 · 待核验' :
         state === 'signed-out' ? '授权不可用' : '当前账号';
       metrics.classList.toggle('local', !!view);
@@ -3807,23 +4597,21 @@ return (function installBridge(leaseMs        , mount                     , plac
     }
   }
   return {
-    update(next           , data            , snapshot            ) {
+    update(next           , data            , snapshot            , pending = false) {
       quota = next;
+      refreshing = pending;
       if (snapshot) receivedLocal = true;
       if (snapshot && (local?.state !== snapshot.state || snapshot.state === 'ready')) {
         local = snapshot;
         lastBoard = lastHeader = '';
-        if (snapshot.state === 'identity') lastRefresh.local = -Infinity;
       }
       if (!receivedLocal && data && (usage.state !== data.state || data.state === 'ready')) {
         local = undefined;
         usage = data;
         lastBoard = lastHeader = '';
-        if (data.state === 'identity') lastRefresh.usage = -Infinity;
       }
       refresh();
     },
-    reload: refreshSource,
     tick: refresh,
   };
 },function watchDesktopTask(notify            ) {
@@ -3910,16 +4698,36 @@ return (function installBridge(leaseMs        , mount                     , plac
     read()              { return historyTurn === undefined ? { task, epoch } : { task, epoch, historyTurn }; },
     dispose() { window.removeEventListener('message', receive); },
   };
-},"<div class=\"bar\" role=\"group\" aria-label=\"输入框指标\">\n  <button class=\"chip\" data-metric=\"context\"><span></span></button>\n  <button class=\"chip\" data-metric=\"speed\" data-tone=\"healthy\"><span></span></button>\n</div>\n<div class=\"panel\" id=\"powertools-metrics\" role=\"dialog\" aria-labelledby=\"metrics-title\" hidden>\n  <div class=\"header\">\n    <h2 id=\"metrics-title\"></h2>\n    <span class=\"tag\"></span>\n    <button class=\"close\" type=\"button\" aria-label=\"关闭详情\"></button>\n  </div>\n  <div class=\"main\"></div>\n</div>\n"); })();true
+},"<div class=\"bar\" role=\"group\" aria-label=\"输入框指标\">\n  <button class=\"chip\" data-metric=\"context\"><span></span></button>\n  <button class=\"chip\" data-metric=\"speed\" data-tone=\"healthy\"><span></span></button>\n</div>\n<div class=\"panel\" id=\"powertools-metrics\" role=\"dialog\" aria-labelledby=\"metrics-title\" hidden>\n  <div class=\"header\">\n    <h2 id=\"metrics-title\"></h2>\n    <span class=\"tag\"></span>\n    <button class=\"close\" type=\"button\" aria-label=\"关闭详情\"></button>\n  </div>\n  <div class=\"main\"></div>\n</div>\n",false); })();true
 }
 function pulse() {
   const bridge = globalThis.__codexPowertoolsBridge;
   if (!bridge) return;
+  const prefs=settings.preferences;
+  if (!prefs.enabled) {
+    const {action}=bridge.settingsOnly(true,settings);
+    if (action==='pt:check') settings.checkedAt=Date.now();
+    if (action!=='pt:pref:enabled:1:'+prefs.revision) return;
+    prefs.enabled=true;
+    prefs.revision++;
+    bridge.settingsOnly(false,settings);
+  }
   const reading = bridge.sample(), action = reading.tracker?.action;
+  if(action?.startsWith('pt:pref:')) {
+    const [,,name,value,revision]=action.split(':');
+    if((name==='enabled'||name==='autoCheckUpdates')&&+revision===prefs.revision){
+      prefs[name]=value==='1';
+      prefs.revision++;
+      if(!prefs.enabled)return bridge.settingsOnly(true,settings);
+    }
+  }
   if (action==='refresh') {changed=Date.now();version++}
   if (action==='verify'||reading.refreshQuota) checked=Date.now();
   if (action==='usage') {usageChecked=Date.now();usageRevision++}
   if (action==='local') localRevision++;
+  if (action==='pt:check') settings.checkedAt=Date.now();
+  if (action?.startsWith('pt:channel:')) settings.channel=action.split(':')[2];
+  if (action?.startsWith('pt:density:')) settings.density=action.split(':')[2];
   return bridge.present(demo(reading));
 }
 scenario.onchange=()=>{version++;usageRevision++;localRevision++;pulse()};

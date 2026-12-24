@@ -278,24 +278,47 @@ async function run() {
     version++;
     const next = demo(__codexPowertoolsBridge.sample());
     next.publicRadar.expiresAt = Date.now()+1000;
+    next.publicRadar.error = '公共数据连续同步失败，暂时显示上次同步的内容。';
     __codexPowertoolsBridge.present(next);
   });
-  await page.clock.setFixedTime(new Date('2026-12-20T03:04:02+08:00'));
+  await page.clock.setFixedTime(new Date('2026-12-20T03:04:00.999+08:00'));
+  const valid = await firstFrame();
+  assert.match(valid.hero, /已安排重置/);
+  assert.equal(valid.countdown, true);
+  await contains('.radar > .warning:visible', '连续同步失败');
+  await page.keyboard.press('Escape');
+  await page.clock.setFixedTime(new Date('2026-12-20T03:04:01+08:00'));
   const expired = await firstFrame();
-  assert.match(expired.hero, /已过期|等待重新同步/);
+  assert.match(expired.hero, /公共数据已过期，等待同步/);
+  assert.doesNotMatch(expired.hero, /预告已过期|计划尚待执行|预告时间已过/);
   assert.equal(expired.countdown,false);
   assert.equal(expired.history,true);
+  assert.equal(await panel.locator('.radar > .warning:visible').count(), 0);
+  // No scheduled reset exists in the last successful snapshot.
+  await page.evaluate(() => {
+    version++;
+    const next = demo(__codexPowertoolsBridge.sample());
+    next.tracker.radar.scheduled = null;
+    next.tracker.radar.stale = true;
+    __codexPowertoolsBridge.present(next);
+  });
+  await contains('.radar .hero .signal', '公共数据已过期，等待同步');
+  await contains('.radar .hero', '距上次重置已过');
+  assert.doesNotMatch(await panel.locator('.radar').innerText(), /预告已过期|公共消息暂时无法核实|预告时间已过/);
+  assert.equal(await panel.locator('.radar > .warning:visible, .radar .digits').count(), 0);
   await page.keyboard.press('Escape');
   await scene('scheduled');
   const resumed = await firstFrame();
   assert.match(resumed.hero, /已安排重置/);
+  assert.doesNotMatch(resumed.hero, /公共数据已过期/);
+  assert.equal(resumed.countdown, true);
   assert.equal(resumed.history, true);
   assert.equal(await panel.locator('.settings').count(), 0);
   // Tablist text concatenates the separate “重置雷达” and “设置” tabs.
   const removedControls = panel.getByText(/雷达设置|公共雷达|关闭雷达|恢复同步/)
     .and(panel.locator(':not([role=tablist])'));
   assert.deepEqual(await removedControls.allTextContents(), []);
-  assert.equal(await panel.getByRole('button', {name:'同步雷达'}).isVisible(), true);
+  assert.equal(await panel.locator('.hero .signal').getByRole('button', {name:'同步雷达'}).isVisible(), true);
   console.log('Preloaded first frame, reopen, expiry and automatic recovery verified before transport response');
 
   await page.clock.setFixedTime(new Date('2026-12-20T03:04:00+08:00'));
@@ -442,7 +465,7 @@ async function run() {
   assert.equal(await posts.nth(3).getByRole('link', {name:'原帖'}).getAttribute('href'), 'https://x.com/thsottiaux/status/789');
   await page.locator('.scroll').evaluate(el => { el.scrollTop = 0; });
   assert.equal(await page.locator('.history .sources a[href="https://codex-resets.com/"]').count(), 1);
-  const sync = page.getByRole('button', {name:'同步雷达'});
+  const sync = panel.locator('.hero .signal').getByRole('button', {name:'同步雷达'});
   assert.equal(await sync.getAttribute('aria-busy'), 'true');
   assert.equal(await sync.isDisabled(), true);
   await page.emulateMedia({ reducedMotion:'reduce' });
@@ -457,9 +480,15 @@ async function run() {
   });
   assert.equal(await sync.getAttribute('aria-busy'), 'false');
   assert.equal(await sync.locator('svg').evaluate(node => getComputedStyle(node).animationName), 'none');
-  await page.clock.setFixedTime(new Date('2026-12-20T03:04:02+08:00'));
+  await sync.click();
+  assert.ok(await sync.isDisabled());
+  assert.deepEqual(await page.evaluate(() => [__codexPowertoolsBridge.sample().tracker.action,
+    __codexPowertoolsBridge.sample().tracker.action]), ['refresh',undefined]);
+  await page.clock.setFixedTime(new Date('2026-12-20T03:04:01+08:00'));
   await page.evaluate(() => pulse());
-  await contains('.radar .hero','超时待确认');
+  await contains('.radar .hero .signal','预告时间已过，等待确认');
+  assert.doesNotMatch(await panel.locator('.radar').innerText(), /公共数据已过期|公共消息暂时无法核实/);
+  assert.equal(await panel.locator('.radar .digits').count(), 0);
   await contains('.profile','88%');
   const quotaColors = () => panel.locator('.profile').evaluate(profile => [
     ...Array.from(profile.querySelectorAll('.gauge [stroke-dasharray]'), arc => getComputedStyle(arc).stroke),
@@ -557,9 +586,9 @@ async function run() {
   await page.locator('.scroll').evaluate(el => {el.scrollTop=0});
   for(const [mode, selector, text] of [
     ['empty','.hero','暂无预告'],['banked','.hero','已安排发卡'],['watch','.hero','可能重置'],
-    ['offline','.hero','等待同步'],['conflict','.hero','时间待核实'],['unknown','.hero','时间未定'],
+    ['offline','.hero .signal','公共数据已过期，等待同步'],['conflict','.hero','时间待核实'],['unknown','.hero','时间未定'],
     ['logout','.profile','未登录'],['partial','.credit','部分明细'],['backup','.note','非全量'],
-    ['late','.hero','超时待确认']
+    ['late','.hero .signal','预告时间已过，等待确认']
   ]){
     await scene(mode);
     await contains('.radar '+selector,text);
@@ -595,14 +624,37 @@ async function run() {
   await scene('scheduled');
   await contains('.radar .hero','已安排重置');
   assert.equal(await panel.locator('.radar > :visible').first().evaluate(el => el.matches('.hero')), true);
-  assert.equal(await panel.locator('.controls > button:visible').count(), 1);
-  const beforeSync = await page.evaluate(() => [version, checked, usageRevision]);
+  assert.equal(await panel.locator('.controls > button').count(), 0);
+  const readings = () => page.evaluate(() => [version, localRevision, usageRevision, checked, settings.checkedAt]);
+  const beforeSync = await readings();
   await sync.click();
   await page.waitForFunction(previous => version > previous, beforeSync[0]);
-  assert.deepEqual(await page.evaluate(() => [version, checked, usageRevision]),
-    [beforeSync[0] + 1, beforeSync[1], beforeSync[2]], 'manual sync only updates public data once');
+  assert.deepEqual(await readings(),[beforeSync[0]+1,...beforeSync.slice(1)],'public radar only');
+  assert.equal(await radarTab.getAttribute('aria-selected'), 'true');
   assert.ok(await page.locator('.record').count() > 0);
   await contains('.profile','88%');
+  const settingsTab = panel.getByRole('tab',{name:'设置'});
+  await settingsTab.click();
+  assert.equal(await sync.isVisible(),false);
+  assert.equal(await panel.locator('button.round:visible').count(),0);
+  await page.clock.setFixedTime(new Date('2026-12-20T03:05:30+08:00'));
+  await page.evaluate(() => pulse());
+  await panel.getByRole('button',{name:'检查更新'}).click();
+  await page.waitForFunction(() => settings.checkedAt===Date.now());
+  assert.deepEqual((await readings()).slice(0,4),[beforeSync[0]+1,...beforeSync.slice(1,4)],'version check only');
+  assert.equal(await settingsTab.getAttribute('aria-selected'),'true');
+  await contains('.pt-checked',await page.evaluate(() => new Date(settings.checkedAt).toLocaleString()));
+  await panel.getByRole('tab',{name:'概览'}).click();
+  assert.ok(await page.evaluate(() => {
+    pulse();
+    const reading = __codexPowertoolsBridge.sample().tracker;
+    return localSample ? reading.localRevision===localRevision : reading.usageRevision===usageRevision;
+  }));
+  await radarTab.click();
+  await contains('.radar .hero','03:04:00');
+  await panel.getByRole('button',{name:'核验账号'}).click();
+  await page.waitForFunction(() => checked===Date.now());
+  assert.deepEqual((await readings()).slice(0,3),[beforeSync[0]+1,...beforeSync.slice(1,3)],'account verification only');
   await scene('late');
   await page.click('#theme');
   await page.mouse.move(1,1);

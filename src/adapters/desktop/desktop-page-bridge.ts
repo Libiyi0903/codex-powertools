@@ -17,7 +17,7 @@ import { mountNavigation } from '../../frontend/shell/sidebar-navigation.ts';
 import { mountDashboard } from '../../frontend/shell/dashboard.ts';
 import { mountSettings } from '../../frontend/shell/settings.ts';
 import { mountOverview } from '../../frontend/overview/usage-overview.ts';
-import type { Reading, RenderResult } from '../../contracts/desktop-bridge.ts';
+import type { Reading, RenderResult, SettingsReceipt } from '../../contracts/desktop-bridge.ts';
 import type { RadarView } from '../../contracts/reset-radar.ts';
 import type { Rpc } from './desktop-requests.ts';
 
@@ -32,10 +32,10 @@ const BRIDGE_HANDLE = 'globalThis.__codexPowertoolsBridge';
 
 // Both the offline fixture and the isolated desktop world execute this exact
 // installation in one JS task. No account or network lookup in the installer.
-export function bridgeScript(leaseMs: number, bindingSalt?: string, publicRadar?: RadarView) {
+export function bridgeScript(leaseMs: number, bindingSalt?: string, publicRadar?: RadarView, settingsOnly = false) {
   const args = [leaseMs, mountMetrics, positionMetrics, metricsStyle, createQuotaUI, describeQuota,
     mountGit, gitStyle, overlapsNative, watchDesktopQuota, bindingSalt, mountNavigation, mountDashboard,
-    dashboardStyle, publicRadar, mountOverview, watchDesktopTask, metricsTemplate];
+    dashboardStyle, publicRadar, mountOverview, watchDesktopTask, metricsTemplate, settingsOnly];
   const helpers = [createDom, dashboardControls, createRadarLinks, mountRadar, mountSettings].map(fn => fn.toString()).join('\n');
   return '(() => {\n' + helpers + '\nreturn (' + installBridge.toString() + ')(' + args.map(value =>
     typeof value === 'function' ? value.toString() : JSON.stringify(value) ?? 'undefined').join(',') + '); })();true';
@@ -44,13 +44,23 @@ export function bridgeScript(leaseMs: number, bindingSalt?: string, publicRadar?
 // The isolated world disappears on document navigation. The supervisor
 // discards that page binding and rechecks the new document before attaching.
 export function desktop(rpc: Rpc, leaseMs = 8000, changed?: () => void, bindingSalt?: string,
-    initialRadar?: () => RadarView | undefined): Desktop {
+    initialRadar?: () => RadarView | undefined): Desktop & {
+      verifyMounts<T>(poll: () => Promise<T>): Promise<{ summary: T; mounted: string[] }>;
+    } {
+  // Reuse the worker's page samples. Do not attach another session or collect
+  // conversation identities to verify an automatic handover.
+  let mounted: Set<string> | undefined;
   return {
+    async verifyMounts(poll) {
+      mounted = new Set();
+      try { return { summary: await poll(), mounted: [...mounted] }; }
+      finally { mounted = undefined; }
+    },
     async list() {
       const { targetInfos } = await rpc<{ targetInfos: Target[] }>('Target.getTargets');
       return targetInfos.filter(t => t.type === 'page' && t.url.startsWith('app:')).map(t => t.targetId);
     },
-    async attach(targetId) {
+    async attach(targetId, settingsOnly = false) {
       const { sessionId } = await rpc<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
       const detach = () => rpc('Target.detachFromTarget', { sessionId }).catch(() => {});
       try {
@@ -67,17 +77,27 @@ export function desktop(rpc: Rpc, leaseMs = 8000, changed?: () => void, bindingS
           if (answer.exceptionDetails || answer.result?.value === undefined) throw new Error('Page changed');
           return answer.result.value;
         }
-        await evaluate(bridgeScript(leaseMs, bindingSalt, initialRadar?.()));
+        await evaluate(bridgeScript(leaseMs, bindingSalt, settingsOnly ? undefined : initialRadar?.(), settingsOnly));
         const bridge = BRIDGE_HANDLE;
         // The app owns this QueryClient. Keep its read-only subscription
         // scoped to the current document and separate from the UI world.
         let handle: string | undefined;
-        if (bindingSalt) {
+        async function startUsage() {
+          if (!bindingSalt || handle) return;
           const expression = '(' + observeUsageCache.toString() + ')(' + JSON.stringify(bindingSalt) + ',' + leaseMs + ')';
           const observer = await rpc<{ result?: { objectId?: string } }>('Runtime.evaluate',
             { expression, returnByValue: false, silent: true }, sessionId).catch(() => undefined);
           handle = observer?.result?.objectId;
         }
+        async function stopUsage() {
+          if (!handle) return;
+          const reply = await rpc<{ exceptionDetails?: unknown }>('Runtime.callFunctionOn', { objectId: handle,
+            silent: true, functionDeclaration: 'function(){this.dispose()}' }, sessionId);
+          if (reply.exceptionDetails) throw new Error('Usage subscription is still active');
+          await rpc('Runtime.releaseObject', { objectId: handle }, sessionId).catch(() => {});
+          handle = undefined;
+        }
+        if (!settingsOnly) await startUsage();
         async function usage() {
           if (!handle) return;
           const reply = await rpc<Evaluation<Pick<Reading, 'usageCache' | 'cacheOwner' | 'cacheSubscribed' | 'cacheWait'>>>('Runtime.callFunctionOn', {
@@ -94,9 +114,9 @@ export function desktop(rpc: Rpc, leaseMs = 8000, changed?: () => void, bindingS
         async function listen() {
           listening = true;
           try {
-            while (!disposed && changed) {
+            while (!disposed && changed && !settingsOnly) {
               const dirty = await evaluate<boolean>(bridge + '.waitForChange()', true);
-              if (!disposed && dirty) changed();
+              if (!disposed && !settingsOnly && dirty) changed();
             }
           } catch {
             // Background windows can suspend timers. Retry on the next
@@ -104,9 +124,32 @@ export function desktop(rpc: Rpc, leaseMs = 8000, changed?: () => void, bindingS
           } finally { listening = false; }
         }
         return {
+          async settingsOnly(only, view) {
+            const receipts = mounted;
+            receipts?.delete(targetId);
+            if (only) {
+              settingsOnly = true;
+              await stopUsage();
+            }
+            const receipt = await evaluate<SettingsReceipt>(
+              bridge + '.settingsOnly(...' + JSON.stringify([only, view]) + ')');
+            if (!only && receipt.available === true) {
+              await startUsage();
+              settingsOnly = false;
+            }
+            if (!disposed && receipt.available === true) receipts?.add(targetId);
+            return receipt;
+          },
           async sample() {
+            const receipts = mounted;
+            receipts?.delete(targetId);
+            if (settingsOnly) throw new Error('Desktop enhancements disabled');
             if (changed && !listening && !disposed) void listen();
-            const [reading, cache] = await Promise.all([evaluate<Reading>(bridge + '.sample()'), usage()]);
+            const expression = bridge + (receipts ? '.sample(true)' : '.sample()');
+            const [reading, cache] = await Promise.all([
+              evaluate<Reading & { settingsAvailable?: boolean }>(expression), usage(),
+            ]);
+            if (!disposed && reading.settingsAvailable === true) receipts?.add(targetId);
             return cache && !disposed ? { ...reading, ...cache } : reading;
           },
           taskStatus: (...args) => evaluate<TaskReading | null>(bridge + '.taskStatus(...' + JSON.stringify(args) + ')'),
@@ -120,12 +163,8 @@ export function desktop(rpc: Rpc, leaseMs = 8000, changed?: () => void, bindingS
           present: next => evaluate<RenderResult>(bridge + '.present(' + JSON.stringify(next) + ')'),
           async dispose() {
             disposed = true;
-            if (handle) {
-              await rpc('Runtime.callFunctionOn', { objectId: handle, silent: true,
-                functionDeclaration: 'function(){this.dispose()}' }, sessionId).catch(() => {});
-              await rpc('Runtime.releaseObject', { objectId: handle }, sessionId).catch(() => {});
-              handle = undefined;
-            }
+            mounted?.delete(targetId);
+            await stopUsage().catch(() => {});
             try { await evaluate(bridge + '?.dispose();true'); }
             catch { /* Gone or reloaded. The lease handles a lost connection. */ }
             await detach();

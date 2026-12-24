@@ -11,7 +11,7 @@ import type { RadarView, ResetEvent } from '../../contracts/reset-radar.ts';
 export function mountRadar(describe: typeof describeQuota, dispatch: (action: DashboardAction) => void,
     controls: ReturnType<typeof dashboardControls>) {
   const { el, box, span, svg } = createDom();
-  const { icon, dial, button, roundButton } = controls;
+  const { icon, dial, button } = controls;
   function dot(fill: string, square = false) {
     const mark = svg('svg', { class: 'dot', width: 8, height: 8, fill, 'aria-hidden': 'true' });
     mark.append(square ? svg('rect', { width: 8, height: 8, rx: 2 }) : svg('circle', { cx: 4, cy: 4, r: 4 }));
@@ -55,13 +55,8 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
   let saved: PersonalPreview | undefined;
   let quota: QuotaView = { state: 'loading' };
   let year = new Date().getFullYear(), selected = '', limit = 3, announcements = 3;
-  let lastAccount = '', lastHero = '', lastStatus = '', lastManual = -Infinity, lastSync = -Infinity;
-  const sync = roundButton('同步雷达', () => {
-    lastSync = Date.now();
-    dispatch('refresh');
-    tick();
-  });
-  sync.title = '按数据源缓存周期同步，最快每分钟一次';
+  let lastAccount = '', lastHero = '', lastStatus = '', lastManual = -Infinity;
+  const sync = controls.refreshButton(() => dispatch('refresh'));
   const verify = button('核验账号', 'border', () => {
     lastManual = Date.now();
     dispatch('verify');
@@ -90,32 +85,35 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
       lastStatus = statusKey;
       stamp.hidden = !radar;
       cacheError.hidden = !radar?.cacheFailed;
-      stamp.textContent = radar?.updatedAt ?
+      stamp.textContent = radar?.updatedAt != null ?
         (radar.source === 'backup' ? '备用源 · ' : '') + (stale ? '上次同步 ' + local(radar.updatedAt, now) :
           '更新于 ' + clock(radar.updatedAt, true)) : radar?.loading ? '正在同步…' : '';
-      error.hidden = !radar?.error && !stale;
-      error.textContent = radar?.error || (stale ? '公共数据已过期，等待重新同步。' : '');
+      stamp.title = radar?.syncFailed && !stale ? '本次同步未成功，当前数据仍在有效期内。' : '';
+      // The panel clock can reach the deadline before the next worker message.
+      error.textContent = stale && radar?.updatedAt != null ? '' : radar?.error ?? '';
+      error.hidden = !error.textContent;
     }
     const latest = radar?.history[0], average = radar?.stats.averageMs;
     const until = s && due != null && !late && !stale && !s.conflict ? due : null;
     const elapsed = latest && latest.at <= now ? now - latest.at : null;
     const fraction = until && s && until > s.at && s.at <= now ? (now - s.at) / (until - s.at) :
       !s && elapsed != null && average ? elapsed / average : null;
-    const signature = JSON.stringify([!!radar, radar?.source, !!radar?.updatedAt,
-      !radar?.updatedAt && radar?.loading, s, stale, late, watch, dateKey(now), latest, radar?.announcement,
+    const signature = JSON.stringify([!!radar, radar?.source, radar?.updatedAt != null,
+      radar?.updatedAt == null && radar?.loading, s, stale, late, watch, dateKey(now), latest, radar?.announcement,
       fraction != null && Math.round(fraction * 100), (!s || late) && Math.floor(now / 60000)]);
     if (signature !== lastHero) {
       lastHero = signature;
       countdown = undefined;
       const status = !radar ? '正在加载预告…' :
-        !radar.updatedAt ? radar.loading ? '正在同步预告…' : '暂无可用数据' :
-        stale ? '预告已过期，等待同步' : s?.conflict ? '时间待核实' : late ? '超时待确认' :
+        radar.updatedAt == null ? radar.loading ? '正在同步预告…' : '暂无可用数据' :
+        stale ? '公共数据已过期，等待同步' : s?.conflict ? '时间待核实' : late ? '预告时间已过，等待确认' :
         s ? s.kind === 'banked' ? '已安排发卡' : '已安排重置' : watch ? '可能重置' : '暂无预告';
       const detail = !radar ? '等待预告和历史记录。' :
-        s ? (late ? '预告时间已到，等待新的执行记录。' : '公开计划尚待执行。') + '个人到账情况以账号核验为准。' :
+        s && stale ? (late ? '原预告时间已过，尚未确认是否执行。' : '以下为上次同步的预告，当前安排待核实。') :
+        s ? (late ? '尚未收到执行记录。' : '公开计划尚待执行。') + '个人到账情况以账号核验为准。' :
         watch && !stale ? watch.text + (watch.chance == null ? '' : ' · 上游估计 ' + watch.chance + '%') :
         '';
-      const intro = box('intro', box('signal', status, stamp),
+      const intro = box('intro', box('signal', status, box('sync-time', stamp, sync.node)),
         el('h2', '', span('Codex'), ' 重置雷达'));
       if (detail) intro.append(el('p', '', detail));
       hero.replaceChildren(intro);
@@ -404,15 +402,8 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
     const now = Date.now();
     renderHero(now);
     renderProfile(now);
+    sync.update('同步雷达', !!radar?.loading, !radar, '同步公共预告和历史记录，遵循数据源缓存周期');
     verify.disabled = now - lastManual < 2500;
-    sync.setAttribute('aria-busy', String(!!radar?.loading));
-    sync.disabled = !radar || radar.loading || now - lastSync < 2500;
-    if (now - lastSync < 2500 && !radar?.loading) stamp.textContent = '已检查同步周期';
-    else if (lastSync !== -Infinity && now - lastSync >= 2500) {
-      lastSync = -Infinity;
-      lastStatus = '';
-      renderHero(now);
-    }
     const signature = radar?.revision + '/' + Math.floor(now / 60000);
     if (radar && lastStats !== signature) {
       lastStats = signature;
@@ -464,7 +455,7 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
     if (visible || hero.childElementCount) renderPublic(previous);
   }
   return {
-    pane, sync, tick, open, close, clearAccount, preload, revision: () => radar?.revision,
+    pane, tick, open, close, clearAccount, preload, revision: () => radar?.revision,
     show() { if (!hero.childElementCount) renderPublic(); },
     remember(next?: PersonalPreview) {
       saved = next;

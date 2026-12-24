@@ -238,8 +238,9 @@ function fixture(crypto: unknown = webcrypto, salt = 'salt') {
   const editor = { getBoundingClientRect: rect, closest: (_selector: string): object | null => null };
   const editors = [editor];
   let placement = 'thread';
+  let dot = false;
   const owner = {
-    matches: (s: string) => s === '[data-codex-composer-root]',
+    matches: (s: string) => s === '[data-codex-composer-root]' || (dot && s === '[data-dot-composer]'),
     closest: (_selector: string): object | null => null,
     getAttribute: (s: string) => s === 'data-composer-placement' ? placement : null,
     children: [{ matches: () => true, getAttribute: (): string => threadA }],
@@ -280,6 +281,7 @@ function fixture(crypto: unknown = webcrypto, salt = 'salt') {
       return { change(value: string) { id = value; }, remove() { roots.splice(roots.indexOf(root), 1); } };
     },
     place(value: string) { placement = value; },
+    setDot(value: boolean) { dot = value; },
     emit(data: object, extra = {}) {
       listeners.get('message')?.({ source: window, origin, data: { hostId: 'local', ...data }, ...extra });
     },
@@ -377,6 +379,26 @@ test('the side pane requires its own ID and rejects stale frames after close and
   assert.notEqual(sample().panes![0]!.revision, right.revision);
   assert.equal(bridge.present(frame).accepted, false);
   assert.equal(sample().revision, main.revision);
+  bridge.dispose();
+});
+
+test('a Dot composer never inherits a retained local portal or accepts a late draft frame', () => {
+  const { bridge, sample, place, setDot } = fixture(null);
+  const local = sample();
+  place('home');
+  const draft = sample();
+  setDot(true);
+  place('thread');
+  const dot = sample();
+  assert.equal(dot.state, 'dot-composer');
+  assert.equal(dot.threadId, null);
+  assert.equal(dot.pending, undefined);
+  assert.equal(bridge.present({ revision: local.revision, threadId: threadA, label: 'stale' }).accepted, false);
+  assert.equal(bridge.present({ revision: draft.revision, threadId: null, label: null, quota: { state: 'loading' } }).accepted, false);
+  setDot(false);
+  const restored = sample();
+  assert.equal(restored.threadId, threadA);
+  assert.notEqual(restored.revision, local.revision);
   bridge.dispose();
 });
 

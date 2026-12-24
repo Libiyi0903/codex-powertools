@@ -322,7 +322,8 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     host.style.display = 'block';
     onToggle(true);
     // 鼠标打开时聚焦页面容器，避免把选中的标签绘制成键盘焦点。
-    const selectedTab = event.detail === 0 ? root.querySelector<HTMLElement>('[role=tab][aria-selected=true]') : null;
+    const selectedTab = event.detail === 0 ? root.querySelector<HTMLElement>(
+      '[role=tablist]:not([hidden]) [role=tab][aria-selected=true]') : null;
     (selectedTab ?? root).focus({ preventScroll: true });
     resize.observe(pane);
     return true;
@@ -501,7 +502,8 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
   addEventListener('keydown', e => {
     if (!active || !e.isTrusted || e.key !== 'Escape' || composing || e.isComposing) return;
     if (e.defaultPrevented || (e.target instanceof Element && e.target.closest(rightArea)) ||
-        root.querySelector('select:open') || nativePopupOpen()) return;
+        root.querySelector('select:open,[role=combobox][aria-expanded=true],.pt-confirm:not([hidden])') ||
+        nativePopupOpen()) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     close();
@@ -596,5 +598,15 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     host.remove();
     style.remove();
   }
-  return { root, reconcile, isOpen: () => !!active, available: () => button.isConnected, close, notice, dispose };
+  return { root, reconcile, isOpen: () => !!active, available: () => button.isConnected, close, notice, dispose,
+    settingsAvailable() {
+      if (active) return active.isConnected && visible(host);
+      const pane = mainPane();
+      return !!pane && !pane.inert && button.isConnected && visible(button, true);
+    },
+    setPaused(paused: boolean) {
+      if (paused) removeNotice();
+      button.lastChild!.textContent = paused ? 'Powertools · 已暂停' : 'Powertools';
+    },
+  };
 }

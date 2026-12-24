@@ -50,6 +50,14 @@ try {
   const tab = name => panel.getByRole('tab', { name, exact: true });
   const pane = panel.getByRole('tabpanel', { name: '设置' });
   const button = name => pane.getByRole('button', { name, exact: true });
+  const toggle = name => pane.getByRole('switch', { name, exact: true });
+  const enabled = toggle('启用 Powertools');
+  const auto = toggle('启动时自动检查更新');
+  const hot = toggle('空闲时自动热更新');
+  const channel = pane.getByRole('combobox', { name: '更新渠道' });
+  const menu = pane.getByRole('listbox', { name: '更新渠道' });
+  const stable = menu.getByRole('option', { name: '稳定版 (Stable)' });
+  const beta = menu.getByRole('option', { name: '测试版 (Beta)' });
   const confirm = pane.getByRole('group', { name: '确认版本切换' });
   const shot = async name => {
     await page.mouse.move(0, 0);
@@ -79,9 +87,10 @@ try {
         .map(el => [el.className, el.scrollWidth, el.clientWidth]));
     assert.deepEqual(overflow, [], 'Horizontal clipping in settings');
   };
+  const preferences = { revision: 7, enabled: true, autoCheckUpdates: true, autoInstallUpdates: false };
   const local = {
     source: 'source', activeVersion: '1.2.0', channel: 'main', density: 'standard',
-    local: true, eligible: true, watching: true, phase: 'idle', components: ['desktop', 'cli'], updaterVersion: 2,
+    local: true, eligible: true, watching: true, phase: 'idle', components: ['desktop', 'cli'], updaterVersion: 2, preferences,
   };
   const packageView = { ...local, source: 'package', local: false, eligible: false, watching: false };
   const offer = {
@@ -275,20 +284,102 @@ try {
   assert.match(await pane.innerText(), /正在读取本机安装状态/);
   await present(undefined);
   assert.match(await pane.innerText(), /设置暂不可用/);
+  await present({ ...local, preferences: undefined });
+  assert.match(await pane.innerText(), /下次完整启动后可用/);
+  assert.equal(await pane.getByRole('switch', { disabled: true }).count(), 3);
+  assert.equal(await button('检查更新').isEnabled(), true);
+  assert.equal(await channel.isEnabled(), true);
   // Local install controls remain usable even during account revalidation.
   await present(local, true);
-  assert.deepEqual(await pane.getByRole('heading').allTextContents(), ['系统与维护', '终端显示', '关于']);
+  assert.deepEqual(await pane.getByRole('heading').allTextContents(), ['通用','系统与维护', '终端显示', '关于']);
   assert.match(await pane.innerText(), /开发模式运行中/);
   assert.match(await pane.innerText(), /本地源码 · biyi · 基础版本 v1\.2\.0/);
   assert.match(await pane.innerText(), /已启用.*自动加载本地修改/);
-  assert.match(await pane.innerText(), /启动时自动检查.*确认后安装/);
+  assert.match(await pane.innerText(), /启动时自动检查.*12 小时/s);
+  assert.equal(await enabled.getAttribute('aria-checked'),'true');
+  assert.equal(await auto.getAttribute('aria-checked'),'true');
+  assert.equal(await hot.isDisabled(),true);
+  assert.equal(await hot.getAttribute('aria-checked'),'false');
+  assert.equal(await pane.locator('.pt-version').innerText(),'源码基线 v1.2.0');
+  const project = pane.getByRole('link',{name:'Codex Powertools'});
+  assert.equal(await project.getAttribute('href'),'https://github.com/Libiyi0903/codex-powertools');
+  assert.equal(await project.getAttribute('rel'),'noopener noreferrer');
+  assert.equal(await pane.locator('section').last().locator('.pt-option').count(),4);
   assert.equal(await button('尚未安装发行包').count(), 0);
   assert.equal(await pane.locator('section').first().getByRole('button').count(), 0);
   assert.equal(await button('标准').getAttribute('aria-pressed'), 'true');
-  assert.equal(await button('正式版').getAttribute('aria-pressed'), 'true');
-  await button('正式版').click();
+  assert.equal(await channel.innerText(), '稳定版 (Stable)');
+  const refresh = panel.locator('button.round:visible');
+  assert.equal(await panel.locator('.controls > button').count(),0);
+  assert.equal(await refresh.count(),0);
+  assert.equal(await button('检查更新').count(),1);
+  const detect=button('检测空闲');
+  const diagnostic={...local,activityCheck:{state:'ready'}};
+  const at=Date.parse('2026-12-21T10:12:03+08:00');
+  assert.equal(await detect.count(),0);
+  for(const hidden of [
+    {...diagnostic,source:'package'},
+    {...diagnostic,preferences:undefined},
+    {...diagnostic,preferences:{...preferences,enabled:false}},
+    {...diagnostic,preferences:{...preferences,autoCheckUpdates:false}},
+  ]){
+    await present(hidden);
+    assert.equal(await detect.count(),0);
+  }
+  await present(diagnostic);
+  assert.equal(await pane.locator('section').last().locator('.pt-option').count(),4);
+  assert.equal(await hot.isDisabled(),true);
+  assert.match(await pane.innerText(),/本地源码由 biyi 监听/);
+  assert.match(await pane.innerText(),/仅检测一次.*30 秒.*不会授权/);
+  await detect.evaluate(el=>el.click());
   await action(undefined);
-  await button('测试版').evaluate(el => el.click());
+  await detect.click();
+  assert.equal(await detect.isDisabled(),true);
+  await action('pt:activity');
+  await present({...diagnostic,activityCheck:{state:'checking'}});
+  assert.equal(await detect.getAttribute('aria-busy'),'true');
+  assert.match(await pane.innerText(),/正在检测/);
+  await action(undefined);
+  for(const [state,dot,expected] of [
+    ['busy','busy',/10:12:03.*忙碌.*Dot 忙碌/],
+    ['unknown','unknown',/10:12:03.*无法核实.*Dot 无法核实/],
+    ['idle','idle',/10:12:03.*空闲.*Dot 空闲/],
+    ['idle',undefined,/10:12:03.*空闲/],
+  ]){
+    await present({...diagnostic,activityCheck:{state,dot,at}});
+    assert.equal(await detect.isEnabled(),true);
+    assert.match(await pane.innerText(),expected);
+    if(!dot)assert.doesNotMatch(await pane.innerText(),/Dot/);
+    assert.equal(await hot.getAttribute('aria-checked'),'false');
+    await action(undefined);
+  }
+  await present({...diagnostic,activityCheck:{state:'unknown',dot:'unknown',at,dotReason:'任务列表不完整或未同步'}});
+  assert.match(await pane.innerText(),/Dot 无法核实.*任务列表不完整或未同步/);
+  await present({...ready,activityCheck:{state:'checking'}});
+  await button('现在更新').click();
+  await present({...ready,activityCheck:{state:'busy',dot:'idle',at}});
+  assert.equal(await confirm.isVisible(),true,'A read-only result must not revoke the same offer');
+  assert.equal(await focused(button('取消')),true);
+  await button('取消').click();
+  await present({...diagnostic,activityCheck:{state:'busy',dot:'idle',at}});
+  await detect.scrollIntoViewIfNeeded();
+  await shot('activity-light');
+  await present(local);
+  await button('检查更新').evaluate(el => el.click());
+  await action(undefined);
+  await channel.evaluate(el => el.click());
+  assert.equal(await menu.isVisible(), false);
+  await channel.click();
+  assert.equal(await stable.getAttribute('aria-selected'), 'true');
+  assert.equal(await beta.getAttribute('aria-selected'), 'false');
+  await stable.click();
+  await action(undefined);
+  assert.equal(await focused(channel), true);
+  await channel.click();
+  await beta.evaluate(el => el.click());
+  assert.equal(await menu.isVisible(), true);
+  await pane.getByRole('heading',{name:'关于'}).click();
+  assert.equal(await menu.isVisible(), false);
   await action(undefined);
   for (const [label, value] of [['精简', 'compact'], ['详细', 'detail'], ['标准', 'standard']]) {
     await button(label).click();
@@ -296,15 +387,29 @@ try {
     await present({ ...local, density: value });
     assert.equal(await button(label).getAttribute('aria-pressed'), 'true');
   }
-  await button('测试版').click();
+  await channel.press('Enter');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await channel.getAttribute('aria-activedescendant'),await beta.getAttribute('id'));
+  await page.keyboard.press('Escape');
+  assert.equal(await menu.isVisible(),false);
+  assert.equal(await focused(channel),true);
+  await action(undefined);
+  await channel.press('End');
+  await page.keyboard.press('Home');
+  assert.equal(await channel.getAttribute('aria-activedescendant'),await stable.getAttribute('id'));
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
   await action('pt:channel:dev');
   await present({ ...local, channel: 'dev' });
-  assert.equal(await button('测试版').getAttribute('aria-pressed'), 'true');
+  assert.equal(await channel.innerText(), '测试版 (Beta)');
+  assert.equal(await focused(channel),true);
   await button('检查更新').click();
   await action('pt:check');
   for (const phase of ['checking', 'applying', 'pending']) {
     await present({ ...ready, phase });
-    assert.equal(await pane.locator('button:enabled').count(), 0, phase);
+    assert.equal(await pane.locator('button:enabled:not([role=switch])').count(), 0, phase);
+    assert.equal(await enabled.isEnabled(),true,'Allow pausing during updates');
+    assert.equal(await auto.isEnabled(),true,'Allow revoking background checks');
     if (phase === 'checking') assert.match(await pane.innerText(), /正在检查/);
   }
   const cached = { ...ready, cached: true, message: '已通过备用来源检查更新。' };
@@ -324,6 +429,11 @@ try {
   assert.match(await confirm.innerText(), /暂停 biyi 源码热更新/);
   assert.equal(await focused(button('取消')), true);
   await shot('confirm-light');
+  await present({ ...cached, message: '正在等待全部会话空闲。' });
+  assert.equal(await pane.getByRole('status').innerText(), '正在等待全部会话空闲。');
+  assert.equal(await confirm.isVisible(), true, 'An idle status pulse must not discard a valid confirmation');
+  assert.equal(await focused(button('取消')), true);
+  assert.equal(await pane.locator('details p').isVisible(), true);
   await button('取消').click();
   await action(undefined);
   assert.equal(await confirm.isVisible(), false);
@@ -340,6 +450,11 @@ try {
   await present({ ...ready, deferred: true });
   assert.equal(await button('稍后').count(), 0);
   assert.match(await pane.getByRole('status').innerText(), /已选择稍后/);
+  await present({ ...cached, deferred: true });
+  assert.match(await pane.getByRole('status').innerText(), /备用来源.*已选择稍后.*手动更新/);
+  await present({ ...ready, deferred: true, message: '未能保存稍后设置，重新启动后请核对。' });
+  assert.match(await pane.getByRole('status').innerText(), /未能保存/);
+  assert.doesNotMatch(await pane.getByRole('status').innerText(), /12 小时/);
   await button('现在更新').click();
   await action(undefined);
   assert.equal(await confirm.isVisible(), true);
@@ -356,6 +471,11 @@ try {
   await action(undefined);
   await button('确认切换').click();
   await action('pt:confirm:' + ready.alternate.token);
+  const alternateBlocked='已安装的发行包与当前宿主协议不兼容。';
+  await present({ ...ready, alternateBlocked });
+  assert.equal(await button('切换到正式版 v1.2.0').isDisabled(), true);
+  assert.ok((await pane.innerText()).includes(alternateBlocked));
+  assert.equal(await button('现在更新').isEnabled(), true, 'An unrelated offer remains available');
   const source = { token: '00000000-0000-4000-8000-000000000004', version: 'biyi', notes: '' };
   await present({ ...packageView, channel: 'dev', local: true, eligible: true, alternate: source });
   await button('切换到本地源码 biyi').click();
@@ -366,12 +486,13 @@ try {
   assert.match(await pane.innerText(), /发行包运行中/);
   assert.match(await pane.innerText(), /请先回到 biyi 分支/);
   assert.equal(await button('切换到本地源码 biyi').count(), 0);
-  await button('正式版').click();
+  await channel.click();
+  await stable.click();
   await action('pt:channel:main');
   const limited = { ...packageView, components: ['desktop'], phase: 'error',
     message: 'GitHub 请求已达上限，请在 20:47:05 后重试。', retryAt: Date.now() + 60_000 };
   await present(limited);
-  assert.deepEqual(await pane.getByRole('heading').allTextContents(), ['关于']);
+  assert.deepEqual(await pane.getByRole('heading').allTextContents(), ['通用','关于']);
   assert.equal(await pane.getByRole('status').innerText(), limited.message);
   assert.equal(await button('检查更新').isDisabled(), true);
   await present({ ...limited, retryAt: Date.now() - 1000 });
@@ -381,6 +502,87 @@ try {
   assert.equal(await button('检查更新').isEnabled(), true);
 
   const released = { ...ready, ...packageView, phase: 'ready', channel: 'dev' };
+  await present({ ...released, manualInstallBlocked:'此版本不支持当前 Codex。' });
+  assert.equal(await button('现在更新').isDisabled(),true);
+  assert.match(await pane.innerText(),/此版本不支持当前 Codex/);
+  await present({ ...packageView, autoInstallBlocked:'无法核实后台任务状态。' });
+  assert.equal(await hot.isDisabled(),true);
+  assert.match(await pane.innerText(),/无法核实后台任务状态/);
+  await present(packageView);
+  assert.equal(await pane.locator('.pt-version').innerText(),'v1.2.0');
+  await enabled.evaluate(el=>el.click());
+  await action(undefined);
+  await enabled.press('Space');
+  await action('pt:pref:enabled:0:7');
+  const paused = { ...ready,preferences:{...preferences,revision:8,enabled:false} };
+  const syncMode = async (only,view) => page.evaluate(({only,view})=>
+    globalThis.__codexPowertoolsBridge.settingsOnly(only,view),{only,view});
+  assert.deepEqual(await syncMode(true,paused),{available:true,action:undefined});
+  assert.equal(await focused(enabled),true);
+  assert.equal(await refresh.isVisible(),false);
+  assert.equal(await tab('概览').isVisible(),false);
+  assert.equal(await enabled.getAttribute('aria-checked'),'false');
+  assert.deepEqual(await pane.getByRole('heading').allTextContents(),['通用','关于']);
+  assert.equal(await hot.isDisabled(),true);
+  assert.equal(await auto.isDisabled(),true);
+  assert.equal(await channel.isDisabled(),true);
+  assert.equal(await button('稍后').count(),0);
+  assert.equal(await button('现在更新').count(),0);
+  assert.equal(await pane.locator('summary').count(),1);
+  await button('检查更新').click();
+  assert.deepEqual(await syncMode(true,paused),{available:true,action:'pt:check'});
+  await shot('disabled');
+  await enabled.press('Enter');
+  assert.deepEqual(await syncMode(true,paused),{available:true,action:'pt:pref:enabled:1:8'});
+  await syncMode(true,{...paused,preferenceError:'偏好保存失败。'});
+  assert.equal(await pane.getByRole('alert').innerText(),'偏好保存失败。');
+  assert.equal(await enabled.getAttribute('aria-checked'),'false');
+  await syncMode(false,packageView);
+  assert.equal(await focused(enabled),true);
+  assert.equal(await refresh.count(),0);
+  assert.ok(await button('检查更新').isVisible());
+  assert.equal(await tab('设置').getAttribute('aria-selected'),'true');
+  await auto.click();
+  await action('pt:pref:autoCheckUpdates:0:7');
+  await present({...packageView,preferences:{...preferences,revision:8,autoCheckUpdates:false}});
+  assert.equal(await hot.count(),0);
+  assert.match(await pane.innerText(),/空闲热更新随之暂停/);
+  await auto.press('Space');
+  await action('pt:pref:autoCheckUpdates:1:8');
+  await present(packageView);
+  await hot.click();
+  await action(undefined);
+  const permission=pane.getByRole('group',{name:'确认自动热更新'});
+  assert.match(await permission.innerText(),/稳定版.*同大版本.*CLI/);
+  await page.keyboard.press('Escape');
+  assert.equal(await permission.isVisible(),false);
+  assert.equal(await focused(hot),true);
+  await hot.click();
+  await present({...packageView,channel:'dev'});
+  assert.equal(await permission.isVisible(),false,'Channel changes revoke authorization prompts');
+  await hot.click();
+  assert.match(await permission.innerText(),/测试版/);
+  await button('确认启用').click();
+  await action('pt:pref:autoInstallUpdates:1:7:dev');
+  await present({...packageView,channel:'dev',preferences:{...preferences,revision:8,autoInstallUpdates:true,authorizedChannel:'dev'}});
+  assert.equal(await hot.getAttribute('aria-checked'),'true');
+  await hot.click();
+  await action('pt:pref:autoInstallUpdates:0:8:dev');
+  await present(packageView);
+  await channel.click();
+  await shot('channel-light');
+  // If a split or resize removes the space below, put the options above
+  // the trigger without losing the keyboard highlight or dispatching a choice.
+  await page.setViewportSize({ width:1280,height:540 });
+  await pane.locator('.pt-channel-menu[data-above]').waitFor();
+  const topMenu=await menu.boundingBox(),anchor=await channel.boundingBox();
+  assert.ok(topMenu.y>=0 && topMenu.y+topMenu.height<anchor.y);
+  assert.equal(await focused(channel),true);
+  await page.setViewportSize({ width:1280,height:960 });
+  await pane.locator('.pt-channel-menu:not([data-above])').waitFor();
+  await channel.press('Tab');
+  assert.equal(await menu.isVisible(),false);
+  assert.equal(await focused(auto),true);
   await present({ ...released, components: ['desktop'] });
   await button('现在更新').click();
   assert.doesNotMatch(await confirm.innerText(), /CLI/);
@@ -393,6 +595,14 @@ try {
     await present(released);
     await page.waitForFunction(mode => getComputedStyle(document.querySelector('[data-codex-powertools-page]')
       .shadowRoot.querySelector('[data-pt-root]')).colorScheme === mode, theme);
+    await channel.click();
+    const bounds=await menu.boundingBox();
+    const scroll=await panel.locator('.scroll').boundingBox();
+    assert.ok(bounds && scroll && bounds.x>=scroll.x && bounds.x+bounds.width<=scroll.x+scroll.width+1 &&
+      bounds.y>=scroll.y && bounds.y+bounds.height<=scroll.y+scroll.height+1,'Narrow menu must stay in bounds');
+    await fits();
+    await shot('channel-narrow-'+theme);
+    await page.keyboard.press('Escape');
     await button('现在更新').click();
     await action(undefined);
     assert.equal(await confirm.isVisible(), true);
@@ -400,6 +610,10 @@ try {
     await shot('confirm-narrow-' + theme);
     await button('取消').click();
     await page.setViewportSize({ width: 425, height: 750 });
+    await present({...diagnostic,activityCheck:{state:'unknown',dot:'unknown',at,dotReason:'任务列表不完整或未同步'}});
+    await detect.scrollIntoViewIfNeeded();
+    await fits();
+    await shot('activity-narrow-'+theme);
     await present({ ...released, message: long, activeVersion: long, available: { ...offer, notes: long } });
     await pane.locator('summary').click();
     assert.equal(await pane.locator('details p').innerText(), long);
@@ -414,8 +628,41 @@ try {
   await shot('paused-dark');
   await action(undefined);
   await page.evaluate(() => globalThis.__codexPowertoolsBridge.dispose());
+  // Local design drafts are ignored by git. Never require one on a fresh clone.
+  const demo = new URL('../../docs/powertools-settings-prototype.html',import.meta.url);
+  if(existsSync(demo)) await checkPrototype(page,demo,shot,focused);
   assert.deepEqual(errors, [], 'Renderer must stay offline and error-free');
   console.log('Offline settings interactions, confirmations, themes and narrow layouts passed. Screenshots in ' + output);
 } finally {
   await browser.close();
+}
+
+async function checkPrototype(page,demo,shot,focused) {
+  await page.setViewportSize({ width:1080,height:963 });
+  await page.goto(demo.href);
+  const picker=page.getByRole('combobox',{name:'更新渠道'});
+  const demoMenu=page.getByRole('listbox',{name:'更新渠道'});
+  await picker.click();
+  assert.equal(await demoMenu.getByRole('option',{selected:true}).innerText(),'稳定版 (Stable)');
+  await shot('prototype-light');
+  await picker.press('Escape');
+  assert.equal(await demoMenu.isVisible(),false);
+  assert.equal(await focused(picker),true);
+  await picker.press('ArrowDown');
+  await picker.press('Space');
+  assert.equal(await picker.innerText(),'测试版 (Beta)');
+  await page.locator('#theme').click();
+  await picker.click();
+  await page.setViewportSize({width:345,height:650});
+  await picker.scrollIntoViewIfNeeded();
+  const demoBox=await demoMenu.boundingBox();
+  assert.ok(demoBox && demoBox.x>=0 && demoBox.x+demoBox.width<=345 && demoBox.y>=0 && demoBox.y+demoBox.height<=650);
+  await shot('prototype-dark');
+  await page.getByText('更新渠道',{exact:true}).click();
+  assert.equal(await demoMenu.isVisible(),false);
+  await picker.click();
+  await demoMenu.getByRole('option',{name:'稳定版 (Stable)'}).click();
+  assert.equal(await picker.innerText(),'稳定版 (Stable)');
+  await page.locator('#enabled').click();
+  assert.equal(await picker.isDisabled(),true);
 }

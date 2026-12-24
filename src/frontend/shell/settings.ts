@@ -1,42 +1,205 @@
-import type { MaintenanceAction, MaintenanceView, Choice } from '../../contracts/maintenance.ts';
+import type { MaintenanceAction, MaintenanceView, Choice, Channel } from '../../contracts/maintenance.ts';
 import type { dashboardControls } from './dashboard-controls.ts';
 import { createDom } from './dom.ts';
 
 // Shipped into the isolated renderer. Only pass typed choices back to the host.
 // Release notes and version labels always enter the document as text.
 export function mountSettings(dispatch: (action: MaintenanceAction)=>void, controls: ReturnType<typeof dashboardControls>) {
-  const {el,box}=createDom();
-  const {button}=controls;
+  const {el,box,svg}=createDom();
+  const {button,icon}=controls;
   const pane=box('pt-settings');
-  let previous='', confirmation:Choice|undefined;
+  type ActivityCheck=NonNullable<MaintenanceView['activityCheck']>;
+  let updateActivity:((check:ActivityCheck)=>void)|undefined;
+  let previous='';
+  let status:HTMLElement|undefined;
+  let closePicker:(()=>void)|undefined;
   let install:((token:string)=>boolean)|undefined;
   const header=(title:string,...rows:HTMLElement[])=>el('section','',el('h2','',title),box('card',...rows));
   const copy=(title:string|HTMLElement,description:string)=>box('pt-copy',el('strong','',title),el('p','',description));
   const row=(title:string|HTMLElement,description:string,...items:HTMLElement[])=>box('pt-option',copy(title,description),box('pt-choices',...items));
+  const channels={main:'稳定版 (Stable)',dev:'测试版 (Beta)'};
+  function channelPicker(channel:Channel,disabled:boolean,choose:(value:Channel)=>void) {
+    const values=['main','dev'] as const;
+    const list=box('pt-channel-menu');
+    list.id='pt-channels';
+    list.setAttribute('role','listbox');
+    list.setAttribute('aria-label','更新渠道');
+    list.hidden=true;
+    const trigger=button(channels[channel],'border pt-channel-button',()=>list.hidden?open():close());
+    trigger.id='pt-channel';
+    trigger.disabled=disabled;
+    trigger.setAttribute('role','combobox');
+    trigger.setAttribute('aria-label','更新渠道');
+    trigger.setAttribute('aria-describedby','pt-channel-hint');
+    trigger.setAttribute('aria-controls',list.id);
+    trigger.setAttribute('aria-expanded','false');
+    trigger.append(icon('next'));
+    let active=channel;
+    let viewport:Element|null=null;
+    let observer:ResizeObserver|undefined;
+    function close(){
+      observer?.disconnect();
+      viewport?.removeEventListener('scroll',position);
+      viewport=null;
+      closePicker=undefined;
+      list.hidden=true;
+      trigger.setAttribute('aria-expanded','false');
+      trigger.removeAttribute('aria-activedescendant');
+    }
+    function highlight(value:Channel){
+      active=value;
+      trigger.setAttribute('aria-activedescendant','pt-channel-'+value);
+      for(const item of options)item.toggleAttribute('data-active',item.id==='pt-channel-'+value);
+    }
+    function position(){
+      if(!viewport)return;
+      if(!trigger.isConnected){close();return;}
+      const rect=trigger.getBoundingClientRect();
+      const bounds=viewport.getBoundingClientRect();
+      const before=rect.top-bounds.top,after=bounds.bottom-rect.bottom;
+      list.toggleAttribute('data-above',after<list.scrollHeight+12&&before>after);
+      list.style.maxHeight=Math.max(0,Math.max(before,after)-10)+'px';
+    }
+    function open(){
+      viewport=pane.closest('.scroll');
+      if(!viewport)return;
+      closePicker=close;
+      list.hidden=false;
+      position();
+      observer=new ResizeObserver(position);
+      observer.observe(viewport);
+      viewport.addEventListener('scroll',position,{passive:true});
+      trigger.setAttribute('aria-expanded','true');
+      highlight(channel);
+    }
+    function select(value:Channel){
+      if(list.hidden||trigger.disabled)return;
+      close();
+      trigger.focus({preventScroll:true});
+      if(value!==channel)choose(value);
+    }
+    const options=values.map(value=>{
+      const item=box('pt-channel-option',channels[value]);
+      item.id='pt-channel-'+value;
+      item.setAttribute('role','option');
+      item.setAttribute('aria-selected',String(value===channel));
+      const tick=svg('svg',{viewBox:'0 0 24 24',width:17,height:17,'aria-hidden':'true'});
+      tick.append(svg('path',{d:'m5 12 4.2 4.3L19 6.7',stroke:'currentColor',fill:'none','stroke-width':2.3,'stroke-linecap':'round','stroke-linejoin':'round'}));
+      item.append(tick);
+      item.onpointermove=()=>{if(active!==value)highlight(value)};
+      item.onclick=e=>{if(e.isTrusted)select(value)};
+      return item;
+    });
+    list.append(...options);
+    // The trigger owns focus. Dismiss on Tab or an outside click without moving
+    // focus back from another control. A highlighted option is only a preview.
+    list.onmousedown=e=>e.preventDefault();
+    trigger.onblur=close;
+    trigger.onkeydown=e=>{
+      if(!e.isTrusted||e.isComposing||trigger.disabled)return;
+      if(e.key==='Escape'&&!list.hidden)close();
+      else if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){
+        if(list.hidden)open();
+        if(e.key==='Home'||e.key==='ArrowUp')highlight('main');
+        else highlight('dev');
+      } else if(!list.hidden&&(e.key==='Enter'||e.key===' '))select(active);
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const result=row('更新渠道','稳定版仅接收正式发布。测试版也会检查预发布版本。切回稳定版不会自动降级。',
+      box('pt-channel',trigger,list));
+    result.querySelector('p')!.id='pt-channel-hint';
+    return result;
+  }
   function requestInstall(token:string):boolean {
     return install?.(token)??false;
   }
   function clear(){
-    previous='';confirmation=undefined;install=undefined;
+    closePicker?.();
+    previous='';install=undefined;status=undefined;updateActivity=undefined;
+    pane.onkeydown=null;
     pane.replaceChildren(copy('设置','正在读取本机安装状态…'));
+  }
+  function activityPanel(check:ActivityCheck){
+    const labels={idle:'空闲',busy:'忙碌',unknown:'无法核实'};
+    const result=el('p','pt-checked');
+    result.setAttribute('aria-live','polite');
+    const hint=el('p','pt-checked','仅检测一次，不计入连续空闲 30 秒，也不会授权更新。');
+    hint.id='pt-activity-hint';
+    const detect=button('检测空闲','border pt-check',()=>{
+      if(detect.disabled)return;
+      render({state:'checking'});
+      dispatch('pt:activity');
+    },'clock');
+    detect.id='pt-activity';
+    detect.setAttribute('aria-describedby',hint.id);
+    let last:ActivityCheck|undefined;
+    function render(next:ActivityCheck){
+      const {state,at,dot,dotReason}=next;
+      if(last?.state===state&&last.at===at&&last.dot===dot&&last.dotReason===dotReason)return;
+      last=next;
+      detect.disabled=state==='checking';
+      detect.setAttribute('aria-busy',String(detect.disabled));
+      if(state==='ready'||state==='checking'){
+        result.textContent=state==='ready'?'':'正在检测…';
+        return;
+      }
+      const time=at===undefined?'':new Date(at).toLocaleTimeString('zh-CN',{hour12:false});
+      const reason=dot==='unknown'&&dotReason?'（'+dotReason+'）':'';
+      result.textContent=[time,labels[state],dot&&'Dot '+labels[dot]+reason].filter(Boolean).join(' · ');
+    }
+    updateActivity=render;
+    render(check);
+    return box('pt-copy pt-activity-panel',box('pt-activity',detect,result),hint);
+  }
+  function feedback(data:MaintenanceView){
+    if(data.phase==='checking')return '正在检查可用版本…';
+    if(data.phase==='applying')return '正在验证并准备版本…';
+    if(data.manualInstallBlocked)return data.manualInstallBlocked;
+    const message=data.message??'';
+    if(data.phase!=='ready'||!data.available)return message;
+    if(data.preferences?.enabled===false)return message+'重新启用后可确认安装。';
+    if(!data.deferred)return message;
+    return message?message+' 已选择稍后，仍可手动更新。':'已选择稍后，12 小时内不会自动安装，仍可手动更新。';
   }
   function update(data:MaintenanceView|undefined){
     const limited=data?.phase==='error'&&(data.retryAt??0)>Date.now();
-    const key=JSON.stringify([data,limited]);
-    if(key===previous)return;
+    const offer=data?.phase==='ready'?data.available:undefined;
+    const message=data?feedback(data):'';
+    // Idle progress changes frequently. Updating only its live region keeps the
+    // current confirmation, release notes, open picker and keyboard focus intact.
+    const activity=data?.source==='source'&&data.local&&data.preferences?.enabled&&data.preferences.autoCheckUpdates
+      ?data.activityCheck:undefined;
+    const key=JSON.stringify([data&&{...data,message:undefined,activityCheck:!!activity},limited]);
+    if(key===previous){
+      if(status&&status.textContent!==message)status.textContent=message;
+      if(activity)updateActivity?.(activity);
+      return;
+    }
     previous=key;
+    updateActivity=undefined;
+    closePicker?.();
     // Changing the offer, installation or channel revokes both entry points.
-    confirmation=undefined;install=undefined;
+    install=undefined;
+    pane.onkeydown=null;
     if(!data) {
+      status=undefined;
       pane.replaceChildren(copy('设置暂不可用','当前宿主尚未加载更新管理模块。请在下次完整启动后查看。'));
       return;
     }
     const busy=['applying','checking','pending'].includes(data.phase);
+    const prefs=data.preferences;
+    const enabled=prefs?.enabled!==false;
+    const auto=prefs?.autoCheckUpdates!==false;
+    const hot=!!prefs?.autoInstallUpdates&&prefs.authorizedChannel===data.channel;
+    const legacy='当前宿主不支持此设置，下次完整启动后可用。';
     const source=data.source==='source';
     const current=source?'本地源码 · '+(data.eligible?'biyi · ':'')+'基础版本 v'+data.activeVersion:'发行包 v'+data.activeVersion;
     const components=data.components.map(c=>c==='desktop'?'桌面插件':'CLI').join(' 和 ');
     function select(label:string, active:boolean, action:MaintenanceAction){
-      const b=button(label,'border pt-choice',()=>{if(!active)dispatch(action)});
+      const b=button(label,'border pt-choice',()=>{if(!active)send(action)});
+      b.id='pt-density-'+action.split(':').at(-1);
       b.setAttribute('aria-pressed',String(active));
       b.disabled=busy;
       return b;
@@ -47,77 +210,151 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
     const confirm=box('pt-confirm');
     confirm.hidden=true;
     confirm.setAttribute('role','group');
-    confirm.setAttribute('aria-label','确认版本切换');
-    const ask=(item:Choice,download:boolean)=>{
-      confirmation=item;
-      const cancel=button('取消','border',()=>{confirmation=undefined;confirm.hidden=true});
-      const accept=button(download?'确认下载并更新':'确认切换','pt-accent',()=>{
-        if(confirmation!==item||accept.disabled)return;
-        accept.disabled=true;
-        dispatch(`pt:confirm:${item.token}`);
-        confirmation=undefined;
-        confirm.hidden=true;
+    let returnTo:HTMLElement|undefined;
+    function dismiss(){
+      confirm.hidden=true;
+      confirm.replaceChildren();
+      returnTo?.focus();
+      returnTo=undefined;
+    }
+    function send(action:MaintenanceAction){
+      if(!confirm.hidden){returnTo=undefined;dismiss();}
+      dispatch(action);
+    }
+    pane.onkeydown=e=>{
+      if(e.isTrusted&&e.key==='Escape'&&!e.isComposing&&!confirm.hidden){
+        e.preventDefault();
+        dismiss();
+      }
+    };
+    function ask(title:string,text:string,label:string,action:MaintenanceAction,origin:HTMLElement){
+      const cancel=button('取消','border',dismiss);
+      const accept=button(label,'pt-accent',()=>{
+        if(confirm.hidden||!confirm.contains(accept)||!confirm.isConnected)return;
+        dismiss();
+        dispatch(action);
       });
+      returnTo=origin;
+      confirm.setAttribute('aria-label',action.startsWith('pt:pref:')?'确认自动热更新':'确认版本切换');
+      confirm.replaceChildren(copy(title,text),box('pt-choices',cancel,accept));
+      confirm.hidden=false;
+      cancel.focus({preventScroll:true});
+      confirm.scrollIntoView({block:'nearest'});
+    }
+    const askInstall=(item:Choice,download:boolean,origin:HTMLElement)=>{
       const size=download&&item.size?'，下载 '+(item.size/1024/1024).toFixed(2)+' MB':'';
       const startup=data.components.includes('cli')?'CLI 与启动器':'启动器';
       const impact=source?'切换到发行包后会暂停 biyi 源码热更新，保留 Git 分支和本地修改。':
         item.version==='biyi'?'将按原有设置恢复 biyi 源码监听。':'';
-      confirm.replaceChildren(copy('切换至'+version(item)+'？',
-        '影响 '+components+size+'。'+impact+'保留当前窗口，桌面验证通过后切换。'+startup+'在下次启动时生效。'),
-        box('pt-choices',cancel,accept));
-      confirm.hidden=false;
-      cancel.focus({preventScroll:true});
-      confirm.scrollIntoView({block:'nearest'});
+      ask('切换至'+version(item)+'？',
+        '影响 '+components+size+'。'+impact+'保留当前窗口，桌面验证通过后切换。'+startup+'在下次启动时生效。',
+        download?'确认下载并更新':'确认切换',`pt:confirm:${item.token}`,origin);
     };
-    if(data.local) {
+    const toggle=(name:'enabled'|'autoCheckUpdates'|'autoInstallUpdates',title:string,hint:string,checked:boolean,disabled=false)=>{
+      const b=button('','pt-switch',()=>{
+        if(!prefs||b.disabled)return;
+        const target=checked?0:1;
+        if(name==='autoInstallUpdates'){
+          const action=`pt:pref:autoInstallUpdates:${target}:${prefs.revision}:${data.channel}` as const;
+          if(target)ask('启用空闲时自动热更新？','允许在'+channels[data.channel]+'自动下载并安装兼容的同大版本更新，无需逐次确认。所有会话连续空闲 30 秒后才会切换。桌面验证通过后生效。'+
+            (data.components.includes('cli')?'新开的 CLI 将使用新版本。':'')+'可随时关闭。','确认启用',action,b);
+          else send(action);
+        } else send(`pt:pref:${name}:${target}:${prefs.revision}`);
+      });
+      b.id='pt-'+name;
+      b.disabled=!prefs||disabled;
+      b.setAttribute('role','switch');
+      b.setAttribute('aria-label',title);
+      b.setAttribute('aria-checked',String(checked));
+      b.setAttribute('aria-describedby',b.id+'-hint');
+      const option=row(title,!prefs&&name==='enabled'?legacy:hint,b);
+      option.classList.add('pt-toggle');
+      option.querySelector('p')!.id=b.id+'-hint';
+      return option;
+    };
+    const general=toggle('enabled','启用 Powertools',enabled?'关闭后暂停所有桌面增强，保留当前设置。':'桌面增强已暂停。可从侧栏返回此处，随时重新启用。',enabled);
+    if(data.preferenceError){
+      const error=el('p','pt-error',data.preferenceError);
+      error.setAttribute('role','alert');
+      general.querySelector('.pt-copy')!.append(error);
+    }
+    sections.push(header('通用',general));
+    if(enabled&&data.local) {
       const alt=data.alternate;
       const title=el('span','pt-source','运行来源',el('span','pt-mode',source?'开发模式运行中':'发行包运行中'));
       const actions:HTMLButtonElement[]=[];
       if(alt) {
-        const switcher=button('切换到'+version(alt),'border',()=>ask(alt,false));
-        switcher.disabled=busy;
+        const switcher=button('切换到'+version(alt),'border',()=>askInstall(alt,false,switcher));
+        switcher.disabled=busy||!!data.alternateBlocked;
         actions.push(switcher);
       }
+      const origin=row(title,current,...actions);
+      if(alt&&data.alternateBlocked)origin.querySelector('.pt-copy')!.append(el('p','pt-error',data.alternateBlocked));
       sections.push(header('系统与维护',
-        row(title,current,...actions),
+        origin,
         row('保存源码后热更新',source?(data.watching?'已启用。保存后通过检查即可自动加载本地修改。':
           '已暂停。请在 biyi 分支开启本地监听。'):alt?'已暂停。切回本地源码后可恢复热更新。':
           '已暂停。请先回到 biyi 分支，再切换到本地源码。')));
     }
-    if(data.components.includes('cli'))sections.push(header('终端显示',row('对话底栏','分支信息随密度调整。下次 CLI 读取设置后生效。',
+    if(enabled&&data.components.includes('cli'))sections.push(header('终端显示',row('对话底栏','分支信息随密度调整。下次 CLI 读取设置后生效。',
       select('精简',data.density==='compact','pt:density:compact'),
       select('标准',data.density==='standard','pt:density:standard'),
       select('详细',data.density==='detail','pt:density:detail'))));
-    const check=button(data.phase==='checking'?'正在检查…':'检查更新','border',()=>dispatch('pt:check'),'refresh');
+    const check=button(data.phase==='checking'?'正在检查…':'检查更新','border pt-check',()=>send('pt:check'),'refresh');
+    check.id='pt-check';
     check.disabled=busy||limited;
     check.setAttribute('aria-busy',String(data.phase==='checking'));
-    const main=row('Codex Powertools',source?
-      (data.installed?'已安装发行包 v'+data.installed+'，当前使用本地源码。':'可单独安装发行包。切换到发行包后会暂停源码热更新。'):current,check);
-    const channel=row('更新渠道','只改变检查目标。切换渠道不会更改 Git 分支或自动降级。',
-      select('正式版',data.channel==='main','pt:channel:main'),
-      select('测试版',data.channel==='dev','pt:channel:dev'));
-    const offer=data.phase==='ready'?data.available:undefined;
-    const status=el('p',data.phase==='error'?'pt-error':'',data.phase==='checking'?'正在检查可用版本…':
-      data.phase==='applying'?'正在验证并准备版本…':data.message??(data.deferred?'已选择稍后，可在这里继续安装。':
-        offer?'确认后将下载并校验发行包。':'启动时自动检查更新，由你确认后安装。'));
+    const link=el('a','','Codex Powertools',icon('external'));
+    link.href='https://github.com/Libiyi0903/codex-powertools';
+    link.target='_blank';
+    link.rel='noopener noreferrer';
+    link.id='pt-project';
+    const product=box('pt-product',link,el('span','pt-version',(source?'源码基线 v':'v')+data.activeVersion));
+    status=el('p',data.phase==='error'||data.manualInstallBlocked?'pt-error':'',message);
     status.setAttribute('role','status');
-    const body=box('pt-copy',status);
-    if(data.checkedAt)body.append(el('p','pt-checked',(data.cached?'缓存结果 · ':'')+'上次检查 '+new Date(data.checkedAt).toLocaleString()));
-    const actions=box('pt-choices');
+    const summary=box('pt-copy',product,status);
+    if(source&&data.installed)summary.append(el('p','','已安装发行包 v'+data.installed+'，当前使用本地源码。'));
+    if(data.checkedAt)summary.append(el('p','pt-checked',(data.cached?'缓存结果 · ':'')+'上次检查 '+new Date(data.checkedAt).toLocaleString()));
+    const about=[box('pt-option',summary,box('pt-choices',check))];
     if(offer){
-      install=token=>{
-        if(!token||token!==offer.token)return false;
-        ask(offer,true);
-        return true;
-      };
-      body.prepend(el('strong','','发现'+version(offer)));
-      body.append(el('details','',el('summary','','查看更新说明'),el('p','',offer.notes||'此版本未附加说明。')));
-      if(!data.deferred)actions.append(button('稍后','border',()=>dispatch(
-        data.updaterVersion ? `pt:later:${offer.version}` : 'pt:later')));
-      actions.append(button('现在更新','pt-accent',()=>requestInstall(offer.token)));
+      const actions=box('pt-choices');
+      const body=box('pt-copy',el('strong','','发现'+version(offer)),
+        el('details','',el('summary','','查看更新说明'),el('p','',offer.notes||'此版本未附加说明。')));
+      if(enabled){
+        if(!data.deferred)actions.append(button('稍后','border',()=>send(
+          data.updaterVersion ? `pt:later:${offer.version}` : 'pt:later')));
+        const now=button('现在更新','pt-accent',()=>requestInstall(offer.token));
+        now.disabled=!!data.manualInstallBlocked;
+        install=token=>{
+          if(!token||token!==offer.token||now.disabled)return false;
+          askInstall(offer,true,now);
+          return true;
+        };
+        actions.append(now);
+      }
+      about.push(box('pt-option pt-offer',body,actions));
     }
-    sections.push(header('关于',main,channel,box('pt-option',body,actions),confirm));
+    about.push(channelPicker(data.channel,busy||!enabled,value=>send(`pt:channel:${value}`)));
+    about.push(toggle('autoCheckUpdates','启动时自动检查更新',!prefs?'沿用当前宿主的启动检查设置。':!enabled?'已随桌面增强暂停，保留原有选择。':
+      auto?'启动时检查 GitHub，此后每 12 小时检查一次。Codex 升级后会重新检查适配版本。':
+        '仅手动检查。空闲热更新随之暂停，原有选择会保留。',auto,!enabled));
+    if(auto){
+      const reason=!prefs?'需支持自动热更新的桌面宿主。':!enabled?'已暂停，重新启用后按原设置执行。':
+        source?'本地源码由 biyi 监听。切换到发行包后可启用此项。':data.autoInstallBlocked;
+      const idle=toggle('autoInstallUpdates','空闲时自动热更新',reason||
+        (hot?'已授权当前渠道。':'默认关闭。')+'所有会话空闲时，自动校验并安装兼容的同大版本更新，无需重启 Codex。',
+        hot,!enabled||(!hot&&!!reason));
+      if(activity){
+        idle.classList.add('pt-activity-option');
+        idle.append(activityPanel(activity));
+      }
+      about.push(idle);
+    }
+    sections.push(header('关于',...about,confirm));
+    const focused=(pane.getRootNode() as ShadowRoot).activeElement;
+    const keep=focused&&pane.contains(focused)?focused.id:'';
     pane.replaceChildren(...sections);
+    if(keep)pane.querySelector<HTMLElement>('#'+CSS.escape(keep))?.focus({preventScroll:true});
   }
   clear();
   return {pane,clear,update,requestInstall};

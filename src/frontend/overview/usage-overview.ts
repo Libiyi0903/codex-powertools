@@ -1,12 +1,14 @@
 import { createDom } from '../shell/dom.ts';
+import type { dashboardControls } from '../shell/dashboard-controls.ts';
 import type { QuotaView } from '../../contracts/quota.ts';
 import type { UsageView } from '../../contracts/account-usage.ts';
-import type { LocalBucket, LocalPeriod, LocalSummary, LocalView, OriginFilter } from '../../contracts/local-usage.ts';
+import type { LocalBucket, LocalPeriod, LocalSummary, LocalView } from '../../contracts/local-usage.ts';
 
 // Serialized into the desktop world. Older hosts can supply daily usage only.
-export function mountOverview(root: HTMLElement, dial: (fraction: number | null, label: string) => HTMLElement,
-    dispatch: (action: 'local' | 'usage') => void, reload: HTMLButtonElement) {
+export function mountOverview(root: HTMLElement, controls: ReturnType<typeof dashboardControls>,
+    dispatch: (action: 'local' | 'usage') => void) {
   const { el, box, span } = createDom();
+  const { dial, refreshButton } = controls;
   const pad = (n: number) => String(n).padStart(2, '0');
   const date = (d: Date) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
   const stamp = (d: Date) => date(d).replaceAll('-', '/') + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
@@ -25,21 +27,12 @@ export function mountOverview(root: HTMLElement, dial: (fraction: number | null,
   const period = field('用量周期', { cycle: '本轮周限额内用量', today: '今天', '24h': '最近 24 小时',
     week: '近 7 日（含今天）', month: '近 30 个日历日', latest: '截至最新记录的 7 天' });
   const account = field('账号', { current: '当前账号' }, '仅支持当前工作空间的已核验成员，无法查询其他账号。');
-  const origins = field('本机用量来源', { all: '本机合并', desktop: '仅桌面', cli: '仅 CLI', unknown: '来源未知' });
-  origins.label.hidden = true;
-  origins.label.title = '按响应去重后区分来源，无法核验的记录只计入合并与来源未知。';
   const range = el('p', 'range'), dialBox = box('dialbox'), state = span('');
-  const lastRefresh = { local: -Infinity, usage: -Infinity };
-  function refreshSource() {
-    if (reload.disabled) return;
-    const action = local ? 'local' : 'usage';
-    lastRefresh[action] = Date.now();
-    reload.disabled = true;
-    dispatch(action);
-  }
+  let refreshing = false;
+  const reload = refreshButton(() => dispatch(local ? 'local' : 'usage'));
   const cycle = el('section', 'card banner cycle',
     box('intro', box('signal', state), el('h2', '', span('Codex'), ' 周期概览'), range),
-    dialBox, box('filters', period.label, account.label, origins.label));
+    dialBox, box('filters', period.label, account.label, reload.node));
 
   function icon(path: string) {
     const symbol = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -92,7 +85,6 @@ export function mountOverview(root: HTMLElement, dial: (fraction: number | null,
     measures.append(button);
   }
   period.select.onchange = () => refresh();
-  origins.select.onchange = () => refresh();
 
   let quota: QuotaView = { state: 'loading' };
   function header(now: Date, count: number, first: Date, last: string, reset: number | null,
@@ -366,9 +358,7 @@ export function mountOverview(root: HTMLElement, dial: (fraction: number | null,
     }
     // Only a confirmed, in-range omission warrants an alert. Uncertainty
     // still prevents us from reporting a zero before the first usable row.
-    const unknown = view.byOrigin?.unknown[period.select.value as LocalPeriod]?.requests;
-    const excluded = !!unknown && (origins.select.value === 'cli' || origins.select.value === 'desktop');
-    const uncertain = view.partial || !!s.pendingUsage || !!s.missingUsage || excluded;
+    const uncertain = view.partial || !!s.pendingUsage || !!s.missingUsage;
     const known = !uncertain || s.requests > 0;
     requests.value.textContent = known ? format(s.requests) : '—';
     requests.value.title = '按有用量记录的响应 ID 去重。' +
@@ -402,7 +392,6 @@ export function mountOverview(root: HTMLElement, dial: (fraction: number | null,
     if (s.missingUsage) scope.append(span('部分用量记录未能计入，仅显示已读取小计。', 'warning'));
     if (view.noFiles) scope.append(span('当前成员暂无可核验的本机会话。'));
     else if (view.unscoped) scope.append(span('已排除缺少账号标记的文件。'));
-    if (unknown) scope.append(span('有 ' + format(unknown) + ' 条响应来源未知，仅计入合并与来源未知。'));
     scope.append(span('按 ' + view.priceDate + ' API 标准价估算，实付金额以账单为准。'));
     if (s.requests) {
       spark(requests.card, s.points.map(p => p.requests));
@@ -424,22 +413,18 @@ export function mountOverview(root: HTMLElement, dial: (fraction: number | null,
     first.setDate(first.getDate() - Math.max(0, count - 1));
     const reset = quota.state === 'ready' ? quota.windows.find(w => w.minutes === 10080)?.resetsAt : null;
     const fresh = reset && reset * 1000 > now.getTime();
-    origins.label.hidden = view?.state !== 'ready' || !view.byOrigin;
-    account.label.hidden = !origins.label.hidden;
-    const origin = origins.label.hidden ? 'all' : origins.select.value as OriginFilter;
-    let summary = view?.state === 'ready' ?
-      (origin === 'all' ? view.ranges[key] : view.byOrigin?.[origin]?.[key]) : undefined;
+    account.label.hidden = !!view;
+    let summary = view?.state === 'ready' ? view.ranges[key] : undefined;
     if (summary && key === 'cycle' && (!fresh || summary.start !== reset * 1000 - 7 * 86400000)) summary = undefined;
     const state = view?.state ?? usage.state;
-    reload.disabled = state === 'loading' || state === 'identity' || state === 'idle' ||
-      now.getTime() - lastRefresh[view ? 'local' : 'usage'] < 2500;
-    reload.setAttribute('aria-busy', String(state === 'loading'));
+    reload.update(view ? '刷新本机统计' : '刷新工作空间用量', refreshing || state === 'loading',
+      state === 'idle' || state === 'identity' || state === 'signed-out' || state === 'unsupported');
     const headerKey = [key, last, Math.floor(now.getTime() / 60_000), reset, quota.state, fresh, !!view].join('/');
     if (headerKey !== lastHeader) {
       lastHeader = headerKey;
       header(now, count, first, last, reset ? reset * 1000 : null, view, summary);
     }
-    const boardKey = [key, origin, view ? '' : measure, last, !!view, !!summary].join('/');
+    const boardKey = [key, view ? '' : measure, last, !!view, !!summary].join('/');
     if (boardKey !== lastBoard || measure !== lastMeasure) {
       lastMeasure = measure;
       for (const btn of measures.children) btn.setAttribute('aria-pressed', String(btn.textContent === measure));
@@ -447,8 +432,6 @@ export function mountOverview(root: HTMLElement, dial: (fraction: number | null,
     }
     if (boardKey !== lastBoard) {
       lastBoard = boardKey;
-      reload.title = view ? '刷新本机统计' : '刷新工作空间用量';
-      reload.setAttribute('aria-label', reload.title);
       account.select.options[0]!.text = state === 'identity' ? '当前账号 · 待核验' :
         state === 'signed-out' ? '授权不可用' : '当前账号';
       metrics.classList.toggle('local', !!view);
@@ -468,26 +451,21 @@ export function mountOverview(root: HTMLElement, dial: (fraction: number | null,
     }
   }
   return {
-    update(next: QuotaView, data?: UsageView, snapshot?: LocalView) {
+    update(next: QuotaView, data?: UsageView, snapshot?: LocalView, pending = false) {
       quota = next;
+      refreshing = pending;
       if (snapshot) receivedLocal = true;
       if (snapshot && (local?.state !== snapshot.state || snapshot.state === 'ready')) {
         local = snapshot;
         lastBoard = lastHeader = '';
-        if (snapshot.state === 'identity') {
-          lastRefresh.local = -Infinity;
-          origins.select.value = 'all';
-        }
       }
       if (!receivedLocal && data && (usage.state !== data.state || data.state === 'ready')) {
         local = undefined;
         usage = data;
         lastBoard = lastHeader = '';
-        if (data.state === 'identity') lastRefresh.usage = -Infinity;
       }
       refresh();
     },
-    reload: refreshSource,
     tick: refresh,
   };
 }

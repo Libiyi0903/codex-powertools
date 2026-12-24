@@ -6,10 +6,10 @@ import { join } from 'node:path';
 // change/click listeners. Manual transport lets the test detect stray requests.
 export async function checkLocalOverview({ page, url, panel, openOverview, radarTab, scene, shot, output }) {
   const overview = panel.locator('.overview');
-  const source = overview.getByLabel('来源', { exact:true });
+  const filters = overview.locator('.filters');
   const period = overview.getByLabel('用量周期');
   const controls = panel.locator('.controls');
-  const refresh = controls.getByRole('button', { name:'刷新本机统计' });
+  const refresh = overview.locator('.filters').getByRole('button', { name:'刷新本机统计' });
   const measures = overview.getByRole('group', { name:'热力图指标' });
   const cells = overview.locator('.local-heat .heat-cell');
   const ticks = overview.locator('.heat-axis span');
@@ -96,7 +96,8 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
       void document.querySelector('[data-codex-powertools-page]').shadowRoot.querySelector('.scroll').scrollHeight;
       return performance.now() - t;
     }));
-    assert.equal(await source.count(),0);
+    assert.deepEqual(await filters.locator('select:visible').evaluateAll(nodes =>
+      nodes.map(el => el.getAttribute('aria-label'))), ['用量周期']);
     assert.equal(await period.inputValue(),'cycle');
     assert.equal(await values.first().innerText(),'306');
     // Reopening after a manual change must also start on the quota window.
@@ -114,8 +115,8 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
   assert.equal(await values.first().innerText(),'621');
   const initial = await values.allTextContents();
   assert.equal(await overview.locator('.activity').count(),0);
-  assert.equal(await controls.locator(':scope > button:visible').count(),1);
-  assert.equal(await overview.locator('.filters button').count(),0);
+  assert.equal(await controls.locator(':scope > button').count(),0);
+  assert.equal(await overview.locator('.filters button').count(),1);
   assert.ok(await refresh.isVisible());
   assert.equal(await page.evaluate(() => __codexPowertoolsBridge.sample().tracker.usageRevision),undefined);
   assert.equal(initial[2],'$57.32');
@@ -196,7 +197,7 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
     if (metric==='费用') await capture('cost-coverage');
   }
   await errors.locator('summary').click();
-  assert.equal(await controls.getByRole('button', { name:'刷新工作空间用量' }).count(),0);
+  assert.equal(await overview.getByRole('button',{name:'刷新工作空间用量'}).count(),0);
   assert.deepEqual(await values.allTextContents(),initial);
   await noRead();
   await period.evaluate(el => {
@@ -220,10 +221,9 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
   }
   for (const samples of Object.values(timings)) assert.ok(samples.every(t => Number.isFinite(t) && t>=0));
   assert.deepEqual(await values.allTextContents(),initial);
-  const position = await refresh.boundingBox();
   await radarTab.click();
   assert.equal(await refresh.isVisible(),false);
-  assert.deepEqual(await controls.getByRole('button', { name:'同步雷达' }).boundingBox(),position);
+  assert.ok(await panel.locator('.hero .signal').getByRole('button',{name:'同步雷达'}).isVisible());
   assert.equal(await overview.isVisible(),false);
   await radarTab.press('ArrowLeft');
   await refresh.evaluate(el => el.click());
@@ -280,8 +280,8 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
   // Partial observations must not look like verified zeros, and an unknown
   // model must not produce a synthetic zero-dollar estimate.
   const { summarizeLocal } = await import('../../src/backend/overview/local-usage-model.ts');
-  async function substitute(responses, partial, coverage = {}) {
-    const sample = summarizeLocal({ responses, turns:[], partial, ...coverage },sampleTime.getTime());
+  async function substitute(responses, partial, coverage = {}, split = false) {
+    const sample = summarizeLocal({ responses, turns:[], partial, ...coverage },sampleTime.getTime(),undefined,split);
     await page.evaluate(local => {
       const bridge = __codexPowertoolsBridge;
       localRevision++;
@@ -298,6 +298,19 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
     assert.doesNotMatch(await overview.locator('.metrics').innerText(),/0 轮|0 已记录/);
   }
   const last = sampleTime.getTime()-1;
+  // Older workers may still include per-origin summaries. Always use the combined ranges.
+  const mixed = ['desktop','cli','unknown'].map((origin,i) => ({
+    origin, at:last-i*86_400_000, model:'custom', input:100*(i+1), output:10,
+    cache:0, writes:0, child:false, compaction:false, guardian:false,
+  }));
+  await substitute(mixed,false,{},true);
+  assert.equal(await filters.getByLabel('本机用量来源').count(),0);
+  assert.doesNotMatch(await scope.innerText(),/来源未知/);
+  assert.deepEqual(await values.allTextContents(),['3','630','—']);
+  await period.selectOption('today');
+  assert.deepEqual(await values.allTextContents(),['1','110','—']);
+  await period.selectOption('week');
+  assert.deepEqual(await values.allTextContents(),['3','630','—']);
   await substitute([],false,{ pendingUsageAt:[last] });
   await checkWarning(false);
   assert.deepEqual(await values.allTextContents(),['—','—','—']);
@@ -330,9 +343,10 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
   await scene('offline');
   assert.deepEqual(await values.allTextContents(),['—','—','—']);
   assert.equal(await rows.count(),0);
+  await page.clock.setFixedTime(new Date(sampleTime.getTime()+3000));
   await scene('identity');
   assert.deepEqual(await values.allTextContents(),['—','—','—']);
-  assert.ok(await refresh.isDisabled());
+  assert.ok(await refresh.isDisabled(),'local statistics require a verified account');
   assert.equal(await errors.count(),0);
   await scene('scheduled');
   assert.deepEqual(await values.allTextContents(),initial);
@@ -375,5 +389,5 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
     await period.selectOption('week');
   }
   await writeFile(join(output,'render-times.json'),JSON.stringify(timings,null,2)+'\n');
-  console.log('Offline local overview verified: source, six ranges, pricing gaps, health, errors, revocation and eight widths.',timings);
+  console.log('Offline local overview verified: combined usage, six ranges, pricing gaps, health, errors, revocation and eight widths.',timings);
 }

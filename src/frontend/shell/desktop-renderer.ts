@@ -1,4 +1,5 @@
-import type { ComposerReading, Reading, Presentation, RenderResult } from '../../contracts/desktop-bridge.ts';
+import type { ComposerReading, Reading, Presentation, RenderResult, SettingsReceipt } from '../../contracts/desktop-bridge.ts';
+import type { MaintenanceAction, MaintenanceView } from '../../contracts/maintenance.ts';
 import type { MetricsView } from '../../contracts/metrics.ts';
 import type { mountMetrics } from '../metrics/metrics-panel.ts';
 import type { positionMetrics, overlapsNative } from './composer-toolbar-placement.ts';
@@ -17,7 +18,8 @@ import type { watchDesktopTask } from './desktop-task-observer.ts';
 import type { mountOverview } from '../overview/usage-overview.ts';
 
 type Bridge = {
-  sample: () => Reading;
+  settingsOnly: (only: boolean, view?: MaintenanceView) => SettingsReceipt;
+  sample: (verifyMount?: boolean) => Reading & { settingsAvailable?: boolean };
   waitForChange: () => Promise<boolean>;
   taskStatus: (threadId: string, revision: number) => TaskReading | null;
   validGit: (threadId: string, revision: number, seq: number, taskEpoch?: number, historyVerified?: boolean) => boolean;
@@ -29,10 +31,12 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     createQuota: typeof createQuotaUI, describe: typeof describeQuota, gitMount: typeof mountGit, gitCSS: string,
     overlap: typeof overlapsNative, watchQuota: typeof watchDesktopQuota, bindingSalt?: string,
     navigationMount?: typeof mountNavigation, dashboardMount?: typeof mountDashboard, dashboardCSS = '',
-    initialRadar?: RadarView, overviewMount?: typeof mountOverview, watchTask?: typeof watchDesktopTask, metricsTemplate = ''): void {
+    initialRadar?: RadarView, overviewMount?: typeof mountOverview, watchTask?: typeof watchDesktopTask, metricsTemplate = '',
+    settingsOnly = false): void {
   const scope = globalThis as typeof globalThis & { __codexPowertoolsBridge?: Bridge };
   scope.__codexPowertoolsBridge?.dispose();
   const rootSelector = '[data-codex-composer-root]';
+  const dotAttribute = 'data-dot-composer';
   const editorSelector = '[contenteditable="true"][data-codex-composer],.ProseMirror[contenteditable="true"],[contenteditable="true"][role="textbox"]';
   const idAttribute = 'data-above-composer-conversation-id';
   const placementAttribute = 'data-composer-placement';
@@ -50,6 +54,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
   let stopped = false;
   let refreshQuota = false;
   let deferUpdate: string | undefined;
+  let disableRequest: number | undefined;
   let navigation: ReturnType<typeof mountNavigation> | undefined;
   let tracker: ReturnType<typeof mountDashboard> | undefined;
   const trackerActions: DashboardAction[] = [];
@@ -141,7 +146,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
       git?.locate();
     }
 
-    function sync(roots: HTMLElement[], rows: HTMLElement[], mainId?: string | null) {
+    function sync(roots: HTMLElement[], rows: HTMLElement[], mainId?: string | null, dotOnly = false) {
       const nextOwner = roots.length === 1 ? roots[0]! : null;
       // The question card's free-text answer is also a visible ProseMirror.
       // It shares the root with the chat input but has no composer footer.
@@ -154,7 +159,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
       if (!nextOwner || !nextEditor || inputs.length > editors.length) watchHidden([...roots, ...inputs]);
       let id: string | null = null;
       let pending: Reading['pending'];
-      let state: Reading['state'] = 'no-composer';
+      let state: Reading['state'] = dotOnly ? 'dot-composer' : 'no-composer';
       if (roots.length > 1 || editors.length > 1) state = 'ambiguous-composer';
       else if (nextOwner && nextEditor) {
         // The home composer can keep its previous ID until the next render.
@@ -232,6 +237,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     }
     function identityChanged(r: MutationRecord) {
       if (r.attributeName) {
+        if (r.attributeName === dotAttribute) return r.target === owner;
         const placement = r.attributeName === placementAttribute && r.target === owner;
         const portal = (r.attributeName === idAttribute || r.attributeName === portalAttribute) && r.target.parentNode === owner;
         // Rewriting the same value must not reset the metrics reader. In an
@@ -248,7 +254,8 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
           return r.target instanceof Element && (reading.pending || r.target.matches(activeSelector)) &&
             r.oldValue !== r.target.getAttribute(r.attributeName);
         }
-        return r.attributeName === 'data-codex-composer-root' || r.attributeName === 'data-app-shell-focus-area' ||
+        return r.attributeName === 'data-codex-composer-root' || r.attributeName === dotAttribute ||
+          r.attributeName === 'data-app-shell-focus-area' ||
           (r.attributeName === 'contenteditable' && owner?.contains(r.target));
       }
       // A detached composer/editor was already detected by the caller. Don't
@@ -316,7 +323,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
       const shown = marker.style.visibility === 'visible' && rect.width > 0 && rect.height > 0 &&
         rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth &&
         widget?.clickable() === true;
-      return { accepted: true, visible: shown, mirrored: account.mirrored,
+      return { accepted: true, visible: shown, mirrored: account?.mirrored,
         cacheShown: matches && shownQuota.state === 'ready' && shownQuota.fromCache,
         readings: shown && allowMetrics ? widget?.readings() : undefined };
     }
@@ -384,7 +391,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
 
   function reconcile() {
     navigation?.reconcile();
-    if (navigation?.isOpen()) return;
+    if (settingsOnly || navigation?.isOpen()) return;
     const candidates = [...document.querySelectorAll<HTMLElement>(rootSelector + ',' + activeSelector)];
     const elements = candidates.filter(visible);
     // An outgoing page can keep a full-size composer outside the viewport.
@@ -399,14 +406,19 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     if (candidates.length > elements.length || roots.length < allRoots.length) {
       watchHidden(candidates);
     }
-    const [main, right] = columns(roots);
+    // Dot reuses the composer root but has no local Codex session. Exclude it
+    // before grouping columns, including when both roots survive a transition.
+    // Do not read the Dot room id or infer the surface from a missing thread id.
+    const local = roots.filter(el => !el.matches('[' + dotAttribute + ']'));
+    const [main, right] = columns(local);
     if (!right.length && panes.has(1)) {
       panes.get(1)!.dispose();
       panes.delete(1);
       version++;
     }
     if (!panes.has(0)) panes.set(0, createPane(0));
-    const mainId = panes.get(0)!.sync(main, elements.filter(el => el.matches(activeSelector)));
+    const mainId = panes.get(0)!.sync(main, elements.filter(el => el.matches(activeSelector)),
+      undefined, roots.length > 0 && !local.length);
     if (right.length) {
       if (!panes.has(1)) panes.set(1, createPane(1));
       // The active navigation row belongs only to the main conversation.
@@ -435,17 +447,13 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
   function observeComposer() {
     changes.observe(document.documentElement, {
       subtree: true, childList: true, attributeOldValue: true,
-      attributeFilter: [idAttribute, placementAttribute, portalAttribute, 'data-codex-composer-root',
+      attributeFilter: [idAttribute, placementAttribute, portalAttribute, dotAttribute, 'data-codex-composer-root',
         'contenteditable', 'data-app-shell-focus-area', activeAttribute, sidebarId, turnAttribute],
     });
   }
-  observeComposer();
-  addEventListener('resize', schedule);
-  addEventListener('scroll', onScroll, true);
   addEventListener('pagehide', dispose, { once: true });
-  // A wake-up only. Values come from the page-scoped handle, never an event.
-  addEventListener('codex-powertools-usage-changed', notify);
-  const account = watchQuota(bindingSalt, () => {
+  let account: ReturnType<typeof watchDesktopQuota> | undefined;
+  function resetAccount() {
     refreshQuota = false;
     for (const action of ['verify', 'usage', 'local'] as const) {
       const index = trackerActions.indexOf(action);
@@ -453,7 +461,25 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     }
     tracker?.clearAccount();
     for (const pane of panes.values()) pane.resetAccount();
-  }, notify);
+  }
+  function startEnhancements() {
+    if (!navigation?.isOpen()) observeComposer();
+    addEventListener('resize', schedule);
+    addEventListener('scroll', onScroll, true);
+    // A wake-up only. Values come from the page-scoped handle, never an event.
+    addEventListener('codex-powertools-usage-changed', notify);
+    account = watchQuota(bindingSalt, resetAccount, notify);
+  }
+  function stopEnhancements() {
+    account?.dispose();
+    account = undefined;
+    changes.disconnect();
+    waiting.disconnect();
+    removeEventListener('scroll', onScroll, true);
+    removeEventListener('resize', schedule);
+    removeEventListener('codex-powertools-usage-changed', notify);
+    releasePanes();
+  }
 
   function renew() {
     window.clearTimeout(lease);
@@ -464,27 +490,22 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     stopped = true;
     navigation?.dispose();
     tracker?.dispose();
-    account.dispose();
+    stopEnhancements();
     waiter?.(false);
     window.clearTimeout(lease);
-    changes.disconnect();
-    waiting.disconnect();
-    removeEventListener('scroll', onScroll, true);
-    removeEventListener('resize', schedule);
     removeEventListener('pagehide', dispose);
-    removeEventListener('codex-powertools-usage-changed', notify);
     cancelAnimationFrame(frame);
-    releasePanes();
     delete scope.__codexPowertoolsBridge;
   }
   function accountView(view: QuotaView, canMirror?: boolean): QuotaView {
+    if (!account) return { state: 'loading' };
     if (view.state === 'ready' && view.fromCache) return account.local(view);
     if (!canMirror) return account.local(view);
     const projected = account.project(view);
     return projected.state === 'ready' ? { ...projected, mirrored: account.mirrored } : projected;
   }
   function present(next: Presentation): RenderResult {
-    if (stopped) return { accepted: false, visible: false };
+    if (stopped || settingsOnly || !account) return { accepted: false, visible: false };
     if (next.quota || next.label) findPane(next.threadId, next.revision)?.restore();
     reconcile();
     // Invalidation still applies when unrelated navigation rejects this frame.
@@ -503,7 +524,8 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
       if (tracker?.page() === 'settings') {
         // Installation controls have no account dependency. Don't forward
         // private fields when an identity change is still in progress.
-        tracker.update({quota:{state:'loading'}, settings:next.tracker.settings});
+        const { settings, radar } = next.tracker;
+        tracker.update({ quota: { state: 'loading' }, settings, radar });
       } else if (matches) {
         tracker?.remember(next.personalPreview);
         tracker?.update({ ...next.tracker, quota: accountView(next.tracker.quota, next.canMirror) });
@@ -525,44 +547,90 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     navigation = navigationMount(open => {
       if (stopped) return;
       serial++;
-      trackerActions.length = 0;
+      // A paused document is polled without a change listener. A trusted
+      // settings action can outlive the panel that submitted it.
+      if (!settingsOnly) trackerActions.length = 0;
       if (open) {
         // Stop collecting even the old values of conversation ID attributes.
         changes.disconnect();
         waiting.disconnect();
         releasePanes();
-      } else observeComposer();
+      } else if (!settingsOnly) observeComposer();
       tracker?.toggle(open);
       notify();
       schedule();
     }, schedule);
     tracker = dashboardMount(navigation.root, dashboardCSS, describe, action => {
+      if (settingsOnly && (!navigation?.isOpen() || tracker?.page() !== 'settings' ||
+          (action !== 'pt:check' && !action.startsWith('pt:pref:enabled:1:')))) return;
+      if (!settingsOnly && action.startsWith('pt:pref:enabled:0:')) {
+        if (!navigation?.isOpen() || tracker?.page() !== 'settings') return;
+        // Leaving this page should cancel outstanding page actions, but not
+        // a deliberate pause. Never retain an install token or account action.
+        disableRequest = Number(action.split(':')[4]);
+        trackerActions.length = 0;
+        notify();
+        return;
+      }
       if (!trackerActions.includes(action)) trackerActions.push(action);
       notify();
-    }, overviewMount, notify);
-    if (initialRadar) tracker.preload(initialRadar);
+    }, overviewMount, notify, settingsOnly);
+    if (settingsOnly) navigation.setPaused(true);
+    else if (initialRadar) tracker.preload(initialRadar);
   }
+  if (!settingsOnly) startEnhancements();
   scope.__codexPowertoolsBridge = {
     waitForChange,
-    sample() {
+    settingsOnly(only, view) {
+      if (stopped || !navigation || !tracker) throw new Error('Settings unavailable');
+      renew();
+      if (only !== settingsOnly) {
+        settingsOnly = only;
+        serial++;
+        trackerActions.length = 0;
+        deferUpdate = undefined;
+        disableRequest = undefined;
+        refreshQuota = pendingChange = false;
+        waiter?.(false);
+        if (only) stopEnhancements();
+        else startEnhancements();
+        navigation.setPaused(only);
+      }
+      reconcile();
+      const open = navigation.isOpen();
+      const ready = tracker.setMode(only, open, view);
+      const action = only ? trackerActions.shift() as MaintenanceAction | undefined : undefined;
+      // A closed panel intentionally keeps its old hidden settings DOM until
+      // the next opening. A resume receipt confirms that this document is
+      // listening again. Settings-only and handover probes also require an entry.
+      const available = only ? ready && navigation.settingsAvailable() : !!account && (!open || ready);
+      return { available, action };
+    },
+    sample(verifyMount) {
       const empty: ComposerReading = { state: 'no-composer', revision: version, threadId: null };
-      if (stopped) return empty;
+      if (stopped || settingsOnly || !account) return empty;
       renew();
       pendingChange = false;
       reconcile();
       const open = !!navigation?.isOpen();
       const [first, ...others] = [...panes.values()].map(pane => pane.sample());
+      const page = tracker?.page() ?? 'overview';
+      const pause = open && page === 'settings' && disableRequest !== undefined
+        ? `pt:pref:enabled:0:${disableRequest}` as const : undefined;
       const sample = { ...(first ?? empty), panes: others.length ? others : undefined,
         deferUpdate,
+        ...(disableRequest !== undefined && !pause ? { disableRequest } : {}),
         ...(open ? {} : { refreshQuota, radarRevision: tracker?.revision() }),
         radarAvailable: navigation?.available(),
-        tracker: open ? { open, serial, action: trackerActions.shift(), radarRevision: tracker?.revision(),
-          page: tracker?.page() ?? 'overview', usageRevision: tracker?.usageRevision(),
+        ...(verifyMount ? { settingsAvailable: navigation?.settingsAvailable() === true } : {}),
+        tracker: open ? { open, serial, action: pause ?? trackerActions.shift(), radarRevision: tracker?.revision(),
+          page, usageRevision: tracker?.usageRevision(),
           localRevision: tracker?.localRevision() } : undefined,
         ownerRevision: account.ownerRevision, checkingOwner: account.checking,
         quotaEpoch: account.epoch, quotaOwner: account.takeOwner(), quotaSnapshot: account.take() };
       if (trackerActions.length) notify();
       deferUpdate = undefined;
+      disableRequest = undefined;
       refreshQuota = false;
       return sample;
     },

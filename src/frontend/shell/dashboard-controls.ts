@@ -5,7 +5,7 @@ export function dashboardControls() {
   const paths = {
     back: 'm14 5-7 7 7 7', next: 'm10 5 7 7-7 7',
     logo: 'M3 5h9m5 0h4M3 12h4m5 0h9M3 19h10m5 0h3M16 2v6M8 9v6M14 16v6',
-    refresh: 'M3 10a9.2 9.2 0 0 1 15.5-4.5L21 8M21 3v5h-5 M21 14a9.2 9.2 0 0 1-15.5 4.5L3 16M3 21v-5h5',
+    refresh: 'M20.5 15a9 9 0 1 1-2.14-9.36L21 8M21 2.5V8h-5.5',
     clock: 'M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9 M12 7v5l3 2',
     card: 'M5 5h14q3 0 3 3v8q0 3-3 3H5q-3 0-3-3V8q0-3 3-3 M2 10h20M6 15h4',
     external: 'M6 18 18 6M7 6h11v11',
@@ -52,11 +52,25 @@ export function dashboardControls() {
     if (click) node.onclick = e => { if (e.isTrusted) click(); };
     return node;
   }
-  function roundButton(name: string, click: () => void) {
-    const btn = button('', 'border round', click, 'refresh');
-    btn.setAttribute('aria-label', name);
-    btn.title = name;
-    return btn;
+  function refreshButton(click: () => void) {
+    let lastClick = -Infinity;
+    const node = button('', 'border round', () => {
+      if (node.disabled || !node.isConnected || node.closest('[hidden]')) return;
+      lastClick = Date.now();
+      node.disabled = true;
+      node.setAttribute('aria-busy', 'true');
+      click();
+    }, 'refresh');
+    function update(name: string, loading: boolean, blocked = false, title = name) {
+      if (blocked) lastClick = -Infinity;
+      const elapsed = Date.now() - lastClick;
+      const cooling = elapsed >= 0 && elapsed < 2500;
+      node.disabled = blocked || loading || cooling;
+      node.setAttribute('aria-label', name);
+      node.setAttribute('aria-busy', String(loading || (cooling && elapsed < 600)));
+      node.title = loading ? '正在刷新…' : title;
+    }
+    return { node, update };
   }
-  return { icon, dial, button, roundButton };
+  return { icon, dial, button, refreshButton };
 }

@@ -68,9 +68,9 @@ header{border-bottom:1px solid var(--line);width:calc(100% + 48px);padding:15px 
 <footer>
   <div class="preview">离线 · 模拟数据<button id="theme">深色</button></div>
   <select id="scenario" aria-label="模拟场景">
-    <option value="scheduled">已安排重置</option><option value="late">超时待确认</option>
+    <option value="scheduled">已安排重置</option><option value="late">预告时间已过，等待确认</option>
     <option value="banked">发放重置卡</option><option value="backup">备用来源</option>
-    <option value="offline">数据过期</option><option value="empty">暂无预告</option>
+    <option value="offline">公共数据已过期</option><option value="empty">暂无预告</option>
     <option value="watch">可能重置</option><option value="unknown">时间未定</option>
     <option value="conflict">时间冲突</option><option value="partial">部分明细</option>
     <option value="logout">未登录</option>
@@ -178,6 +178,9 @@ function usageFixture(mode) {
   return usage;
 }
 let version = 0, changed = now, checked = now-12000;
+const settings = {source:'source',activeVersion:'0.5.0',channel:'main',density:'standard',components:['desktop','cli'],
+  preferences:{enabled:true,autoCheckUpdates:true,autoInstallUpdates:false,revision:0},
+  local:true,eligible:true,watching:true,phase:'current',checkedAt:now-12000,message:'离线预览 · 使用模拟版本信息。'};
 function demo(reading) {
   const mode = scenario.value, backup = mode==='backup', late = mode==='late', banked = mode==='banked';
   const missing = mode==='logout', partial = mode==='partial';
@@ -209,6 +212,7 @@ function demo(reading) {
   return {revision:reading.revision,threadId:reading.threadId,label:reading.threadId?'atlas':null,
     ...(open ? {} : {metrics:example,git,quota}),quotaEpoch:reading.quotaEpoch,publicRadar:open?undefined:update,
     tracker:open?{quota,personal,radar:update,serial:reading.tracker.serial,usage,usageRevision:usage?usageRevision:undefined,
+      settings:reading.tracker.page==='settings'?settings:undefined,
       local,localRevision:local?localRevision:undefined}:undefined};
 }
 function install() {
@@ -217,11 +221,31 @@ function install() {
 function pulse() {
   const bridge = globalThis.__codexPowertoolsBridge;
   if (!bridge) return;
+  const prefs=settings.preferences;
+  if (!prefs.enabled) {
+    const {action}=bridge.settingsOnly(true,settings);
+    if (action==='pt:check') settings.checkedAt=Date.now();
+    if (action!=='pt:pref:enabled:1:'+prefs.revision) return;
+    prefs.enabled=true;
+    prefs.revision++;
+    bridge.settingsOnly(false,settings);
+  }
   const reading = bridge.sample(), action = reading.tracker?.action;
+  if(action?.startsWith('pt:pref:')) {
+    const [,,name,value,revision]=action.split(':');
+    if((name==='enabled'||name==='autoCheckUpdates')&&+revision===prefs.revision){
+      prefs[name]=value==='1';
+      prefs.revision++;
+      if(!prefs.enabled)return bridge.settingsOnly(true,settings);
+    }
+  }
   if (action==='refresh') {changed=Date.now();version++}
   if (action==='verify'||reading.refreshQuota) checked=Date.now();
   if (action==='usage') {usageChecked=Date.now();usageRevision++}
   if (action==='local') localRevision++;
+  if (action==='pt:check') settings.checkedAt=Date.now();
+  if (action?.startsWith('pt:channel:')) settings.channel=action.split(':')[2];
+  if (action?.startsWith('pt:density:')) settings.density=action.split(':')[2];
   return bridge.present(demo(reading));
 }
 scenario.onchange=()=>{version++;usageRevision++;localRevision++;pulse()};
