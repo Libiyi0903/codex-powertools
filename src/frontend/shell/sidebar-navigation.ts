@@ -424,18 +424,21 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
           border-radius:var(--radius-2xl,16px);background:var(--pt-backing);color:var(--ink);text-align:left;
           box-shadow:var(--shadow-popover-overlay,0 2px 6px #0000000a,0 8px 24px light-dark(#00000014,#0004))}
         :host([data-dark]){color-scheme:dark}
-        section{display:grid;grid-template-columns:18px minmax(0,1fr);gap:4px 10px;border-radius:inherit;
+        section{display:grid;grid-template-columns:18px minmax(0,1fr) 22px;gap:4px 10px;border-radius:inherit;
           border:1px solid var(--app-color-border,light-dark(#00000017,#ffffff20));background:var(--paper);
           padding:15px 15px 12px;color:inherit;font-size:var(--text-sm,13px);line-height:1.5;overflow-wrap:anywhere}
-        svg{align-self:start;margin-top:2px}
+        section>svg{align-self:start;margin-top:2px}
         strong{font-size:var(--text-base,14px);font-weight:600;line-height:1.5}
-        p{grid-column:2;margin:0;color:var(--color-text-secondary,light-dark(#656565,#b5b5b5));text-wrap:pretty}
+        p{grid-column:2/-1;margin:0;color:var(--color-text-secondary,light-dark(#656565,#b5b5b5));text-wrap:pretty}
         footer{grid-column:1/-1;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;margin-top:9px}
         button{font:inherit;font-weight:500;color:inherit;background:transparent;cursor:pointer;border:0;
           border-radius:var(--radius-button-action,10px);min-height:30px;padding:5px 12px}
         button:hover{background:var(--color-background-secondary-ghost-hover,light-dark(#0001,#fff1))}
-        button:last-child{background:var(--color-background-primary-solid,var(--ink));color:var(--color-text-primary-solid,light-dark(white,#181818))}
-        button:last-child:hover{background:var(--color-background-primary-solid-hover,light-dark(#333,#ddd))}
+        .dismiss{display:grid;place-items:center;align-self:start;justify-self:end;width:28px;height:28px;
+          min-height:0;padding:0;margin:-4px -6px -3px 0;color:var(--color-text-secondary,light-dark(#656565,#b5b5b5))}
+        .dismiss:hover{color:var(--ink)}
+        footer button:last-child{background:var(--color-background-primary-solid,var(--ink));color:var(--color-text-primary-solid,light-dark(white,#181818))}
+        footer button:last-child:hover{background:var(--color-background-primary-solid-hover,light-dark(#333,#ddd))}
         button:active{opacity:.8}button:focus-visible{outline:2px solid Highlight;outline-offset:2px}`;
       const box = document.createElement('section');
       box.setAttribute('aria-label', 'Powertools 更新');
@@ -444,26 +447,41 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
       title.textContent = 'Powertools ' + (item.channel === 'main' ? '正式版' : '测试版') + ' v' + item.version + ' 可用';
       const detail = document.createElement('p');
       detail.textContent = item.source ? '安装发行包后会暂停源码热更新。' : '可在设置中查看更新说明，确认后再安装。';
-      const actions = document.createElement('footer');
-      actions.onmousedown = event => event.preventDefault();
-      for (const now of [false, true]) {
+      const makeAction = (kind: 'dismiss' | 'later' | 'review') => {
         const action = document.createElement('button');
         action.type = 'button';
-        action.textContent = now ? '现在更新' : '稍后';
+        action.onmousedown = event => event.preventDefault();
         action.onclick = event => {
           event.stopPropagation();
           if (!event.isTrusted || stopped || composing || shown !== key) return;
-          if (now && !active && !openPage(event)) return;
+          if (kind === 'review' && !active && !openPage(event)) return;
           handled = key;
           removeNotice();
-          if (now) review(item.version);
-          else later(item.version);
+          if (kind === 'review') review(item.version);
+          if (kind === 'later') later(item.version);
         };
-        actions.append(action);
-      }
+        return action;
+      };
+      const dismiss = makeAction('dismiss');
+      dismiss.className = 'dismiss';
+      dismiss.title = '关闭更新提示';
+      dismiss.setAttribute('aria-label', dismiss.title);
+      const cross = svg.cloneNode(false) as SVGSVGElement;
+      cross.style.width = cross.style.height = '16px';
+      cross.style.strokeLinecap = 'round';
+      const lines = document.createElementNS(svg.namespaceURI, 'path');
+      lines.setAttribute('d', 'M5 5l14 14M19 5 5 19');
+      cross.append(lines);
+      dismiss.append(cross);
+      const actions = document.createElement('footer');
+      const defer = makeAction('later');
+      defer.textContent = '稍后';
+      const update = makeAction('review');
+      update.textContent = '现在更新';
+      actions.append(defer, update);
       const mark = svg.cloneNode(true) as SVGSVGElement;
       mark.style.width = mark.style.height = '18px';
-      box.append(mark, title, detail, actions);
+      box.append(mark, title, dismiss, detail, actions);
       content.append(style, box);
       document.body.append(card);
     }

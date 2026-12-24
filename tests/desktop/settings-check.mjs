@@ -105,8 +105,10 @@ try {
         updateNotice: version ? {version, source, channel: version.includes('beta')?'dev':'main'} : null });
     }, {version, source});
   };
+  const dismiss = notice.getByRole('button',{name:'关闭更新提示'});
   const later = notice.getByRole('button',{name:'稍后'});
   const review = notice.getByRole('button',{name:'现在更新'});
+  const sample = () => page.evaluate(()=>globalThis.__codexPowertoolsBridge.sample());
   const cornerShot = async (name,w=388,h=328) => {
     const {width,height} = page.viewportSize();
     await page.screenshot({path:join(output,name+'.png'),clip:{x:width-w,y:height-h,width:w,height:h}});
@@ -121,10 +123,27 @@ try {
     }, above);
     assert.equal(await notice.isVisible(),true);
     assert.equal(await notice.locator('section').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
+    const [card, close, title] = await Promise.all([notice.boundingBox(),dismiss.boundingBox(),notice.locator('strong').boundingBox()]);
+    assert.ok(close && close.width >= 24 && close.height >= 24 && close.x >= title.x + title.width &&
+      close.y >= card.y && close.y <= card.y + 16 && card.x + card.width - close.x - close.width <= 16,
+      'Close button must fit in the upper-right corner without covering the title');
   };
   // At 1714px the 350px gutter used to fit the card and its window inset
   // exactly, leaving no space next to the composer's send button.
   await page.setViewportSize({width:1714,height:900});
+  const editor = page.locator('#editor');
+  await editor.focus();
+  await announce('1.2.0');
+  assert.equal(await dismiss.isVisible(),true);
+  await dismiss.evaluate(el=>el.click());
+  assert.equal(await notice.isVisible(),true);
+  await dismiss.click();
+  assert.equal(await focused(editor),true);
+  assert.equal(await notice.count(),0);
+  assert.equal((await sample()).deferUpdate,undefined);
+  assert.equal(await panel.isVisible(),false);
+  await announce('1.2.0');
+  assert.equal(await notice.count(),0,'Repeated frames must not reopen a dismissed offer');
   await nav.focus();
   await announce('1.2.1');
   await announce('1.2.1');
@@ -159,7 +178,6 @@ try {
   await shot('update-notice');
   await cornerShot('notice-light');
   // A live draft can grow without a new update offer.
-  const editor = page.locator('#editor');
   await editor.evaluate(el=>el.style.minHeight='118px');
   await checkNotice(input);
   await editor.evaluate(el=>el.style.minHeight='');
@@ -224,7 +242,6 @@ try {
   await later.click();
   assert.equal(await focused(nav),true);
   assert.equal(await notice.count(),0);
-  const sample = () => page.evaluate(()=>globalThis.__codexPowertoolsBridge.sample());
   assert.equal((await sample()).deferUpdate,'1.2.1');
   assert.equal((await sample()).deferUpdate,undefined);
   await announce('1.2.1');
