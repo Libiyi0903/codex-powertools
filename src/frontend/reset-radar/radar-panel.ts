@@ -1,4 +1,5 @@
 import { createDom } from '../shell/dom.ts';
+import { createRadarLinks } from './radar-links.ts';
 import type { dashboardControls } from '../shell/dashboard-controls.ts';
 import type { DashboardAction, DashboardView } from '../../contracts/dashboard.ts';
 import type { describeQuota } from '../quota/quota-display.ts';
@@ -19,9 +20,7 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
   const eventColor = { regular: 'var(--auto)', banked: 'var(--banked)', unknown: 'var(--unknown)' };
   function link(label: string, url: string) {
     const node = el('a', '', label, icon('external'));
-    node.href = url;
-    node.target = '_blank';
-    node.rel = 'noopener noreferrer';
+    browser.bind(node, url);
     return node;
   }
   function provider(source: ResetEvent['source'] | null) {
@@ -77,6 +76,7 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
   const history = el('section', 'card history'), timeline = el('section', 'card timeline');
   const account = box('card account', box('row account-title', el('h2', '', '我的账号'), evidence, checked, verify), profile);
   const pane = box('radar', cacheError, error, hero, stats, history, timeline, account);
+  const browser = createRadarLinks(pane);
 
   let countdown: HTMLElement | undefined;
   function renderHero(now: number) {
@@ -430,6 +430,7 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
     }
   }
   function close() {
+    browser.reset();
     const summary = saved;
     clearAccount(false);
     saved = summary;

@@ -7,6 +7,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { checkNavigation } from './navigation-check.mjs';
+import { checkRadarLinks } from './radar-links-check.mjs';
 import { checkOverview } from './overview-check.mjs';
 import { checkLocalOverview } from './local-overview-check.mjs';
 
@@ -130,6 +131,7 @@ async function run() {
   await checkNavigation(native);
   await native.close();
   console.log('Native navigation verified');
+  if (!overviewOnly) await checkRadarLinks(browser, url);
 
   const frame = () => page.evaluate(() => new Promise(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -289,7 +291,10 @@ async function run() {
   assert.match(resumed.hero, /已安排重置/);
   assert.equal(resumed.history, true);
   assert.equal(await panel.locator('.settings').count(), 0);
-  assert.equal(await panel.getByText(/雷达设置|公共雷达|关闭雷达|恢复同步/).count(), 0);
+  // Tablist text concatenates the separate “重置雷达” and “设置” tabs.
+  const removedControls = panel.getByText(/雷达设置|公共雷达|关闭雷达|恢复同步/)
+    .and(panel.locator(':not([role=tablist])'));
+  assert.deepEqual(await removedControls.allTextContents(), []);
   assert.equal(await panel.getByRole('button', {name:'同步雷达'}).isVisible(), true);
   console.log('Preloaded first frame, reopen, expiry and automatic recovery verified before transport response');
 
