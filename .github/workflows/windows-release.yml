@@ -1,0 +1,117 @@
+name: Windows · Beta 与正式发布
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+    inputs:
+      beta_tag:
+        description: "已实测的 Beta 标签，例如 v0.5.1-beta.2"
+        required: true
+        type: string
+      stable_version:
+        description: "对应的正式版本，例如 0.5.1"
+        required: true
+        type: string
+      confirm:
+        description: "我已验收此版本，确认将 main 前移到该提交并发布 Windows 正式版"
+        required: true
+        default: false
+        type: boolean
+
+# Both release entry points serialize on the same lock. No push to biyi or main triggers this workflow.
+concurrency:
+  group: powertools-windows-release
+  queue: max
+
+permissions:
+  contents: read
+
+env:
+  BETA_TAG: ${{ inputs.beta_tag }}
+  STABLE_VERSION: ${{ inputs.stable_version }}
+  CONFIRM: ${{ inputs.confirm }}
+  RELEASE_PUBLISHER: ${{ vars.RELEASE_PUBLISHER || github.repository_owner }}
+
+jobs:
+  plan:
+    if: >-
+      github.repository == 'Libiyi0903/codex-powertools' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/dev') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirm &&
+      github.actor == (vars.RELEASE_PUBLISHER || github.repository_owner) &&
+      github.triggering_actor == (vars.RELEASE_PUBLISHER || github.repository_owner)))
+    runs-on: windows-2025
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      commit: ${{ steps.plan.outputs.commit }}
+      sha256: ${{ steps.plan.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24.x'
+          package-manager-cache: false
+      - name: Resolve the exact candidate and verify beta provenance
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/workflow.ts plan
+
+  regression:
+    needs: plan
+    runs-on: windows-2025
+    timeout-minutes: 25
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24.x'
+          package-manager-cache: false
+      - run: npm.cmd ci --ignore-scripts --no-audit --no-fund
+      - run: npm.cmd run check
+      - run: npm.cmd run test:follow
+      - run: npm.cmd run test:login
+      - run: node scripts/release/performance.ts
+      - name: Rebuild candidate from tracked files and verify Windows installer compatibility
+        id: package
+        env:
+          TESTED_COMMIT: ${{ needs.plan.outputs.commit }}
+          TESTED_SHA256: ${{ needs.plan.outputs.sha256 }}
+        run: node scripts/release/workflow.ts build
+
+  publish:
+    needs: [plan, regression]
+    runs-on: windows-2025
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      # The promotion logic always comes from the confirmed main revision.
+      # A fresh checkout keeps the test process and its outputs away from the write token.
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24.x'
+          package-manager-cache: false
+      - name: Stage, verify, publish, then read back tag and files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED_COMMIT: ${{ needs.plan.outputs.commit }}
+          TESTED_SHA256: ${{ needs.regression.outputs.sha256 }}
+        run: node scripts/release/workflow.ts publish

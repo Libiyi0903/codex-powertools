@@ -1,0 +1,270 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import { tempdir } from '../fixtures/metrics-fixtures.ts';
+import { makeRepo } from '../fixtures/git-fixtures.ts';
+import { createAssistant } from '../../scripts/desktop-plugin-runtime.ts';
+import { desktopReady } from '../../scripts/desktop-plugin-host.ts';
+import { project, releases } from '../../scripts/local-release-store.ts';
+import { watchControl } from '../../scripts/watch-local-updates.ts';
+import { buildPackage } from '../../scripts/release/package.ts';
+import { UpdateCenter, recover } from '../../scripts/installer/center.ts';
+import { asset, checkReleases, manifestName, sha256, type Transport, type Manifest } from '../../scripts/installer/feed.ts';
+import { hint, updateCommand } from '../../scripts/installer/update-cli.ts';
+import { unpack } from '../../scripts/installer/archive.ts';
+import { begin, directory, folder, locked, readState, stateFile, verifiedRoot } from '../../scripts/installer/state.ts';
+import { installArchive, uninstall } from '../../scripts/installer/setup.ts';
+
+const release = (v:string) => ({tag_name:'v'+v, draft:false, prerelease:v.includes('-'),
+  assets:[{name:asset},{name:manifestName}]});
+const packet=()=>buildPackage(project,'0.5.1','d'.repeat(40),'Windows 桌面与 CLI');
+function remote(manifest:Manifest,archive:Buffer) {
+  const calls:string[]=[];
+  const get:Transport=async url=>{
+    calls.push(url);
+    if (url.includes('api.github.com/')) return Buffer.from(JSON.stringify([release(manifest.version)]));
+    if (url.endsWith(manifestName))return Buffer.from(JSON.stringify(manifest));
+    if (url.endsWith(asset))return archive;
+    throw new Error('unexpected');
+  };
+  return {calls,get};
+}
+test('offline, empty channel, later and noninteractive CLI never download or change the selected version',async t=>{
+  const root=await tempdir(t), pkg=await packet();
+  const offline:Transport=async()=>{throw new Error('network offline')};
+  const empty=new UpdateCenter(root,async()=>Buffer.from('[]'));
+  await empty.check();
+  assert.equal(empty.view().phase,'current');
+  assert.match(empty.view().message!,/尚无/);
+  const failure=new UpdateCenter(root,offline);
+  await failure.check();
+  assert.equal(failure.view().phase,'error');
+  assert.equal(await hint(root,offline),'');
+  const {get,calls}=remote(pkg.manifest,pkg.archive);
+  const live=new UpdateCenter(root,get);
+  await live.check();
+  const id=live.view().available!.token;
+  await live.act('pt:later');
+  await assert.rejects(live.confirm(id));
+  assert.equal(live.view().available,undefined);
+  assert.match(await hint(root,get),/^Powertools 正式版 v0\.5\.1 可用 · 运行 codex-pt update 查看$/);
+  const lines:string[]=[];
+  t.mock.method(console,'log',(value:string)=>lines.push(value));
+  assert.equal(await updateCommand(root,['--json'],get),0);
+  assert.equal(lines.length,1);
+  assert(!lines[0]!.includes('token'));
+  assert.equal(JSON.parse(lines[0]!).data.available.version,'0.5.1');
+  if(!process.stdin.isTTY || !process.stdout.isTTY){
+    assert.equal(await updateCommand(root,[],get),0);
+    assert.match(lines.at(-1)!,/未更改/);
+  }
+  assert(!existsSync(stateFile(root)));
+  assert(!calls.some(url=>url.endsWith('.zip')));
+});
+
+test('stable ignores Beta and dev selects a newer stable fix over an older Beta',async ()=>{
+  const {manifest}=await packet();
+  const candidates=['0.5.2-beta.10','0.5.2-beta.9','0.5.1'];
+  const transport:Transport=async url=>{
+    if(url.includes('api.github.com'))return Buffer.from(JSON.stringify(candidates.map(release)));
+    const version=candidates.find(v=>url.includes('/v'+v+'/'))!;
+    return Buffer.from(JSON.stringify({...manifest,version,channel:version.includes('-')?'dev':'main'}));
+  };
+  assert.equal((await checkReleases('main',transport))?.version,'0.5.1');
+  assert.equal((await checkReleases('dev',transport))?.version,'0.5.2-beta.10');
+  candidates.push('0.5.2');
+  assert.equal((await checkReleases('dev',transport))?.version,'0.5.2');
+});
+
+test('source uninstall preserves the checkout without requiring a version override',async t=>{
+  const root=await tempdir(t);
+  await mkdir(folder(root),{recursive:true});
+  await mkdir(join(root,'.git'));
+  await writeFile(join(root,'personal.txt'),'preserve');
+  await writeFile(join(folder(root),'ownership.json'),JSON.stringify({managed:false}));
+  assert.equal(await uninstall(root,true),0);
+  assert(existsSync(join(root,'.git')));
+  assert.equal(await readFile(join(root,'personal.txt'),'utf8'),'preserve');
+});
+
+test('desktop and CLI pin one update, never download without confirmation or overwrite source', async t=>{
+  const root=await tempdir(t), pkg=await packet();
+  const {calls,get}=remote(pkg.manifest,pkg.archive);
+  const one=new UpdateCenter(root,get), two=new UpdateCenter(root,get);
+  await Promise.all([one.check(),one.check(),two.check()]);
+  assert.equal(one.view().phase,'ready');
+  assert.equal(calls.length,4);
+  assert.equal(calls.filter(x=>x.endsWith('.zip')).length,0);
+  assert.equal(existsSync(join(root,'.runtime','ready')),false);
+  const first=one.view().available!, second=two.view().available!;
+  const result=await Promise.allSettled([one.confirm(first.token),two.confirm(second.token)]);
+  assert.equal(result.filter(p=>p.status==='fulfilled').length,1);
+  assert.equal(calls.filter(x=>x.endsWith('.zip')).length,1);
+  const state=readState(root);
+  assert.equal(state.active,'0.5.1');
+  assert.equal(existsSync(join(root,'.runtime','ready')),false);
+  const dir=await verifiedRoot(root,state);
+  assert.equal(dir,directory(root,state.active));
+  assert.ok(await releases(dir).initial(true));
+  assert.equal(await watchControl(root).gate(),'wait');
+  await writeFile(join(dir,'scripts','codex-pt.ts'),'changed');
+  await assert.rejects(verifiedRoot(root,state));
+});
+test('recheck invalidates old confirmations, changing feed or package cannot replace running code',async t=>{
+  const root=await tempdir(t), pkg=await packet();
+  const copy={...pkg.manifest};
+  const {get,calls}=remote(copy,pkg.archive);
+  const center=new UpdateCenter(root,get);
+  await center.check();
+  const original=center.view().available!;
+  await center.act('pt:channel:dev');
+  assert.equal(center.view().channel,'dev');
+  await assert.rejects(center.confirm(original.token));
+  await center.check();
+  const shown=center.view().available!;
+  copy.notes='new terms';
+  await assert.rejects(center.confirm(shown.token));
+  assert(!calls.some(c=>c.endsWith('.zip')));
+  await center.check();
+  const current=center.view().available!;
+  pkg.archive[0]=0;
+  await assert.rejects(center.confirm(current.token));
+  assert.equal(readState(root).active,'source');
+  await center.act('pt:density:detail');
+  assert.equal(center.view().density,'detail');
+  assert.equal(await readFile(join(root,'.runtime','cli-density'),'utf8'),'detail');
+});
+test('verified installer works without node_modules, keeps ownership boundaries and unrelated files',async t=>{
+  const home=await tempdir(t), root=join(home,'with spaces'), pkg=await packet();
+  const files=unpack(pkg.archive,pkg.manifest);
+  assert.ok(files.has('scripts/statusline/index.ts'));
+  assert.ok(files.has('scripts/cli/index.ts'));
+  assert(![...files.keys()].some(f=>f.includes('.runtime')||f.includes('node_modules')));
+  await installArchive(root,pkg.manifest,pkg.archive,['desktop','cli']);
+  assert.ok((await desktopReady(root)).request);
+  const cli=(...args:string[])=>execFileSync(process.execPath,[join(root,'scripts','codex-pt.ts'),...args],
+    {cwd:home,encoding:'utf8',windowsHide:true,env:{...process.env,CODEX_HOME:join(home,'isolated')}}).trim();
+  assert.equal(cli('--version'),'0.5.1');
+  assert.equal(JSON.parse(cli('update','--status','--json')).data.activeVersion,'0.5.1');
+  assert.equal(JSON.parse(cli('doctor','--json')).data.runtime,'verified');
+  assert.equal(existsSync(join(root,'node_modules')),false);
+  await writeFile(join(root,'personal.txt'),'stay');
+  const cache=join(directory(root,pkg.manifest.version),'.runtime','public-radar.json');
+  await writeFile(cache,'{}');
+  await writeFile(join(root,'.runtime','cli-density'),'detail');
+  await assert.rejects(installArchive(root,pkg.manifest,pkg.archive,['cli']));
+  assert.equal(await uninstall(root,false),0);
+  assert.equal(await uninstall(root,true),0);
+  assert.equal(await readFile(join(root,'personal.txt'),'utf8'),'stay');
+  assert(!existsSync(join(root,'scripts','codex-pt.ts')));
+  assert(!existsSync(stateFile(root)));
+  await writeFile(join(root,'install.ps1'),'personal');
+  await assert.rejects(installArchive(root,pkg.manifest,pkg.archive,['cli']));
+  assert.equal(await readFile(join(root,'install.ps1'),'utf8'),'personal');
+  await unlink(join(root,'install.ps1'));
+  await installArchive(root,pkg.manifest,pkg.archive,['cli']);
+  assert.equal(cli('--version'),'0.5.1');
+  assert.equal(await readFile(join(root,'.runtime','cli-density'),'utf8'),'detail');
+  assert.equal(await readFile(cache,'utf8'),'{}');
+  assert.equal(await readFile(join(root,'personal.txt'),'utf8'),'stay');
+  await assert.rejects(desktopReady(root));
+});
+test('Windows installer command plans, installs CLI only and uninstalls in an isolated directory',
+    {skip:process.platform!=='win32'},async t=>{
+  const work=await tempdir(t), target=join(work,'CLI install'), home=join(work,'config');
+  const pkg=await packet();
+  await writeFile(join(work,asset),pkg.archive);
+  await writeFile(join(work,manifestName),JSON.stringify(pkg.manifest));
+  const run=(base:string,...args:string[])=>execFileSync('powershell.exe',
+    ['-NoProfile','-NonInteractive','-File',join(base,'install.ps1'),...args],
+    {cwd:work,encoding:'utf8',windowsHide:true,timeout:20000,env:{...process.env,CODEX_HOME:home}});
+  const flags=['-Cli','-NoStatusline','-Archive',join(work,asset),'-Target',target];
+  run(project,'-Plan',...flags);
+  assert(!existsSync(target));
+  run(project,'-Apply',...flags);
+  assert.deepEqual(readState(target).components,['cli']);
+  assert.equal(readState(target).active,'0.5.1');
+  assert(!existsSync(home));
+  run(target,'-Uninstall','-Apply');
+  assert(!existsSync(stateFile(target)));
+  assert(!existsSync(home));
+});
+test('ambiguous ZIP paths and changed owned files abort before removal',async t=>{
+  const pkg=await packet();
+  const root=join(await tempdir(t),'owner');
+  const bad=Buffer.from(pkg.archive);
+  const old='scripts/codex-pt.ts';
+  const replaced='../'+old.slice(3);
+  for(let at=bad.indexOf(old);at>=0;at=bad.indexOf(old,at+old.length))bad.write(replaced,at,'ascii');
+  assert.throws(()=>unpack(bad,{...pkg.manifest,sha256:sha256(bad)}));
+  await installArchive(root,pkg.manifest,pkg.archive,['cli']);
+  await writeFile(join(root,'install.ps1'),'user changed');
+  await assert.rejects(uninstall(root,true));
+  assert.equal(await readFile(join(root,'install.ps1'),'utf8'),'user changed');
+  assert(existsSync(join(root,'scripts','codex-pt.ts')));
+});
+test('cold recovery discards unfinished handovers and never moves a stale confirmation',async t=>{
+  const root=await tempdir(t);
+  const git=await makeRepo(root);
+  git('switch','-c','biyi');
+  await locked(root,async s=>{
+    s.packages['0.5.1']={info:(await packet()).manifest,files:{'scripts/codex-pt.ts':'sha'}};
+    begin(root,s,'0.5.1','old-run');
+  });
+  assert.equal(readState(root).active,'source');
+  assert.equal(await watchControl(root).gate(),'wait');
+  await recover(root,'new-run');
+  assert.equal(readState(root).pending,undefined);
+  assert.equal(readState(root).active,'source');
+  assert.equal(await watchControl(root).gate(),'active');
+});
+
+test('isolated desktop worker accepts verified package and returns to biyi, retaining old worker on bad candidate',async t=>{
+  const root=await tempdir(t);
+  const git=await makeRepo(root);git('switch','-c','biyi');
+  const module='src/bootstrap/desktop-plugin-worker.ts';
+  const fixtures=async (dir:string,n:number)=>{
+    await mkdir(join(dir,'src','bootstrap'),{recursive:true});
+    await mkdir(join(dir,'scripts'),{recursive:true});
+    await writeFile(join(dir,'package.json'),'{"type":"module"}');
+    await writeFile(join(dir,'scripts','codex-pt.ts'),'// cli');
+    await writeFile(join(dir,module),[
+      "import {parentPort} from 'node:worker_threads';",
+      'parentPort.on("message",({id})=>parentPort.postMessage({id,ok:true,summary:{windows:'+n+',counts:{bound:'+Number(n>0)+'}}}));'
+    ].join('\n'));
+    const store=releases(dir);
+    const key=await store.publish(await store.fingerprint());
+    return {key,files:{'scripts/codex-pt.ts':sha256('// cli'),[module]:sha256(await readFile(join(dir,module)))}};
+  };
+  const local=await fixtures(root,1);
+  const center=new UpdateCenter(root);
+  const app=await createAssistant({port:0,home:root,expectedPath:'/'},root,center);
+  t.after(()=>app.stop());
+  assert.equal((await app.start()).windows,1);
+  const candidate=await fixtures(directory(root,'0.5.1'),2);
+  const good=(await packet()).manifest;
+  await locked(root,async s=>{
+    s.packages['0.5.1']={info:good,files:candidate.files};
+    begin(root,s,'0.5.1','test');
+  });
+  assert.equal(await app.update(),'updated');
+  assert.equal((await app.tick()).windows,2);
+  assert.equal(readState(root).active,'0.5.1');
+  assert.equal(await readFile(join(root,'.runtime','accepted'),'utf8'),local.key);
+  assert.equal(await app.update(),'unchanged');
+  await locked(root,async s=>begin(root,s,'source','test'));
+  assert.equal(await app.update(),'updated');
+  assert.equal((await app.tick()).windows,1);
+  assert.equal(readState(root).active,'source');
+  const bad=await fixtures(directory(root,'0.5.2'),0);
+  await locked(root,async s=>{
+    s.packages['0.5.2']={info:{...good,version:'0.5.2'},files:bad.files};
+    begin(root,s,'0.5.2','test');
+  });
+  assert.equal(await app.update(),'rolled-back');
+  assert.equal(readState(root).active,'source');
+  assert.equal((await app.tick()).windows,1);
+});

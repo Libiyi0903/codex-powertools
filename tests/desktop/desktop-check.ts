@@ -25,7 +25,9 @@ async function checkWatcher(root: string, connection: { home: string; port: numb
     revision: () => Promise<unknown>, count: () => Promise<unknown>, draftOkay: () => Promise<unknown>) {
   stage = 'watch-fixture';
   gitAt(root, 'init', '--initial-branch=biyi');
-  const files = ['scripts', 'package.json', 'tsconfig.json', 'node_modules/typescript', 'node_modules/@types/node', 'node_modules/undici-types'];
+  // The watcher's regression suite builds the local package and checks the workflow.
+  const files = ['scripts', 'package.json', 'tsconfig.json', 'LICENSE', 'codex-pt.cmd', 'install.ps1',
+    '.github/workflows/windows-release.yml', 'node_modules/typescript', 'node_modules/@types/node', 'node_modules/undici-types'];
   for (const file of files) await cp(join(project, file), join(root, file), { recursive: true });
   const app = await createAssistant(connection, root);
   const watcher = spawn(process.execPath, [join(root, 'scripts/publish-local-update.ts'), '--watch'], {
