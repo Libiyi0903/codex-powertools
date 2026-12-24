@@ -107,15 +107,24 @@ try {
   };
   const later = notice.getByRole('button',{name:'稍后'});
   const review = notice.getByRole('button',{name:'现在更新'});
-  const checkCorner = async () => {
-    await page.waitForFunction(() => {
+  const cornerShot = async (name,w=388,h=328) => {
+    const {width,height} = page.viewportSize();
+    await page.screenshot({path:join(output,name+'.png'),clip:{x:width-w,y:height-h,width:w,height:h}});
+  };
+  const input = 'main [data-codex-composer-root]';
+  const checkNotice = async (above = null) => {
+    await page.waitForFunction(selector => {
       const card = document.querySelector('[data-codex-powertools-update]')?.getBoundingClientRect();
-      return card && Math.abs(innerHeight - card.bottom - 18) <= 1 && Math.abs(innerWidth - card.right - 18) <= 1 &&
+      const edge = selector ? document.querySelector(selector).getBoundingClientRect().top : innerHeight;
+      return card && Math.abs(edge - card.bottom - 18) <= 1 && Math.abs(innerWidth - card.right - 18) <= 1 &&
         card.left >= 17 && card.top >= 17;
-    });
+    }, above);
     assert.equal(await notice.isVisible(),true);
     assert.equal(await notice.locator('section').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
   };
+  // At 1714px the 350px gutter used to fit the card and its window inset
+  // exactly, leaving no space next to the composer's send button.
+  await page.setViewportSize({width:1714,height:900});
   await nav.focus();
   await announce('1.2.1');
   await announce('1.2.1');
@@ -124,18 +133,35 @@ try {
   assert.match(await notice.locator('section').innerText(),/正式版 v1\.2\.1.*暂停源码热更新/s);
   await later.evaluate(el=>el.click());
   assert.equal(await notice.isVisible(),true);
-  await checkCorner();
+  await checkNotice();
+  const composer = page.locator(input);
+  const sideGap = await composer.evaluate(el => document.querySelector('[data-codex-powertools-update]')
+    .getBoundingClientRect().left - el.getBoundingClientRect().right);
+  assert.ok(Math.abs(sideGap - 18) <= 1, 'Composer gap: ' + sideGap + 'px');
+  await cornerShot('notice-beside',520,190);
+  // A CSS-only resize must not cause the card to trigger its own observer.
+  const resizeErrors = await page.evaluate(async () => {
+    const errors = [];
+    const onError = event => errors.push(event.message);
+    window.addEventListener('error',onError);
+    const style = document.head.appendChild(document.createElement('style'));
+    for (const width of [720,780,760]) {
+      style.textContent = '.composer{max-width:' + width + 'px}';
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
+    style.remove();
+    window.removeEventListener('error',onError);
+    return errors;
+  });
+  assert.deepEqual(resizeErrors,[]);
+  await page.setViewportSize({width:1280,height:960});
+  await checkNotice(input);
   await shot('update-notice');
-  const cornerShot = async name => {
-    const {width,height} = page.viewportSize();
-    await page.screenshot({path: join(output, name+'.png'),clip:{x:width-388,y:height-328,width:388,height:328}});
-  };
   await cornerShot('notice-light');
-  // Like the reference client, stay at the window corner through changes
-  // in draft height, Git toolbar visibility, split position and window size.
+  // A live draft can grow without a new update offer.
   const editor = page.locator('#editor');
   await editor.evaluate(el=>el.style.minHeight='118px');
-  await checkCorner();
+  await checkNotice(input);
   await editor.evaluate(el=>el.style.minHeight='');
   await page.locator('main').evaluate(main=>{
     const git = document.createElement('div');
@@ -144,19 +170,38 @@ try {
     git.style.cssText = 'position:fixed;right:50px;width:200px;height:27px;top:'+(top-32)+'px';
     main.append(git);
   });
-  await announce('1.2.1');
   const gitStrip = page.locator('main > [data-codex-powertools-git]');
-  await checkCorner();
+  await checkNotice('main > [data-codex-powertools-git]');
+  await gitStrip.evaluate(el=>el.style.visibility='hidden');
+  await checkNotice(input);
   await gitStrip.evaluate(el=>el.remove());
   await page.locator('main').evaluate(el=>el.style.marginRight='350px');
-  await checkCorner();
+  await checkNotice();
+  // The window corner can be occupied by a second chat.
+  await page.evaluate(()=>{
+    const side = document.createElement('div');
+    side.dataset.appShellFocusArea = 'right-panel';
+    side.style.cssText = 'position:fixed;right:10px;bottom:20px;width:330px';
+    const other = document.createElement('div');
+    other.dataset.codexComposerRoot = '';
+    other.style.height = '140px';
+    side.append(other);
+    document.body.append(side);
+  });
+  const sideInput = '[data-app-shell-focus-area=right-panel] [data-codex-composer-root]';
+  await checkNotice(sideInput);
+  await page.locator(sideInput).evaluate(el=>el.style.height='850px');
+  await notice.waitFor({state:'hidden'});
+  await page.locator(sideInput).evaluate(el=>el.parentElement.remove());
+  await checkNotice();
   await page.locator('main').evaluate(el=>el.style.marginRight='');
   await page.setViewportSize({width:1920,height:900});
-  await checkCorner();
+  await checkNotice();
+  assert.equal((await notice.boundingBox()).width,332);
   await shot('update-notice-wide');
   await page.setViewportSize({width:505,height:800});
   await page.evaluate(()=>document.documentElement.classList.add('dark'));
-  await checkCorner();
+  await checkNotice(input);
   await page.waitForFunction(()=>document.querySelector('[data-codex-powertools-update]').hasAttribute('data-dark'));
   await shot('update-notice-dark');
   await cornerShot('notice-dark');
@@ -175,7 +220,7 @@ try {
     document.documentElement.classList.remove('dark');
   });
   await page.setViewportSize({width:1280,height:960});
-  await checkCorner();
+  await checkNotice(input);
   await later.click();
   assert.equal(await focused(nav),true);
   assert.equal(await notice.count(),0);
@@ -190,7 +235,7 @@ try {
   assert.equal(await confirm.isVisible(),false,'Stale notice must not confirm another version');
   await tab('概览').click();
   await announce(offer.version);
-  await checkCorner();
+  await checkNotice();
   await review.click();
   await present(ready);
   assert.equal(await confirm.isVisible(),true);

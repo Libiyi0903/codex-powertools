@@ -343,12 +343,43 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
   // takes focus from the editor, and it cannot initiate a download.
   let card: HTMLElement | undefined;
   let shown = '', handled = '';
+  const noticeGap = 18;
+  const noticeTargets = new Set<HTMLElement>();
+  const noticeResize = new ResizeObserver(positionNotice);
   function removeNotice() {
+    noticeResize.disconnect();
+    noticeTargets.clear();
     card?.remove();
     card = undefined;
     shown = '';
   }
-  function syncNoticeTheme() {
+  function positionNotice() {
+    if (!card) return;
+    // The notice belongs to the viewport. Include the other side of a split,
+    // but ignore composers covered by the dashboard.
+    const boxes = [...noticeTargets].filter(el => !el.closest('[inert]') && visible(el))
+      .map(el => el.getBoundingClientRect()).sort((a, b) => b.bottom - a.bottom);
+    const right = innerWidth - noticeGap;
+    // Use the gutter when there's room for a readable card. Measure the
+    // wrapped text at that width without observing our own size changes.
+    let width = Math.min(332, right - noticeGap);
+    for (const box of boxes) {
+      const beside = Math.floor(right - box.right - noticeGap);
+      if (beside >= 300) width = Math.min(width, beside);
+    }
+    card.style.width = width + 'px';
+    const height = card.getBoundingClientRect().height;
+    let bottom = innerHeight - noticeGap;
+    // Work upward from the composer to the Git toolbar floating above it.
+    for (const box of boxes) {
+      if (box.right <= right - width - noticeGap || box.top >= bottom + noticeGap ||
+          box.bottom <= bottom - height - noticeGap) continue;
+      bottom = box.top - noticeGap;
+    }
+    card.style.bottom = innerHeight - bottom + 'px';
+    card.style.visibility = bottom - height >= noticeGap ? 'visible' : 'hidden';
+  }
+  function syncNotice() {
     const pane = active ?? mainPane();
     if (!card || !pane || !card.isConnected || !button.isConnected) return removeNotice();
     const { css, dark, backing } = paneTheme(pane);
@@ -363,6 +394,16 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
       '--color-background-secondary-ghost-hover', '--radius-button-action', '--radius-2xl', '--text-sm', '--text-base']) {
       card.style.setProperty(name, css.getPropertyValue(name).trim());
     }
+    const targets = [...document.querySelectorAll<HTMLElement>('[data-codex-composer-root],[data-codex-powertools-git]')];
+    for (const el of noticeTargets) if (!targets.includes(el)) {
+      noticeResize.unobserve(el);
+      noticeTargets.delete(el);
+    }
+    for (const el of targets) if (!noticeTargets.has(el)) {
+      noticeTargets.add(el);
+      noticeResize.observe(el);
+    }
+    positionNotice();
   }
   function notice(item: UpdateNotice | null, review: (version: string) => void, later: (version: string) => void) {
     if (!item || stopped || !button.isConnected || !document.hasFocus() || nativePopupOpen()) return removeNotice();
@@ -373,9 +414,8 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
       card = document.createElement('div');
       shown = key;
       card.dataset.codexPowertoolsUpdate = '';
-      // Use the client viewport as the anchor even with a split panel open.
-      card.style.cssText = 'position:fixed;right:18px;bottom:18px;width:min(332px,calc(100vw - 36px));' +
-        'max-height:calc(100vh - 36px);overflow:auto;z-index:39;isolation:isolate;-webkit-app-region:no-drag';
+      card.style.cssText = 'position:fixed;right:' + noticeGap + 'px;' +
+        'overflow:auto;z-index:39;isolation:isolate;-webkit-app-region:no-drag';
       const content = card.attachShadow({ mode: 'closed' });
       const style = document.createElement('style');
       style.textContent = `
@@ -427,7 +467,7 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
       content.append(style, box);
       document.body.append(card);
     }
-    syncNoticeTheme();
+    syncNotice();
   }
   button.addEventListener('mousedown', e => e.preventDefault(), { signal });
   button.addEventListener('click', toggle, { signal });
@@ -469,6 +509,11 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
   const changes = new MutationObserver(records => {
     if (stopped) return;
     if (!host.isConnected || (active && !active.isConnected)) return schedule();
+    // A fixed Git bar can move or hide without changing size. Reposition
+    // only the notice here, as a full reconciliation also moves the bar.
+    if (card && records.some(r => r.attributeName && r.target instanceof HTMLElement && noticeTargets.has(r.target))) {
+      positionNotice();
+    }
     for (const record of records) {
       const el = record.target instanceof Element ? record.target : record.target.parentElement;
       if (!el || el === host || button.contains(el) ||
@@ -508,7 +553,7 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
       align(match.more);
       if (match.row.nextElementSibling !== button) match.row.after(button);
     }
-    if (card) syncNoticeTheme();
+    if (card) syncNotice();
     if (!active) return;
     // A missing/zero-width anchor during layout is not a close request.
     // Keep the same shadow tree, scroll position, tab and request serial.
