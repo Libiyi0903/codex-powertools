@@ -72,6 +72,50 @@ function accountChecks(bindingSalt: string | undefined, reject: (state: QuotaSta
   return { key, bind, identify, invalidated };
 }
 
+export type IdentityRead = { state: 'ready'; owner: Required<QuotaOwner> } | { state: QuotaStatus };
+
+// CLI-only local reads need the current member but not a network quota query.
+// Reuse the same comparison scheme as the desktop. Do not expose raw identity.
+export function identityProtocol(home: string, salt: string, send: Send, finish: (read: IdentityRead) => void) {
+  let step: 0 | 1 | 2 | 3 = 0;
+  const { identify, invalidated } = accountChecks(salt, state => complete({ state }));
+  function complete(read: IdentityRead) {
+    if (step === 3) return;
+    step = 3;
+    finish(read);
+  }
+  return {
+    begin() {
+      if (step) return;
+      if (!salt) return complete({ state: 'identity' });
+      step = 1;
+      send({ id: 1, method: 'initialize', params: { clientInfo, capabilities: { experimentalApi: true } } });
+    },
+    receive(value: unknown) {
+      const message = record(value);
+      if (!message || !step || step === 3) return;
+      if (message.method) {
+        if (invalidated(message, false)) complete({ state: 'identity' });
+        return;
+      }
+      if (message.id !== step) return;
+      if (message.error) return complete({ state: failure(message.error) });
+      const result = record(message.result);
+      if (!result) return complete({ state: 'failed' });
+      if (step === 1) {
+        if (!matchesHome(home, result)) return complete({ state: 'identity' });
+        step = 2;
+        send({ method: 'initialized' });
+        send({ id: 2, method: 'account/read', params: { refreshToken: false } });
+        return;
+      }
+      const account = identify(result);
+      if (!account?.binding || !account.member) return complete({ state: 'identity' });
+      complete({ state: 'ready', owner: { binding: account.binding, member: account.member } });
+    },
+  };
+}
+
 // Only permit this fixed, read-only protocol. Raw account fields and server
 // errors are consumed locally. The result passed to the UI has no identity.
 export function quotaProtocol(home: string, send: Send,

@@ -25,9 +25,11 @@ async function installedCli(signal: AbortSignal): Promise<string | undefined> {
   });
 }
 
-function openConnection(cli: string, home: string, receive: (value: unknown) => void,
+export function openConnection(cli: string | { nodeScript: string }, home: string, receive: (value: unknown) => void,
     failed: (state: 'unavailable' | 'failed') => void) {
-  const child = spawn(cli, ['app-server', '--listen', 'stdio://'], {
+  const args = ['app-server', '--listen', 'stdio://'];
+  if (typeof cli !== 'string') args.unshift(cli.nodeScript);
+  const child = spawn(typeof cli === 'string' ? cli : process.execPath, args, {
     windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
     env: { ...process.env, CODEX_HOME: home },
   });

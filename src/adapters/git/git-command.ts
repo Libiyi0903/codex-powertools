@@ -31,11 +31,12 @@ const options = [
   '-c', 'color.ui=false',
 ];
 
-function run(cwd: string, args: string[], allowEmpty = false): Promise<string> {
+function run(cwd: string, args: string[], allowEmpty = false, signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     if (!git) return reject(new Error('Git unavailable'));
     const child = execFile(join(git, windows ? 'git.exe' : 'git'), [...options, '-C', cwd, ...args],
-      { windowsHide: true, shell: false, env, timeout: args[0] === 'switch' ? 0 : 5000,
+      { windowsHide: true, shell: false, env, signal, timeout: args[0] === 'switch' ? 0 : 5000,
         encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }, (error, out, stderr) => {
         if (allowEmpty && error?.code === 1 && !out && !stderr) return resolve('');
         if (error || out.includes('\ufffd')) return reject(new Error('Git command failed'));
@@ -67,9 +68,9 @@ async function exists(path: string) {
   }
 }
 
-async function repository(path: string): Promise<Repository> {
+async function repository(path: string, signal?: AbortSignal): Promise<Repository> {
   const output = await run(path, ['rev-parse', '--show-toplevel', '--absolute-git-dir', '--path-format=absolute',
-    '--git-common-dir', '--is-inside-work-tree']);
+    '--git-common-dir', '--is-inside-work-tree'], false, signal);
   const lines = output.trimEnd().split(/\r?\n/);
   if (lines.length !== 4 || lines[3] !== 'true') throw new Error('No working tree');
   const [root, dir, common] = await Promise.all([directory(lines[0]), directory(lines[1]), directory(lines[2])]);
@@ -80,6 +81,12 @@ async function repository(path: string): Promise<Repository> {
     return [s.dev, s.ino, s.birthtimeNs].join('/');
   }));
   return { root, dir, common, identity: ids.join('|') };
+}
+
+// The terminal's working directory is explicit. Do not discover or inspect
+// unrelated child repositories when the user is in a plain parent directory.
+export async function currentRepository(cwd: string, signal?: AbortSignal) {
+  return repository(await directory(cwd), signal);
 }
 
 // Inspect explicit session roots. In a plain project parent, consider immediate
@@ -122,8 +129,8 @@ export function sameRepo(a: Repository, b: Repository) {
 
 export function folderName(path: string) { return basename(path) || path; }
 
-export async function branchLabel(repo: Repository) {
-  const name = (await run(repo.root, ['symbolic-ref', '--quiet', 'HEAD'], true)).trimEnd();
+export async function branchLabel(repo: Repository, signal?: AbortSignal) {
+  const name = (await run(repo.root, ['symbolic-ref', '--quiet', 'HEAD'], true, signal)).trimEnd();
   return name.startsWith('refs/heads/') ? name.slice(11) : '分离 HEAD';
 }
 
@@ -132,8 +139,8 @@ const reserved = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'AUTO_MERGE',
 const objectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const safeName = (name: string) => !!name && !/^[-]|^HEAD$|^@$|@\{|[\x00-\x20\x7f\u202a-\u202e\u2066-\u2069]/i.test(name);
 
-async function occupied(repo: Repository) {
-  const raw = await run(repo.root, ['worktree', 'list', '--porcelain', '-z']);
+async function occupied(repo: Repository, signal?: AbortSignal) {
+  const raw = await run(repo.root, ['worktree', 'list', '--porcelain', '-z'], false, signal);
   const paths = new Map<string, string>();
   let own = false;
   for (const record of raw.split('\0\0')) {
@@ -150,8 +157,8 @@ async function occupied(repo: Repository) {
   return paths;
 }
 
-async function localBranches(repo: Repository): Promise<Branch[]> {
-  const text = await run(repo.root, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(symref)', 'refs/heads/']);
+async function localBranches(repo: Repository, signal?: AbortSignal): Promise<Branch[]> {
+  const text = await run(repo.root, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(symref)', 'refs/heads/'], false, signal);
   if (!text) return [];
   return text.replace(/\r?\n$/, '').split(/\r?\n/).map(line => {
     const [ref, oid, symref] = line.split('\0');
@@ -163,19 +170,19 @@ async function localBranches(repo: Repository): Promise<Branch[]> {
   });
 }
 
-export async function inspect(repo: Repository): Promise<Inspection> {
+export async function inspect(repo: Repository, signal?: AbortSignal): Promise<Inspection> {
   const [branches, usage, filters, markers] = await Promise.all([
-    localBranches(repo), occupied(repo),
-    run(repo.root, ['config', '--show-scope', '--name-only', '--get-regexp', '^filter\\.'], true),
+    localBranches(repo, signal), occupied(repo, signal),
+    run(repo.root, ['config', '--show-scope', '--name-only', '--get-regexp', '^filter\\.'], true, signal),
     Promise.all(reserved.map(name => exists(join(repo.dir, name)))),
   ]);
   for (const item of branches) item.occupied = usage.get(item.name);
   // Repository-defined filters can execute commands even during a status read.
   if (filters.split(/\r?\n/).some(line => line && !/^(system|global)\s+filter\.lfs\./i.test(line))) {
-    return { head: await branchLabel(repo), oid: '', branches, blocked: '仓库使用自定义文件过滤器，仅可查看分支' };
+    return { head: await branchLabel(repo, signal), oid: '', branches, blocked: '仓库使用自定义文件过滤器，仅可查看分支' };
   }
   const raw = await run(repo.root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=normal',
-    '--ignore-submodules=none', '--no-ahead-behind']);
+    '--ignore-submodules=none', '--no-ahead-behind'], false, signal);
   const rows = raw.split('\0').filter(Boolean);
   const oid = rows.find(line => line.startsWith('# branch.oid '))?.slice(13) ?? '';
   const head = rows.find(line => line.startsWith('# branch.head '))?.slice(14) ?? '';
