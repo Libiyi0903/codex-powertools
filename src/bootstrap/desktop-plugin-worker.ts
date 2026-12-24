@@ -10,7 +10,7 @@ import { pipeClient } from '../adapters/desktop/worker-pipe-client.ts';
 import { localSource } from '../backend/overview/local-usage-controller.ts';
 import { ResetRadar } from '../backend/reset-radar/radar-controller.ts';
 import { radarCache } from '../adapters/reset-radar/radar-cache.ts';
-import type { MaintenanceView } from '../contracts/maintenance.ts';
+import { workerMaintenance } from '../backend/maintenance/bridge.ts';
 
 // All imports of a release live in this worker. A new worker gets a fresh
 // module graph, including dependencies, without reloading the client page.
@@ -28,14 +28,15 @@ const pages = desktop(link.rpc, 8000, changed, bindingSalt, () => radar?.initial
 const publicCache = new URL('../../public-radar.json', import.meta.url);
 link.signal.addEventListener('abort', () => parent.postMessage({ disconnected: true }));
 
-let maintenance: MaintenanceView | undefined;
+const maintenance = workerMaintenance(import.meta.url, workerData.home,
+  action => parent.postMessage({ maintenance: action }));
 parent.on('message', async ({ id, op, settings }) => {
-  maintenance = settings;
   try {
     if (op === 'prepare') {
       // Probe the connection before handing over the old UI.
       await pages.list();
     } else if (op === 'tick') {
+      maintenance.receive(settings);
       const home = workerData.home ?? codexHome();
       if (!running) {
         radar = workerData.home ? undefined : new ResetRadar({
@@ -46,15 +47,18 @@ parent.on('message', async ({ id, op, settings }) => {
           radar, createUsageReader(home, !!workerData.home, bindingSalt), localSource(home, bindingSalt),
           workerData.home ? undefined : workspace => verifyWorkspaceIndex(workspace, home),
           workerData.home ? undefined : (workspace, turn, bytes) => verifyCompletedTurn(workspace, turn, bytes, home),
-          { view: () => maintenance, dispatch: action => parent.postMessage({ maintenance: action }) });
+          maintenance);
       }
       const summary = await running.poll();
       parent.postMessage({ id, ok: true, summary });
       return;
     } else if (op === 'pause') {
-      await running?.stop();
-      running = undefined;
-      radar = undefined;
+      try { await running?.stop(); }
+      finally {
+        running = undefined;
+        radar = undefined;
+        await maintenance.close();
+      }
     } else {
       throw new Error('Invalid request');
     }

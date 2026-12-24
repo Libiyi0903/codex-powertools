@@ -22,7 +22,7 @@ test('installed CLI entry routes only MCP frames, startup hint stays inside the 
   // and is inherited by its child checking for updates. No account is used.
   const files = [
     'codex-pt.cmd', 'scripts/codex-pt.ts', 'scripts/statusline', 'scripts/installer',
-    'scripts/local-release-store.ts', 'scripts/watch-branch.ts',
+    'scripts/local-release-store.ts', 'scripts/watch-branch.ts', 'src/backend/maintenance',
     'src/backend/quota/quota-model.ts', 'src/backend/session/session-activity.ts',
   ];
   for (const path of files) await cp(join(source, path), join(root, path), { recursive: true });
@@ -37,6 +37,7 @@ test('installed CLI entry routes only MCP frames, startup hint stays inside the 
     "    appendFileSync(record, 'L');",
     "    return Response.json([{tag_name:'v0.5.2',prerelease:false,draft:false,assets:[{name:asset},{name:manifest}]}]);",
     "  }",
+    "  if (String(url).includes('/releases/latest/download/')) return Response.redirect(String(url).replace('/latest/download/','/download/v0.5.2/'));",
     "  if (String(url).endsWith(manifest)) {",
     "    appendFileSync(record, 'M');",
     "    return Response.json({schemaVersion:1,version:'0.5.2',channel:'main',commit:'a'.repeat(40),platform:'win32',",
@@ -103,5 +104,5 @@ test('installed CLI entry routes only MCP frames, startup hint stays inside the 
   assert.equal((await exit)[0], 0);
   assert.equal((await stream.next()).done, true);
   assert.equal(errors, '');
-  assert.equal(await readFile(calls, 'utf8'), 'LM'); // One metadata check, one manifest, no package.
+  assert.equal(await readFile(calls, 'utf8'), 'M'); // Only the stable manifest, no REST listing or package.
 });

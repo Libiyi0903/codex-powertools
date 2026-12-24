@@ -12,7 +12,7 @@ import { project, releases } from '../../scripts/local-release-store.ts';
 import { watchControl } from '../../scripts/watch-local-updates.ts';
 import { buildPackage } from '../../scripts/release/package.ts';
 import { UpdateCenter, recover } from '../../scripts/installer/center.ts';
-import { asset, checkReleases, manifestName, sha256, type Transport, type Manifest } from '../../scripts/installer/feed.ts';
+import { asset, checkReleases, manifestName, sha256, UpdateError, RateLimitError, type Transport, type Manifest } from '../../scripts/installer/feed.ts';
 import { hint, updateCommand } from '../../scripts/installer/update-cli.ts';
 import { unpack } from '../../scripts/installer/archive.ts';
 import { begin, directory, folder, locked, readState, stateFile, verifiedRoot } from '../../scripts/installer/state.ts';
@@ -35,7 +35,10 @@ function remote(manifest:Manifest,archive:Buffer) {
 test('offline, empty channel, later and noninteractive CLI never download or change the selected version',async t=>{
   const root=await tempdir(t), pkg=await packet();
   const offline:Transport=async()=>{throw new Error('network offline')};
-  const empty=new UpdateCenter(root,async()=>Buffer.from('[]'));
+  const empty=new UpdateCenter(root,async url=>{
+    if(url.includes('/latest/download/')) throw new UpdateError('http','HTTP 404');
+    return Buffer.from('[]');
+  });
   await empty.check();
   assert.equal(empty.view().phase,'current');
   assert.match(empty.view().message!,/尚无/);
@@ -49,8 +52,12 @@ test('offline, empty channel, later and noninteractive CLI never download or cha
   const id=live.view().available!.token;
   await live.act('pt:later');
   await assert.rejects(live.confirm(id));
-  assert.equal(live.view().available,undefined);
-  assert.match(await hint(root,get),/^Powertools 正式版 v0\.5\.1 可用 · 运行 codex-pt update 查看$/);
+  assert.equal(live.view().deferred,true);
+  assert.equal(live.view().available?.version,'0.5.1');
+  assert.notEqual(live.view().available?.token,id);
+  assert.equal(await hint(root,get),'');
+  assert.equal(calls.length,1);
+  assert.match(await hint(await tempdir(t),get),/^Powertools 正式版 v0\.5\.1 可用 · 运行 codex-pt update 查看$/);
   const lines:string[]=[];
   t.mock.method(console,'log',(value:string)=>lines.push(value));
   assert.equal(await updateCommand(root,['--json'],get),0);
@@ -70,13 +77,133 @@ test('stable ignores Beta and dev selects a newer stable fix over an older Beta'
   const candidates=['0.5.2-beta.10','0.5.2-beta.9','0.5.1'];
   const transport:Transport=async url=>{
     if(url.includes('api.github.com'))return Buffer.from(JSON.stringify(candidates.map(release)));
-    const version=candidates.find(v=>url.includes('/v'+v+'/'))!;
+    const version=url.includes('/latest/download/')?'0.5.1':candidates.find(v=>url.includes('/v'+v+'/'))!;
     return Buffer.from(JSON.stringify({...manifest,version,channel:version.includes('-')?'dev':'main'}));
   };
   assert.equal((await checkReleases('main',transport))?.version,'0.5.1');
   assert.equal((await checkReleases('dev',transport))?.version,'0.5.2-beta.10');
   candidates.push('0.5.2');
   assert.equal((await checkReleases('dev',transport))?.version,'0.5.2');
+});
+
+test('auto checks reuse only the matching channel, manual checks refresh, later only hides that release',async t=>{
+  const root=await tempdir(t), pkg=await packet();
+  const {get,calls}=remote(pkg.manifest,pkg.archive);
+  const first=new UpdateCenter(root,get);
+  await Promise.all([first.check('auto'),first.check('auto')]);
+  assert.equal(calls.length,1);
+  const cached=new UpdateCenter(root,get);
+  await cached.check('auto');
+  assert.equal(cached.view().cached,true);
+  assert.equal(cached.view().checkedAt,first.view().checkedAt);
+  assert.equal(calls.length,1);
+  await cached.act('pt:later:9.9.9');
+  assert.equal(cached.view().deferred,false);
+  await cached.act('pt:later:0.5.1');
+  await cached.act('pt:check');
+  assert.equal(calls.length,2);
+  assert.equal(cached.view().deferred,true);
+  pkg.manifest.version='0.5.2';
+  await cached.act('pt:check');
+  assert.equal(cached.view().deferred,false);
+  assert.equal(cached.view().available?.version,'0.5.2');
+  await cached.channel('dev');
+  await cached.check('auto');
+  assert.equal(cached.view().cached,false);
+  assert.equal(calls.length,5);
+  const path=join(folder(root),'check-dev.json');
+  const saved=JSON.parse(await readFile(path,'utf8'));
+  assert.equal(JSON.stringify(saved).includes('token'),false);
+  await writeFile(path,JSON.stringify({...saved,checkedAt:Date.now()-13*3600000}));
+  await cached.check('auto');
+  assert.equal(calls.length,7);
+  await writeFile(path,'broken');
+  await cached.check('auto');
+  assert.equal(calls.length,9);
+  assert(!calls.some(url=>url.endsWith('.zip')));
+});
+
+test('a rate limit survives new processes, uses the alternate source, and never disables a healthy stable channel',async t=>{
+  const root=await tempdir(t), {manifest}=await packet();
+  const retryAt=Date.now()+60000;
+  let api=0,atom=0,fail=false;
+  const get:Transport=async url=>{
+    if(url.includes('api.github.com/')){api++;throw new RateLimitError(retryAt);}
+    if(url.endsWith('.atom')){
+      atom++;
+      if(fail)throw new Error('private diagnostics');
+      return Buffer.from('<feed><entry><link href="https://github.com/Libiyi0903/codex-powertools/releases/tag/v0.5.1"/></entry></feed>');
+    }
+    return Buffer.from(JSON.stringify(manifest));
+  };
+  const center=new UpdateCenter(root,get);
+  await center.channel('dev');
+  await center.check();
+  assert.match(center.view().message!,/限流.*订阅/);
+  assert.equal(center.view().available?.version,'0.5.1');
+  fail=true;
+  await center.check();
+  assert.equal(center.view().phase,'error');
+  assert.equal(center.view().retryAt,undefined);
+  assert.ok(center.view().message?.includes(new Date(retryAt).toLocaleString('zh-CN',{hour12:false})));
+  assert.match(center.view().message!,/限流.*手动重试/);
+  const second=new UpdateCenter(root,get);
+  await second.check('auto');
+  assert.equal(second.view().cached,true);
+  assert.deepEqual([api,atom],[1,2]);
+  fail=false;
+  await second.act('pt:check');
+  assert.equal(second.view().phase,'ready');
+  assert.deepEqual([api,atom],[1,3]);
+  await second.channel('main');
+  await second.check('auto');
+  assert.equal(second.view().phase,'ready');
+  assert.equal(second.view().retryAt,undefined);
+  assert.equal(api,1);
+});
+
+test('web throttling pauses manual and automatic requests until the server reset time',async t=>{
+  const root=await tempdir(t),{manifest}=await packet();
+  let now=Date.now(),web=0;
+  const until=now+60000;
+  t.mock.method(Date,'now',()=>now);
+  const get:Transport=async url=>{
+    if(url.includes('api.github.com/'))throw new Error('unavailable');
+    web++;
+    if(now<until)throw new RateLimitError(until);
+    return Buffer.from(JSON.stringify(manifest));
+  };
+  const center=new UpdateCenter(root,get);
+  await center.check();
+  assert.equal(center.view().retryAt,until);
+  assert.match(center.view().message!,/上限.*重试/);
+  await center.act('pt:check');
+  await new UpdateCenter(root,get).check('auto');
+  assert.equal(web,1);
+  now=until+1;
+  await center.act('pt:check');
+  assert.equal(web,2);
+  assert.equal(center.view().phase,'ready');
+  assert.equal(center.view().retryAt,undefined);
+});
+
+test('retiring a compatible worker cancels an in-flight installation and drains its lock',async t=>{
+  const root=await tempdir(t), {manifest}=await packet();
+  const entered=Promise.withResolvers<void>();
+  const get:Transport=async(url,_limit,_timeout,signal)=>{
+    if(!url.endsWith(asset))return Buffer.from(JSON.stringify(manifest));
+    assert.ok(signal);
+    entered.resolve();
+    return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('cancelled'))));
+  };
+  const center=new UpdateCenter(root,get);
+  await center.check();
+  const action=center.act(`pt:confirm:${center.view().available!.token}`);
+  await entered.promise;
+  await center.close();
+  assert(!existsSync(join(folder(root),'install.lock')));
+  assert.equal(readState(root).active,'source');
+  await action;
 });
 
 test('source uninstall preserves the checkout without requiring a version override',async t=>{
@@ -96,7 +223,7 @@ test('desktop and CLI pin one update, never download without confirmation or ove
   const one=new UpdateCenter(root,get), two=new UpdateCenter(root,get);
   await Promise.all([one.check(),one.check(),two.check()]);
   assert.equal(one.view().phase,'ready');
-  assert.equal(calls.length,4);
+  assert.equal(calls.length,2);
   assert.equal(calls.filter(x=>x.endsWith('.zip')).length,0);
   assert.equal(existsSync(join(root,'.runtime','ready')),false);
   const first=one.view().available!, second=two.view().available!;

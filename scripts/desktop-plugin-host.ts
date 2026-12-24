@@ -59,7 +59,7 @@ export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>
     await waitForDesktop(pipe);
     if (updates) {
       await recover(root, io.run);
-      void updates.check().catch(() => {});
+      void updates.check('auto').catch(() => {});
     }
     while (!pipe.signal.aborted) {
       const action = await io.next();

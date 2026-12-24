@@ -145,16 +145,23 @@ async function watchFixture(t: TestContext) {
   git('branch', 'biyi');
   git('branch', 'dev');
   for (const dir of ['scripts', 'tests/unit', 'tests/integration', 'src/bootstrap', 'src/adapters/desktop',
-    'src/frontend/shell', 'node_modules/typescript/bin', '.runtime/desktop-host']) {
+    'src/frontend/shell', 'src/backend/maintenance', 'node_modules/typescript/bin', '.runtime/desktop-host']) {
     await mkdir(join(root, dir), { recursive: true });
   }
   for (const name of ['watch-branch.ts', 'watch-local-updates.ts', 'publish-local-update.ts', 'local-release-store.ts', 'legacy-desktop.json']) {
     await copyFile(join(project, 'scripts', name), join(root, 'scripts', name));
   }
+  const maintenance = 'src/backend/maintenance';
+  for (const name of ['watch-branch.ts', 'local-release-store.ts']) {
+    await copyFile(join(project, maintenance, name), join(root, maintenance, name));
+  }
   const worker = join(root, 'src/bootstrap/desktop-plugin-worker.ts'), check = join(root, 'tests/unit/smoke.test.ts');
   const builds = releases(root), control = watchControl(root);
   await writeFile(join(root, 'package.json'), '{"type":"module"}');
-  await writeFile(join(root, 'tsconfig.json'), '{"compilerOptions":{"types":[],"skipLibCheck":true},"include":["src"]}');
+  // This tiny fixture ships the watcher dependencies without installing @types/node.
+  await writeFile(join(root, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: { types: [], skipLibCheck: true }, include: ['src'], exclude: [maintenance],
+  }));
   await writeFile(join(root, 'node_modules/typescript/bin/tsc'),
     'require(' + JSON.stringify(createRequire(import.meta.url).resolve('typescript/bin/tsc')) + ')');
   await writeFile(join(root, 'tests/integration/smoke.test.mjs'), 'export {}');

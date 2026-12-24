@@ -12,8 +12,9 @@ export async function approve(question:string) {
 export async function hint(root:string,get?:Transport) {
   try{
     const center=new UpdateCenter(root,get);
-    await center.check();
-    const offer=center.view().available;
+    await center.check('auto');
+    const view=center.view();
+    const offer=!view.deferred && view.available;
     return offer?'Powertools '+(offer.channel==='dev'?'测试版':'正式版')+' v'+offer.version+' 可用 · 运行 codex-pt update 查看':'';
   }catch{return '';}
 }
