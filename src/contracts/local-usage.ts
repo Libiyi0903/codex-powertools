@@ -1,6 +1,9 @@
 // All times in milliseconds. Only LocalView crosses into the desktop renderer.
 export type LocalPeriod = 'latest' | 'today' | 'week' | 'month' | '24h' | 'cycle';
+export type LocalOrigin = 'desktop' | 'cli' | 'unknown';
+export type OriginFilter = 'all' | LocalOrigin;
 export type LocalResponse = {
+  origin?: LocalOrigin;
   at: number;
   model: string | null;
   input: number; // Includes cache reads and writes.
@@ -12,6 +15,7 @@ export type LocalResponse = {
   guardian: boolean;
 };
 export type LocalTurn = {
+  origin?: LocalOrigin;
   at: number;
   status: 'completed' | 'interrupted' | 'failed';
   durationMs: number | null;
@@ -38,6 +42,7 @@ export type LocalSummary = LocalBucket & {
   turnBuckets: { completed: number; failed: number; interrupted: number }[]; // 32 equal intervals.
   errors: LocalTurn[]; // Latest 50 failures only.
 };
+export type LocalRanges = Partial<Record<LocalPeriod, LocalSummary>>;
 export type LocalView = { state: 'idle' | 'loading' | 'identity' | 'unavailable' | 'failed' | 'expired' }
   | Coverage & { state: 'ready'; checkedAt: number; priceDate: string;
-    ranges: Partial<Record<LocalPeriod, LocalSummary>> };
+    ranges: LocalRanges; byOrigin?: Record<LocalOrigin, LocalRanges> };

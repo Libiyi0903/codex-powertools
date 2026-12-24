@@ -1,5 +1,5 @@
 import { isUsageCount } from '../../contracts/usage-count.ts';
-import type { LocalBucket, LocalDataset, LocalResponse, LocalSummary, LocalTurn, LocalView } from '../../contracts/local-usage.ts';
+import type { LocalBucket, LocalDataset, LocalOrigin, LocalRanges, LocalResponse, LocalSummary, LocalTurn, LocalView } from '../../contracts/local-usage.ts';
 
 const day = 86_400_000, slots = 32, heatSlots = 53 * 7;
 const priceDate = '2026-12-21';
@@ -112,7 +112,7 @@ function summarizeRange(responses: PricedResponse[], turns: LocalTurn[], start: 
 
 // The reader has already isolated the creator, deduplicated response IDs,
 // removed approval-only turns and allowlisted the error categories and model labels.
-export function summarizeLocal(data: LocalDataset, now: number, resetMs?: number): Extract<LocalView, { state: 'ready' }> {
+export function summarizeLocal(data: LocalDataset, now: number, resetMs?: number, split = false): Extract<LocalView, { state: 'ready' }> {
   if (!isUsageCount(now) || !Number.isFinite(midnight(now))) throw new RangeError('Invalid local usage cutoff');
   // Six extra days let the latest 7-day view end at the start of the 30-day range.
   const earliest = midnight(now, -35), month = midnight(now, -29), week = midnight(now, -6);
@@ -139,22 +139,30 @@ export function summarizeLocal(data: LocalDataset, now: number, resetMs?: number
     if (turn.at >= month) latest = Math.max(latest, turn.at);
     return true;
   });
-  const range = (start: number, end = now) => {
-    const summary = summarizeRange(responses, turns, start, end);
-    const within = (at: number) => at >= start && at < end;
-    if (missing.some(within)) summary.missingUsage = true;
-    if (data.pendingUsageAt?.some(within)) summary.pendingUsage = true;
-    return summary;
-  };
-  const lastWeek = range(week);
-  const latestIsToday = latest === -Infinity || latest >= midnight(now);
-  const ranges: Extract<LocalView, { state: 'ready' }>['ranges'] = {
-    today: range(midnight(now)), week: lastWeek, month: range(month), '24h': range(now - day),
-    latest: latestIsToday ? lastWeek : range(midnight(latest, -6), midnight(latest, 1)),
-  };
-  if (resetMs !== undefined && isUsageCount(resetMs) && now < resetMs && resetMs <= now + 7 * day) {
-    ranges.cycle = range(resetMs - 7 * day);
+  // Pin interval boundaries before selecting an origin. In particular, the
+  // latest recorded day must not move when switching from merged to CLI.
+  function rangesFor(origin?: LocalOrigin): LocalRanges {
+    const events = origin ? responses.filter(({row}) => (row.origin ?? 'unknown') === origin) : responses;
+    const outcomes = origin ? turns.filter(t => (t.origin ?? 'unknown') === origin) : turns;
+    const range = (start: number, end = now) => {
+      const summary = summarizeRange(events, outcomes, start, end);
+      const within = (at: number) => at >= start && at < end;
+      if (missing.some(within)) summary.missingUsage = true;
+      if (data.pendingUsageAt?.some(within)) summary.pendingUsage = true;
+      return summary;
+    };
+    const lastWeek = range(week);
+    const latestIsToday = latest === -Infinity || latest >= midnight(now);
+    const ranges: LocalRanges = {
+      today: range(midnight(now)), week: lastWeek, month: range(month), '24h': range(now - day),
+      latest: latestIsToday ? lastWeek : range(midnight(latest, -6), midnight(latest, 1)),
+    };
+    if (resetMs !== undefined && isUsageCount(resetMs) && now < resetMs && resetMs <= now + 7 * day) {
+      ranges.cycle = range(resetMs - 7 * day);
+    }
+    return ranges;
   }
-  return { state: 'ready', checkedAt: now, partial, priceDate, ranges,
+  return { state: 'ready', checkedAt: now, partial, priceDate, ranges: rangesFor(),
+    ...(split ? { byOrigin: { desktop: rangesFor('desktop'), cli: rangesFor('cli'), unknown: rangesFor('unknown') } } : {}),
     unscoped: data.unscoped, projectionLag: data.projectionLag, noFiles: data.noFiles };
 }

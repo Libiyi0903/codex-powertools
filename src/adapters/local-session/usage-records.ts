@@ -2,7 +2,7 @@ import { isUsageCount } from '../../contracts/usage-count.ts';
 import { closeSync, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { createZstdDecompress } from 'node:zlib';
 import { pipeline } from 'node:stream/promises';
-import type { LocalResponse } from '../../contracts/local-usage.ts';
+import type { LocalOrigin, LocalResponse } from '../../contracts/local-usage.ts';
 
 export type Creator = { account: string; user: string };
 type RecordLocation = { id: string; at: number; endByte: number };
@@ -10,6 +10,7 @@ export type UsageRow = Omit<LocalResponse, 'guardian' | 'compaction'> & RecordLo
 type Terminal = { at: number; endByte: number; status: 'completed' | 'failed' | 'interrupted' };
 type FileRows = {
   started: Set<string>;
+  origins: Map<string, LocalOrigin>;
   ended: Map<string, Terminal | null>;
   invalidUsage: RecordLocation[];
   rows: UsageRow[]; guardians: Set<string>; compactions: Set<string>; partial: boolean; bytes: number;
@@ -30,8 +31,28 @@ function modelName(x: unknown) {
   return typeof x === 'string' && /^(?:gpt-|o[1-9]|codex-)[a-z0-9.-]{0,60}$/i.test(x) ? x : null;
 }
 
+// Never inherit session_meta.source: the desktop and CLI can resume the same
+// thread. Only keep explicit per-event evidence. Opaque IDs, paths, versions
+// and unknown future clients are not provenance.
+export function combineOrigin(a?: LocalOrigin, b?: LocalOrigin): LocalOrigin | undefined {
+  if (!a || !b) return a ?? b;
+  return a === b ? a : 'unknown';
+}
+
+function eventOrigin(p: Record<string, unknown>) {
+  let origin: LocalOrigin | undefined;
+  for (const value of [p.originator, p.source, p.session_source]) {
+    if (value == null) continue;
+    const name = typeof value === 'string' ? value.toLowerCase() : '';
+    const tag = name === 'cli' || name === 'codex_cli_rs' ? 'cli' :
+      name === 'desktop' || name === 'codex_desktop' ? 'desktop' : undefined;
+    origin = combineOrigin(origin, tag);
+  }
+  return origin;
+}
+
 function parser(thread: string, creator: Creator) {
-  const data: FileRows = { rows: [], invalidUsage: [], started: new Set(), ended: new Map(), guardians: new Set(),
+  const data: FileRows = { rows: [], invalidUsage: [], started: new Set(), origins: new Map(), ended: new Map(), guardians: new Set(),
     compactions: new Set(), partial: false, bytes: 0 };
   let first = true, child = false;
   function line(bytes: Buffer, endByte: number) {
@@ -42,7 +63,7 @@ function parser(thread: string, creator: Creator) {
       if (type && !['token_usage_record', 'event_msg', 'compacted'].includes(type)) return;
       if (type === 'event_msg') {
         const event = /"payload"\s*:\s*\{\s*"type"\s*:\s*"([^"]+)"/.exec(prefix)?.[1];
-        if (event && !['raw_response_completed', 'task_started', 'task_complete', 'turn_aborted'].includes(event)) return;
+        if (event && !['raw_response_completed', 'task_started', 'turn_started', 'task_complete', 'turn_aborted'].includes(event)) return;
       }
     }
     let row;
@@ -72,8 +93,10 @@ function parser(thread: string, creator: Creator) {
       data.guardians.add(p.response_id);
       return;
     }
-    if (row?.type === 'event_msg' && p.type === 'task_started' && id(p.turn_id)) {
+    if (row?.type === 'event_msg' && (p.type === 'task_started' || p.type === 'turn_started') && id(p.turn_id)) {
       data.started.add(p.turn_id);
+      const origin = combineOrigin(data.origins.get(p.turn_id), eventOrigin(p));
+      if (origin) data.origins.set(p.turn_id, origin);
       return;
     }
     const at = typeof row?.timestamp === 'string' ? Date.parse(row.timestamp) : NaN;
@@ -98,7 +121,7 @@ function parser(thread: string, creator: Creator) {
       data.invalidUsage.push({ id: p.response_id, at, endByte });
       return;
     }
-    data.rows.push({ id: p.response_id, turn: p.turn_id, at, endByte, model: modelName(p.model), child,
+    data.rows.push({ id: p.response_id, turn: p.turn_id, at, endByte, model: modelName(p.model), child, origin: eventOrigin(p),
       input: u.input_tokens, cache: u.cached_input_tokens, output: u.output_tokens,
       writes: isUsageCount(u.cache_write_input_tokens) ? u.cache_write_input_tokens : null });
   }

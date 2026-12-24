@@ -9,7 +9,7 @@ port.on('message', async ({ resetMs }: { resetMs?: number }) => {
   try {
     const now = Date.now();
     const data = await index.read(now);
-    port.postMessage(summarizeLocal(data, now, resetMs));
+    port.postMessage(summarizeLocal(data, now, resetMs, true));
   } catch {
     // Never forward a SQLite message, filesystem path or source row.
     port.postMessage({ state: 'unavailable' });

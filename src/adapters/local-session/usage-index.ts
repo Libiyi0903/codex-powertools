@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, join, normalize } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { QuotaOwner } from '../../contracts/quota.ts';
-import type { LocalDataset } from '../../contracts/local-usage.ts';
-import { RolloutCache, UnscopedFile } from './usage-records.ts';
+import type { LocalDataset, LocalOrigin } from '../../contracts/local-usage.ts';
+import { combineOrigin, RolloutCache, UnscopedFile } from './usage-records.ts';
 import type { Creator, UsageRow } from './usage-records.ts';
 
 type Thread = Creator & { path: string };
@@ -52,6 +52,25 @@ function inventory(home: string, salt: string, owner: QuotaOwner) {
     }
     return result;
   });
+}
+
+// A CLI caller may supply any thread id. Require both the verified active
+// index entry and the actual file header before exposing even derived totals.
+// The path comes from resolveThread's session-tree validation, never the CLI.
+export function ownedRollout(home: string, salt: string, owner: QuotaOwner, thread: string, path: string): boolean {
+  const entry = inventory(home, salt, owner).get(thread);
+  if (!entry || entry.path !== path || realpathSync.native(path) !== path) return false;
+  const fd = openSync(path, 'r');
+  try {
+    const bytes = Buffer.allocUnsafe(1024 * 1024);
+    const size = readSync(fd, bytes, 0, bytes.length, 0);
+    const end = bytes.subarray(0, size).indexOf(10);
+    if (end < 0) return false;
+    const row = JSON.parse(bytes.toString('utf8', 0, end));
+    const meta = row?.payload;
+    return row?.type === 'session_meta' && meta?.id === thread && meta.account_scoped === true &&
+      meta.creator_account_id === entry.account && meta.creator_user_id === entry.user;
+  } finally { closeSync(fd); }
 }
 
 // Never open a path supplied by the database. Enumerate only the two known
@@ -119,7 +138,7 @@ function projections(home: string, files: File[], since: number) {
   });
 }
 
-type Located = { row: UsageRow; thread: string };
+type Located = { row: UsageRow; thread: string; origin?: LocalOrigin };
 function same(a: Located, b: Located) {
   const x = a.row, y = b.row;
   return a.thread === b.thread && x.child === y.child && x.turn === y.turn && x.at === y.at && x.input === y.input &&
@@ -158,6 +177,7 @@ export class LocalIndex {
     if (conflict) issue('ambiguousVersion');
     if (threads.size !== active.size) issue('missingFile', threads.size - active.size);
     const valid = new Map<string, string>();
+    const turnOrigins = new Map<string, LocalOrigin>();
     const ids = new Map<string, Located | null>();
     const skipped: { id: string; at: number; pending: boolean }[] = [];
     const guardians = new Set<string>(), compactions = new Set<string>();
@@ -198,6 +218,11 @@ export class LocalIndex {
         }
         for (const id of data.guardians) guardians.add(id);
         for (const id of data.compactions) compactions.add(id);
+        for (const [turn, origin] of data.origins) {
+          if (!projected.has(turn)) continue;
+          const key = thread + '/' + turn;
+          turnOrigins.set(key, combineOrigin(turnOrigins.get(key), origin)!);
+        }
         for (const row of data.invalidUsage) {
           if (row.at < since || row.at >= now) continue;
           count('invalidUsage');
@@ -210,7 +235,7 @@ export class LocalIndex {
             skipped.push({ id: row.id, at: row.at, pending: row.endByte > offset });
             continue;
           }
-          const next = { row, thread };
+          const next = { row, thread, origin: row.origin };
           const previous = ids.get(row.id);
           if (previous === undefined) ids.set(row.id, next);
           else if (!previous || !same(previous, next)) {
@@ -218,7 +243,7 @@ export class LocalIndex {
             skipped.push({ id: row.id, at: row.at, pending: false });
             ids.set(row.id, null);
             count('conflictingResponse');
-          }
+          } else previous.origin = combineOrigin(previous.origin, row.origin);
         }
       } catch (err) { issue(err instanceof UnscopedFile ? 'unscopedFile' : 'unverifiedFile'); }
     }
@@ -232,18 +257,20 @@ export class LocalIndex {
     }
     // Projection joins are version-specific. A copied record in a later
     // version still belongs to the same logical thread and turn.
-    const classifications = new Map<string, { guardianOnly: boolean; model: string | null }>();
+    const classifications = new Map<string, { guardianOnly: boolean; model: string | null; origin: LocalOrigin }>();
     for (const [id, item] of ids) {
       if (!item) continue;
       const { row, thread } = item;
       const turn = thread + '/' + row.turn;
       const guardian = guardians.has(id);
       const previous = classifications.get(turn);
+      const origin = combineOrigin(item.origin, turnOrigins.get(turn)) ?? 'unknown';
       classifications.set(turn, {
+        origin: combineOrigin(previous?.origin, origin)!,
         guardianOnly: guardian && (previous?.guardianOnly ?? true),
         model: previous && previous.model !== row.model ? null : row.model,
       });
-      result.responses.push({ at: row.at, model: row.model, input: row.input, cache: row.cache,
+      result.responses.push({ at: row.at, model: row.model, input: row.input, cache: row.cache, origin,
         writes: row.writes, output: row.output, child: row.child, guardian, compaction: compactions.has(id) });
     }
     const ended = new Set<string>();
@@ -260,7 +287,7 @@ export class LocalIndex {
       const event = key + '/' + at + '/' + status;
       if (ended.has(event)) continue;
       ended.add(event);
-      result.turns.push({ at, status, model: meta?.model ?? null,
+      result.turns.push({ at, status, model: meta?.model ?? null, origin: meta?.origin ?? turnOrigins.get(key) ?? 'unknown',
         durationMs: typeof turn.duration_ms === 'number' && turn.duration_ms >= 0 ? turn.duration_ms : null,
         error: status === 'failed' ? failures.get(turn.category ?? '') ?? '其他错误' : null });
     }
