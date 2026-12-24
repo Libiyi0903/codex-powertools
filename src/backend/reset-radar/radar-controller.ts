@@ -7,7 +7,7 @@ import type { RadarCache } from '../../adapters/reset-radar/radar-cache.ts';
 
 type Options = { now?: () => number; fetch?: typeof fetch; onChange?: () => void; cache?: RadarCache };
 type RequestState = {
-  due: number; failures: number; checked?: number; cacheable?: boolean;
+  due: number; retryAt?: number; failures: number; checked?: number; cacheable?: boolean;
   active?: { controller: AbortController; task: Promise<void> };
 };
 
@@ -127,12 +127,13 @@ export class ResetRadar {
   }
 
   #start<T>(request: RequestState, read: (signal: AbortSignal) => Promise<FetchResult<T>>, accept: (value: T) => void) {
-    if (request.active || this.#now() < request.due) return;
+    if (request.active || this.#now() < (request.retryAt ?? request.due)) return;
     const controller = new AbortController();
     const { signal } = controller;
     const task = read(signal).then(({ value, delay, cacheable }) => {
       if (signal.aborted) return;
       request.failures = 0;
+      request.retryAt = undefined;
       request.checked = this.#now();
       request.due = request.checked + Math.max(minute, delay);
       const wasCacheable = request.cacheable;
@@ -149,7 +150,8 @@ export class ResetRadar {
       if (signal.aborted) return;
       const retry = error instanceof RetryLater ? error.delay : 0;
       const backoff = [1, 2, 5][Math.min(request.failures++, 2)]! * minute;
-      request.due = this.#now() + Math.max(retry, backoff);
+      // Backoff and Retry-After limit requests. Only a successful read can renew the cache.
+      request.retryAt = this.#now() + Math.max(retry, backoff);
     }).finally(() => {
       if (signal.aborted) return;
       request.active = undefined;
@@ -219,7 +221,8 @@ export class ResetRadar {
     const updatedAt = selected.checked ?? null;
     const expires = this.#backup?.validUntil ??
       (updatedAt === null ? Infinity : Math.max(updatedAt + 3 * minute, status.due));
-    const stale = selected.failures > 0 || now >= expires;
+    const syncFailed = selected.failures > 0;
+    const stale = updatedAt === null ? syncFailed : now >= expires;
     const watch = current?.watch && now < current.watch.expiresAt ? current.watch : null;
     this.#expires = Math.min(stale ? Infinity : expires, watch?.expiresAt ?? Infinity);
     let scheduled = current?.scheduled ?? null;
@@ -237,13 +240,14 @@ export class ResetRadar {
     // primary sync. Show its evidence without modifying a complete archive.
     const announcement = confirmed && !records.some(item => item.id === confirmed.id ||
       (confirmed.url && item.url === confirmed.url)) ? confirmed : undefined;
-    const error = stale ? '公共消息暂时无法核实' :
+    const error = stale ? (updatedAt === null ? '暂时无法获取公共数据，将自动重试。' : null) :
+      selected.failures >= 2 ? '公共数据连续同步失败，暂时显示上次同步的内容。' :
       history.failures ? '历史同步未完成' : null;
     this.#cached = {
       revision: this.#revision,
       expiresAt: Number.isFinite(expires) ? expires : undefined, cacheFailed: this.#cacheFailed,
       loading: Object.values(this.#requests).some(request => request.active !== undefined),
-      source: this.#backup ? 'backup' : this.#primary ? 'primary' : null, updatedAt, stale, error,
+      source: this.#backup ? 'backup' : this.#primary ? 'primary' : null, updatedAt, stale, syncFailed, error,
       scheduled, watch, announcement, history: records, complete, stats: resetStatistics(records),
     };
     return this.#cached;

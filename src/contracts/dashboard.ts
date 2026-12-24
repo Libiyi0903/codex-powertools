@@ -7,6 +7,7 @@ import type { LocalView } from './local-usage.ts';
 import type { MaintenanceAction, MaintenanceView } from './maintenance.ts';
 export type DashboardAction = 'refresh' | 'verify' | 'usage' | 'local' | MaintenanceAction;
 export type DashboardView = {
+  overviewRefreshing?: boolean;
   settings?: MaintenanceView;
   radar?: RadarView; personal?: PersonalResetView; quota: QuotaView;
   usage?: UsageView; usageRevision?: number;

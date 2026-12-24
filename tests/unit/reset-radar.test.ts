@@ -134,6 +134,13 @@ test('warm installation uses the disk snapshot before any request and retains it
   assert.equal(first.stale, false);
   warm.tick(false, true);
   assert.equal(calls.length, 0);
+  now = start + 2 * minute;
+  warm.tick(false, true);
+  await warm.settled();
+  assert.deepEqual(calls, [statusURL]);
+  assert.equal(warm.view().stale, false);
+  assert.equal(warm.view().error, null);
+  assert.equal(warm.view().expiresAt, first.expiresAt);
   now = start + 4 * minute;
   assert.equal(warm.initialView()?.stale, true);
   warm.tick(false, true);
@@ -201,6 +208,9 @@ test('leaving the tracker keeps the last good history and server retry deadline 
     new Response(null, { status: 429, headers: { 'Retry-After': '120' } }));
   const first = await f.run();
   assert.equal(first.history.length, 2);
+  assert.equal(first.stale, true);
+  assert.ok(first.error);
+  assert.equal(first.updatedAt, null);
   f.radar.tick(false, true);
   const reopened = await f.run(minute);
   assert.deepEqual(reopened.history, first.history);
@@ -285,6 +295,79 @@ test('valid no-news never triggers failover, watch expires exactly, undated sche
   assert.equal(f.count(forecastURL), 0);
 });
 
+test('retries do not renew a cached no-news bulletin and a successful sync clears the warning', async () => {
+  const f = fixture((url, now) => {
+    if (url === historyURL) return Response.json(page());
+    if (url === statusURL && (now === start || now >= start + 4 * minute)) {
+      return Response.json(status(now, { scheduled_reset: null }));
+    }
+    return unavailable();
+  });
+  const first = await f.run();
+  assert.equal(first.expiresAt, start + 3 * minute);
+  const missed = await f.run(minute);
+  assert.equal(missed.stale, false);
+  assert.equal(missed.syncFailed, true);
+  assert.equal(missed.error, null);
+  assert.equal(missed.updatedAt, start);
+  assert.equal(missed.scheduled, null);
+  const repeated = await f.run(minute);
+  assert.equal(repeated.stale, false);
+  assert.match(repeated.error!, /连续.*失败/);
+  assert.equal(repeated.expiresAt, first.expiresAt);
+  f.advance(minute - 1);
+  assert.equal(f.radar.view().stale, false);
+  f.advance(1);
+  assert.equal(f.radar.view().stale, true);
+  assert.equal(f.radar.view().error, null);
+  assert.equal(f.radar.view().updatedAt, start);
+  const recovered = await f.run(minute);
+  assert.equal(recovered.updatedAt, start + 4 * minute);
+  assert.equal(recovered.stale, false);
+  assert.equal(recovered.syncFailed, false);
+  assert.equal(recovered.error, null);
+});
+
+test('a rate limit cannot extend freshness and a long successful cache lifetime is honored', async () => {
+  for (const [seconds, lifetime] of [[60, 3 * minute], [300, 5 * minute]] as const) {
+    const f = fixture((url, now) => {
+      if (url === historyURL) return Response.json(page());
+      if (now === start) return Response.json(status(now), { headers: { 'Cache-Control': 's-maxage=' + seconds } });
+      return new Response(null, { status: 429, headers: { 'Retry-After': '600' } });
+    });
+    const first = await f.run();
+    assert.equal(first.expiresAt, start + lifetime);
+    const limited = await f.run(seconds * 1000);
+    assert.equal(limited.expiresAt, first.expiresAt);
+    assert.equal(limited.updatedAt, start);
+    assert.equal(limited.stale, seconds * 1000 >= lifetime);
+    f.advance(lifetime - seconds * 1000);
+    f.radar.refresh();
+    await f.radar.settled();
+    assert.equal(f.radar.view().stale, true);
+    assert.equal(f.count(statusURL), 2);
+  }
+});
+
+test('a missed backup refresh keeps its original validUntil', async () => {
+  const f = fixture((url, now) => {
+    if (url === historyURL) return Response.json(page());
+    if (url === forecastURL && now === start + minute) return Response.json(fallback(now));
+    return unavailable();
+  });
+  await f.run();
+  const backup = await f.run(minute);
+  assert.equal(backup.expiresAt, start + 6 * minute);
+  const missed = await f.run(minute);
+  assert.equal(f.count(forecastURL), 2);
+  assert.equal(missed.stale, false);
+  assert.equal(missed.error, null);
+  assert.equal(missed.updatedAt, backup.updatedAt);
+  assert.equal(missed.expiresAt, backup.expiresAt);
+  f.advance(4 * minute);
+  assert.equal(f.radar.view().stale, true);
+});
+
 test('two primary failures switch only the bulletin, conflicting times suspend precision and recovery prefers primary', async () => {
   const f = fixture((url, now) => {
     if (url === historyURL) return Response.json(page());
@@ -295,7 +378,10 @@ test('two primary failures switch only the bulletin, conflicting times suspend p
   const first = await f.run();
   assert.equal(first.source, 'primary');
   const failure = await f.run(minute);
-  assert.equal(failure.stale, true);
+  assert.equal(failure.stale, false);
+  assert.equal(failure.error, null);
+  assert.equal(failure.expiresAt, first.expiresAt);
+  assert.deepEqual(failure.scheduled, first.scheduled);
   assert.equal(failure.updatedAt, start);
   assert.equal(f.count(forecastURL), 0);
   const backup = await f.run(minute);

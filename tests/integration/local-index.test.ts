@@ -232,6 +232,7 @@ test('real worker returns only summaries over live WAL databases and fails close
     const view = await source.read();
     assert.equal(view.state, 'ready');
     assert.equal(view.ranges.week?.requests, 1);
+    assert.equal(view.byOrigin, undefined, 'desktop scans only need the combined ranges');
     assert.doesNotMatch(JSON.stringify(view), /secret|member-A|account-A|019cf000|rollout-|binding/);
     history.exec('DROP TABLE thread_turns');
     assert.deepEqual(await source.read(), { state: 'unavailable' });

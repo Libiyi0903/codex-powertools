@@ -7,6 +7,8 @@ export type ResetEvent = {
 export type RadarView = {
   revision: number;
   loading: boolean; stale: boolean;
+  // A failed check can leave a valid snapshot on screen without confirming a new execution.
+  syncFailed?: boolean;
   source: ResetEvent['source'] | null; updatedAt: number | null;
   expiresAt?: number;
   cacheFailed?: boolean;

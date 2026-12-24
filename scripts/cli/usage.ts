@@ -49,7 +49,7 @@ export async function quota(ctx: UsageContext, details: boolean, signal: AbortSi
 async function scan(ctx: UsageContext, owner: Member, reset: number | undefined, signal: AbortSignal) {
   const { localSource } = await import('../../src/backend/overview/local-usage-controller.ts');
   signal.throwIfAborted();
-  const reader = localSource(ctx.home, ctx.accounts.salt)(owner);
+  const reader = localSource(ctx.home, ctx.accounts.salt, { splitByOrigin: true })(owner);
   const close = () => reader.close();
   const timeout = setTimeout(close, 60_000);
   signal.addEventListener('abort', close, { once: true });

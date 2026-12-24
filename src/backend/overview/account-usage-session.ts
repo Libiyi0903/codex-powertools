@@ -19,6 +19,7 @@ export class UsageSession {
   }
 
   get active() { return this.#view.state === 'loading' || this.#view.state === 'ready'; }
+  get refreshing() { return this.#controller !== undefined; }
 
   clear() {
     if (!this.#owner) return;

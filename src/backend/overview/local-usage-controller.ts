@@ -9,10 +9,10 @@ export type LocalSource = (owner: QuotaOwner) => {
 
 // A scanner has exactly one owner for its entire lifetime. Terminating the
 // worker discards its file cache as well as any unfinished SQLite/file reads.
-export function localSource(home: string, salt: string): LocalSource {
+export function localSource(home: string, salt: string, { splitByOrigin = false } = {}): LocalSource {
   return owner => {
     const worker = new Worker(new URL('../../bootstrap/local-usage-worker.ts', import.meta.url), {
-      workerData: { home, salt, owner }, stdout: true, stderr: true, execArgv: [],
+      workerData: { home, salt, owner, splitByOrigin }, stdout: true, stderr: true, execArgv: [],
     });
     worker.stdout.resume();
     worker.stderr.resume();
@@ -61,6 +61,8 @@ export class LocalSession {
     this.#changed = changed;
   }
 
+  get refreshing() { return this.#timeout !== undefined; }
+
   clear() {
     if (!this.#owner) return;
     clearTimeout(this.#timeout);
@@ -78,8 +80,11 @@ export class LocalSession {
     this.#generation = generation;
   }
 
-  withdrawal(known?: number) {
-    if (known !== undefined && known !== this.#revision) return { local: { state: 'identity' as const } };
+  withdrawal(known?: number, owner?: QuotaOwner) {
+    if (known === undefined || known === this.#revision) return;
+    // A newer scan for the same member keeps the verified identity while the hidden board reloads.
+    const same = owner?.member && owner.member === this.#owner?.member && owner.binding === this.#owner.binding;
+    return { local: { state: same ? 'loading' as const : 'identity' as const } };
   }
 
   snapshot(owner: QuotaOwner, known: number | undefined, manual: boolean, resetMs?: number) {
