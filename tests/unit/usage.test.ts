@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { usageProtocol } from '../../src/adapters/app-server/account-protocol.ts';
 import { createUsageReader } from '../../src/adapters/app-server/account-source.ts';
 import { readUsage } from '../../src/backend/overview/account-usage-model.ts';
@@ -8,6 +9,7 @@ import type { UsageView } from '../../src/contracts/account-usage.ts';
 import type { QuotaOwner } from '../../src/backend/quota/quota-controller.ts';
 
 const home = process.cwd();
+const packageVersion = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
 const account = { type: 'chatgpt', email: 'test@example.invalid', workspaceName: 'private', planType: 'plus' };
 const identity = { account, userId: 'alice', workspaceRouting: { chatgptAccountId: 'space' } };
 const hash = (value: string) => createHash('sha256').update('salt:' + value).digest('hex');
@@ -39,7 +41,7 @@ test('usage checks the desktop member around one parameter-free read and forward
   begin();
   assert.deepEqual(sent, [
     { id: 1, method: 'initialize', params: {
-      clientInfo: { name: 'codex_powertools', version: '0.5.0' }, capabilities: { experimentalApi: true },
+      clientInfo: { name: 'codex_powertools', version: packageVersion }, capabilities: { experimentalApi: true },
     } },
     { method: 'initialized' },
     { id: 2, method: 'account/read', params: { refreshToken: false } },

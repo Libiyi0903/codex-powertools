@@ -10,7 +10,7 @@ import type { UsageView } from '../../contracts/account-usage.ts';
 type Account = { key: string; plan?: string; id?: string; binding?: string; member?: string };
 type Send = (message: object) => void;
 type Request = 'initialize' | 'before' | 'limits' | 'after';
-const clientInfo = { name: 'codex_powertools', version: '0.5.0' };
+const clientInfo = { name: 'codex_powertools', version: '0.5.2' };
 
 function clean(value: unknown) {
   return typeof value === 'string' && value.trim() && value.length <= 512 ? value.trim() : undefined;
