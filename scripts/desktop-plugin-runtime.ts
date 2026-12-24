@@ -1,7 +1,8 @@
 import { releases, WatchInterrupted } from './local-release-store.ts';
-import { Supervisor, workerRuntime } from './worker-supervisor.ts';
+import { RestoreFailure, Supervisor, workerRuntime } from './worker-supervisor.ts';
 import type { Connection } from './worker-supervisor.ts';
 import type { UpdateCenter } from './installer/center.ts';
+import { identify } from './installer/feed.ts';
 import { finish, locked, readState, transitionValid, verifiedRoot, type Transition } from './installer/state.ts';
 
 // Private pipe and isolated desktop checks use the same publication and handover path.
@@ -23,8 +24,15 @@ export async function createAssistant(connection: Connection, root?: string, upd
   // mount, including a later retry, is still subject to the original gate.
   async function mount(start = false) {
     check();
-    const state = start ? await app.start(check) : await app.tick();
+    let state = start ? await app.start(check) : await app.tick();
     check();
+    if ((pending || cold) && state.settingsOnly!==undefined && state.windows) {
+      if (state.settingsOnly!==state.windows) return state;
+      const second = await app.tick();
+      check();
+      if(second.windows!==state.windows || second.settingsOnly!==state.windows)return second;
+      state=second;
+    }
     if (state.windows && !state.counts.reconnecting && !state.counts.switching) {
       if (pending) {
         await pending.accept();
@@ -37,20 +45,45 @@ export async function createAssistant(connection: Connection, root?: string, upd
     return state;
   }
   async function changeSource(center: UpdateCenter, transition: Transition) {
-    const valid = () => transitionValid(center.root,transition);
+    const valid = () => transitionValid(center.root,transition) &&
+      (!transition.automatic || !!center.desktop?.valid(transition));
+    let candidateKey: string | undefined;
+    const rollback = async (restoreFailed = false) => {
+      const cancelled = !restoreFailed && transition.automatic && center.desktop?.interrupted(transition);
+      if(transition.automatic && !cancelled)await center.desktop?.failure(candidateKey);
+      await finish(center.root,transition,restoreFailed ? 'restore-failed' : cancelled ? 'cancelled' : false);
+    };
     try {
       const state = readState(center.root);
+      const targetInfo=state.packages[transition.target]?.info;
+      if (targetInfo && transition.automatic) candidateKey=identify(targetInfo);
+      if (!valid()) throw new WatchInterrupted();
+      // CLI and legacy workers may not know the connected host's capabilities.
+      if (targetInfo && center.blocked(targetInfo)) throw new Error('Incompatible package');
+      // A manual request may wait for a remount, but not beyond its deadline.
+      // Do not reread the entire staged package on every waiting poll.
+      const before = await app.tick();
+      if (!valid()) throw new WatchInterrupted();
+      if (!before.windows || before.counts.switching || before.counts.reconnecting ||
+          before.split?.switching || before.split?.reconnecting ||
+          (before.settingsOnly !== undefined && before.settingsOnly !== before.windows)) {
+        if (transition.automatic) await finish(center.root,transition,'cancelled');
+        return 'unchanged';
+      }
       const target = releases(await verifiedRoot(center.root,state,transition.target));
       const next = await target.initial('pipe' in connection);
       if (transition.target!=='source' && !next.request?.startsWith(await target.fingerprint())) throw new Error('Invalid installed build');
       const live = () => valid() && (!next.pending || next.pending.valid());
       if (!live()) throw new WatchInterrupted();
-      const before = await app.tick();
-      if(!before.windows || before.counts.switching || before.counts.reconnecting) return 'unchanged';
-      const result = await app.replace(workerRuntime(next.entry, connection,center), {
-        valid:live, async accept(){
+      if(transition.automatic)await center.desktop!.verify(transition);
+      const candidate = workerRuntime(next.entry, connection,center);
+      const ready = () => candidate.alive() && live();
+      const result = await app.replace(candidate, {
+        valid:live,
+        verifyAutomatic: transition.automatic ? () => center.desktop!.verify(transition) : undefined,
+        async accept(){
           await next.pending?.accept();
-          await finish(center.root,transition,true);
+          await finish(center.root,transition,true,()=>center.desktop!.verify(transition),ready);
         }
       });
       if(result==='updated') {
@@ -60,10 +93,13 @@ export async function createAssistant(connection: Connection, root?: string, upd
         last=next.request;
         return result;
       }
-      await finish(center.root,transition,false);
+      await rollback();
       return result;
-    } catch {
-      await finish(center.root,transition,false).catch(()=>{});
+    } catch (error) {
+      await rollback(error instanceof RestoreFailure).catch(()=>{});
+      // Let the host retire this session and reattach the last selected
+      // worker. A failed recovery must never look like a healthy old worker.
+      if (error instanceof RestoreFailure) throw error;
       return 'kept';
     }
   }

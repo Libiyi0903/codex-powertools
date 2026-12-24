@@ -84,9 +84,10 @@ async function prepare(dir: string) {
   ].join('\n');
   const imports = "import assert from 'node:assert/strict'; import { realpath } from 'node:fs/promises'; " +
     "import { tmpdir } from 'node:os'; import { relative } from 'node:path'; import { probe } from '../tests/desktop/lifecycle.ts';\n";
-  assert.equal(source.split('await runHost(pipe, io);').length, 2);
+  const launch='await runHost(pipe, io, root, undefined, 850, clientVersionFromPath(exe), desktopActivity(pipe));';
+  assert.equal(source.split(launch).length, 2);
   await writeFile(path, imports + source.replace(entry, test)
-    .replace('await runHost(pipe, io);', "await runHost(pipe, io, dir, join(dir, 'fixture-home'));"));
+    .replace(launch, "await runHost(pipe, io, dir, join(dir, 'fixture-home'));"));
   console.log(hash.slice(0, 10));
 }
 

@@ -1,6 +1,6 @@
 ﻿#requires -Version 7.4
 [CmdletBinding()]
-param([ValidateSet('managed','ordinary','repair','background','auto','auto-visible','taskbar','notification','lifecycle')][string]$Mode='managed')
+param([ValidateSet('managed','ordinary','repair','background','auto','auto-visible','taskbar','notification','lifecycle','activity')][string]$Mode='managed')
 $ErrorActionPreference='Stop'
 $package=Get-AppxPackage OpenAI.Codex
 if (@($package).Count -ne 1) {throw 'No unique desktop installation'}
@@ -19,6 +19,9 @@ try {
     if ($Mode -eq 'lifecycle') {
         & (Join-Path $PSScriptRoot 'lifecycle.ps1') -FixtureRoot $dir -Executable $exe
         $exit=0
+    } elseif ($Mode -eq 'activity') {
+        & node.exe (Join-Path $PSScriptRoot 'activity-check.mjs') $exe $dir
+        $exit=$LASTEXITCODE
     } else {
         & node.exe (Join-Path $PSScriptRoot 'private-check.ts') $exe $dir $Mode
         $exit=$LASTEXITCODE

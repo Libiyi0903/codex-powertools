@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { UpdateCenter, recover } from './installer/center.ts';
+import { clientVersionFromPath } from '../src/backend/maintenance/compatibility.ts';
+import type { ActivityMonitor } from '../src/backend/maintenance/idle-update.ts';
+import { desktopActivity } from './desktop-activity.ts';
 import { readState, verifiedRoot } from './installer/state.ts';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -48,27 +51,34 @@ export function controls(root = project) {
 }
 
 export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>, root = io.root,
-    home?: string, tickMs = 850) {
+    home?: string, tickMs = 850, clientVersion?: string, activity?: ActivityMonitor) {
   let app: Awaited<ReturnType<typeof createAssistant>> | undefined;
   let update: string | undefined;
   let release: string | undefined;
   let paused = false, failures = 0;
   let watcherStarted = false;
-  const updates = home === undefined ? new UpdateCenter(root) : undefined;
+  // A visible-pane task listener cannot attest to hidden threads. Only a
+  // verified same-instance provider may enable unattended installation.
+  const updates = home === undefined ? new UpdateCenter(root, undefined, {
+    run:io.run,clientVersion,activity,signal:pipe.signal,probe:()=>desktopActivity(pipe),
+  }) : undefined;
   try {
     await waitForDesktop(pipe);
     if (updates) {
       await recover(root, io.run);
-      void updates.check('auto').catch(() => {});
+      void updates.pulse();
     }
     while (!pipe.signal.aborted) {
       const action = await io.next();
       if (action === 'stop') break;
-      if (action === 'pause') paused = true;
+      if (action === 'pause') { paused = true; updates?.paused(); }
       if (action === 'resume') paused = false;
       if (paused) {
         if (app) { await app.stop(); app = undefined; }
         await io.record({ phase: 'paused', release });
+        // The normal update loop is suspended. Expired requests from the
+        // CLI must still release the shared installation slot.
+        if (updates) await recover(root,io.run).catch(()=>{});
       } else {
         try {
           if (!app) {
@@ -82,7 +92,11 @@ export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>
             if (result === 'updated') release = app.release;
           }
           const summary = await app.tick();
+          updates?.synced(summary.windows,summary.settingsOnly,
+            summary.counts.reconnecting || summary.split?.reconnecting,
+            summary.counts.switching || summary.split?.switching);
           await io.record({ phase: 'connected', release, update, summary });
+          void updates?.pulse();
           if (updates && !watcherStarted && !readState(root).managed) {
             watcherStarted = true;
             // Development mode must never block the client or break a healthy connection.
@@ -90,6 +104,7 @@ export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>
           }
           failures = 0;
         } catch {
+          updates?.paused();
           if (pipe.signal.aborted) break;
           await app?.stop().catch(() => {});
           app = undefined;
@@ -99,6 +114,7 @@ export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>
       await wait(tickMs, undefined, { signal: pipe.signal }).catch(() => {});
     }
   } finally {
+    await updates?.close();
     await app?.stop().catch(() => {});
   }
   await io.record({ phase: pipe.signal.aborted ? 'client-closed' : 'stopped', release });
@@ -129,7 +145,7 @@ export async function startDesktopHost(root: string) {
       await io.record({ phase: 'starting' });
       const exe = process.argv[2] ?? '';
       ({ pipe } = await openDesktop(exe, undefined, process.argv[3]));
-      await runHost(pipe, io);
+      await runHost(pipe, io, root, undefined, 850, clientVersionFromPath(exe), desktopActivity(pipe));
     }
   } catch {
     await io.record({ phase: 'failed' }).catch(() => {});

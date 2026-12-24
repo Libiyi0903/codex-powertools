@@ -67,7 +67,7 @@ function Test-PowertoolsLiveState($data) {
 function Get-PowertoolsMountReason($counts) {
     # Only expose a known status, never a title, path or conversation ID.
     foreach ($key in 'bound','quota-only','bound-covered','bound-hidden','quota-hidden','switching','ambiguous-composer','ambiguous-thread',
-        'unsupported-id','not-found','ambiguous-file','invalid-meta','unavailable','no-thread','no-composer','reconnecting') {
+        'unsupported-id','not-found','ambiguous-file','invalid-meta','unavailable','no-thread','dot-composer','no-composer','reconnecting') {
         if ($counts.$key -gt 0) { return $key }
     }
     return 'waiting-page'
@@ -117,7 +117,10 @@ function Get-PowertoolsStatus([switch]$Report) {
         contextVisible=$(if ($phase -in 'connected','partial' -and $data.summary.readings) { [int]$data.summary.readings.context } else { $null })
         speedVisible=$(if ($phase -in 'connected','partial' -and $data.summary.readings) { [int]$data.summary.readings.speed } else { $null })
         quotaOnly=$(if ($phase -in 'connected','partial') { [int]$data.summary.counts.'quota-only' } else { $null })
-        mount=$(if ($phase -in 'connected','partial') { Get-PowertoolsMountReason $data.summary.counts } else { $null })
+        mount=$(if ($phase -in 'connected','partial') {
+            if ($data.summary.settingsOnly -gt 0 -and $data.summary.settingsOnly -eq $data.summary.windows) { 'settings-only' }
+            else { Get-PowertoolsMountReason $data.summary.counts }
+        } else { $null })
     }
 }
 
@@ -170,9 +173,11 @@ if ($Action -in 'Status','Check') {
         if ($status.quotaOnly) { Write-Host ("等待会话匹配、仅显示额度的窗口 "+$status.quotaOnly) }
         if (!$status.bound -and !$status.quotaOnly) {
             $explain=switch ($status.mount) {
+                'settings-only' { '桌面增强已暂停。打开侧栏 Powertools 可重新启用。' }
                 'bound-covered' { '已绑定会话。重置追踪页已打开，返回会话后即可使用指标栏。' }
                 'bound-hidden' { '已绑定会话。请加宽窗口或收起遮挡输入框的菜单。' }
-                'quota-hidden' { '新会话额度暂时被遮挡。请加宽窗口或收起输入框上的菜单。' }
+                'dot-composer' { '当前是 Dot 输入框，不绑定本地 Codex 会话。切回本地对话后会自动恢复指标栏。' }
+                'quota-hidden' { '尚未确认本地会话，额度控件当前不可见或不可点击。请检查输入区空间和遮挡。' }
                 'switching' { '正在切换会话。' }
                 'reconnecting' { '页面正在重新连接。' }
                 'waiting-page' { '正在等待客户端页面。' }

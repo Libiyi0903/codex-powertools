@@ -12,10 +12,11 @@ import { project, releases } from '../../scripts/local-release-store.ts';
 import { watchControl } from '../../scripts/watch-local-updates.ts';
 import { buildPackage } from '../../scripts/release/package.ts';
 import { UpdateCenter, recover } from '../../scripts/installer/center.ts';
+import { checkTtl } from '../../src/backend/maintenance/check-cache.ts';
 import { asset, checkReleases, manifestName, sha256, UpdateError, RateLimitError, type Transport, type Manifest } from '../../scripts/installer/feed.ts';
 import { hint, updateCommand } from '../../scripts/installer/update-cli.ts';
 import { unpack } from '../../scripts/installer/archive.ts';
-import { begin, directory, folder, locked, readState, stateFile, verifiedRoot } from '../../scripts/installer/state.ts';
+import { begin, directory, finish, folder, locked, readState, stateFile, verifiedRoot } from '../../scripts/installer/state.ts';
 import { installArchive, uninstall } from '../../scripts/installer/setup.ts';
 
 const release = (v:string) => ({tag_name:'v'+v, draft:false, prerelease:v.includes('-'),
@@ -121,6 +122,52 @@ test('auto checks reuse only the matching channel, manual checks refresh, later 
   await cached.check('auto');
   assert.equal(calls.length,9);
   assert(!calls.some(url=>url.endsWith('.zip')));
+});
+
+test('a deferral outlives an older check cache but permits a fresh manual confirmation',async t=>{
+  const root=await tempdir(t), {manifest,archive}=await packet();
+  const {get,calls}=remote(manifest,archive);
+  const options={clientVersion:'26.1218.6710.0'};
+  const center=new UpdateCenter(root,get,options);
+  let now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  await center.pulse();
+  const old=center.view().available!.token;
+  now+=60000;
+  await center.act(`pt:later:${manifest.version}`);
+  assert.equal(center.view().deferred,true);
+  await assert.rejects(center.confirm(old),/重新确认/);
+  now+=checkTtl-60000;
+  const restarted=new UpdateCenter(root,get,options);
+  await restarted.pulse();
+  assert.equal(restarted.view().cached,false);
+  assert.equal(restarted.view().deferred,true);
+  assert.equal(calls.length,2);
+  const previous=restarted.view().available!.token;
+  await restarted.act('pt:check');
+  assert.equal(restarted.view().deferred,true);
+  await assert.rejects(restarted.confirm(previous),/重新确认/);
+  assert.equal(calls.filter(url=>url.endsWith(asset)).length,0);
+  await restarted.confirm(restarted.view().available!.token);
+  assert.equal(calls.filter(url=>url.endsWith(asset)).length,1);
+  assert.equal(readState(root).active,manifest.version);
+});
+
+test('a failed deferral write warns the user and a manual recheck cannot silently re-enable auto-install',async t=>{
+  const root=await tempdir(t), {manifest,archive}=await packet();
+  const {get}=remote(manifest,archive);
+  const center=new UpdateCenter(root,get,{clientVersion:'26.1218.6710.0'});
+  let now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  await center.pulse();
+  await mkdir(join(folder(root),'later-main.json'));
+  await center.act(`pt:later:${manifest.version}`);
+  assert.equal(center.view().deferred,true);
+  assert.match(center.view().message!,/未能保存/);
+  await center.act('pt:check');
+  assert.equal(center.view().deferred,true);
+  now+=checkTtl;
+  assert.equal(center.view().deferred,false);
 });
 
 test('a rate limit survives new processes, uses the alternate source, and never disables a healthy stable channel',async t=>{
@@ -333,6 +380,29 @@ test('ambiguous ZIP paths and changed owned files abort before removal',async t=
   assert.equal(await readFile(join(root,'install.ps1'),'utf8'),'user changed');
   assert(existsSync(join(root,'scripts','codex-pt.ts')));
 });
+test('a staged automatic approval cannot outlive the recorded deadline or the original desktop host',async t=>{
+  const root=await tempdir(t), run='connected-fixture';
+  const status=join(root,'.runtime','desktop-host','state.json');
+  await mkdir(join(status,'..'),{recursive:true});
+  await writeFile(status,JSON.stringify({run,phase:'connected',heartbeat:Date.now()}));
+  const {manifest}=await packet();
+  await locked(root,async s=>{
+    s.packages[manifest.version]={info:manifest,files:{'scripts/codex-pt.ts':'fixture'}};
+    begin(root,s,manifest.version,run);
+    s.pending!.automatic=true;
+  });
+  const pending=readState(root).pending!;
+  const approve=async()=>{};
+  await assert.rejects(finish(root,{...pending,until:pending.until+60_000},true,approve));
+  await assert.rejects(finish(root,{...pending,automatic:undefined},true,approve));
+  await assert.rejects(finish(root,pending,true,async()=>unlink(status)));
+  assert.equal(readState(root).active,'source');
+  assert.deepEqual(readState(root).pending,pending);
+  await finish(root,pending,'cancelled');
+  assert.equal(readState(root).pending,undefined);
+  assert.equal(readState(root).failure,undefined);
+});
+
 test('cold recovery discards unfinished handovers and never moves a stale confirmation',async t=>{
   const root=await tempdir(t);
   const git=await makeRepo(root);
