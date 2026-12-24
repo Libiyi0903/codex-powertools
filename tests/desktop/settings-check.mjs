@@ -107,6 +107,18 @@ try {
   };
   const later = notice.getByRole('button',{name:'稍后'});
   const review = notice.getByRole('button',{name:'现在更新'});
+  const checkCorner = async (avoidComposer = false) => {
+    await page.waitForFunction(avoid => {
+      const card = document.querySelector('[data-codex-powertools-update]')?.getBoundingClientRect();
+      const pane = document.querySelector('[data-app-shell-focus-area=main],main').getBoundingClientRect();
+      const editor = document.querySelector('[data-codex-composer-root]').getBoundingClientRect();
+      const bottom = avoid ? editor.top - 12 : Math.min(innerHeight, pane.bottom) - 16;
+      return card && Math.abs(card.bottom - bottom) <= 1 && Math.abs(card.right - pane.right + 16) <= 1 &&
+        card.left >= pane.left + 15 && card.top > pane.top;
+    }, avoidComposer);
+    assert.equal(await notice.isVisible(),true);
+    assert.equal(await notice.locator('section').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
+  };
   await nav.focus();
   await announce('1.2.1');
   await announce('1.2.1');
@@ -115,8 +127,61 @@ try {
   assert.match(await notice.locator('section').innerText(),/正式版 v1\.2\.1.*暂停源码热更新/s);
   await later.evaluate(el=>el.click());
   assert.equal(await notice.isVisible(),true);
+  await checkCorner(true);
   await shot('update-notice');
+  const cornerShot = async name => {
+    const {width,height} = page.viewportSize();
+    await page.screenshot({path: join(output, name+'.png'),clip:{x:width-388,y:height-328,width:388,height:328}});
+  };
+  await cornerShot('notice-light');
+  // Reflow on a taller draft, an open right panel and narrow windows,
+  // without sending another offer or reading any draft contents.
+  const editor = page.locator('#editor');
+  await editor.evaluate(el=>el.style.minHeight='118px');
+  await checkCorner(true);
+  await editor.evaluate(el=>el.style.minHeight='');
+  await page.locator('main').evaluate(main=>{
+    const git = document.createElement('div');
+    git.dataset.codexPowertoolsGit = '';
+    const top = main.querySelector('[data-codex-composer-root]').getBoundingClientRect().top;
+    git.style.cssText = 'position:fixed;right:50px;width:200px;height:27px;top:'+(top-32)+'px';
+    main.append(git);
+  });
+  await announce('1.2.1');
+  const gitStrip = page.locator('main > [data-codex-powertools-git]');
+  const cardBounds = await notice.boundingBox();
+  assert.ok(cardBounds.y+cardBounds.height <= (await gitStrip.boundingBox()).y-11);
+  await gitStrip.evaluate(el=>el.remove());
+  await page.locator('main').evaluate(el=>el.style.marginRight='350px');
+  await checkCorner(true);
+  await page.locator('main').evaluate(el=>el.style.marginRight='');
+  await page.setViewportSize({width:1920,height:900});
+  await checkCorner();
+  await shot('update-notice-wide');
+  await page.setViewportSize({width:505,height:800});
+  await page.evaluate(()=>document.documentElement.classList.add('dark'));
+  await checkCorner(true);
+  await page.waitForFunction(()=>document.querySelector('[data-codex-powertools-update]').hasAttribute('data-dark'));
+  await shot('update-notice-dark');
+  await cornerShot('notice-dark');
+  await page.locator('main').evaluate(el=>{
+    el.style.setProperty('--color-background-primary-solid','#cde3ff');
+    el.style.setProperty('--color-text-primary-solid','#0d1823');
+    el.style.setProperty('--radius-button-action','13px');
+  });
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-codex-powertools-update]')
+    .shadowRoot.querySelector('button:last-child')).backgroundColor==='rgb(205, 227, 255)');
+  assert.equal(await review.evaluate(el=>getComputedStyle(el).borderRadius),'13px');
+  assert.equal(await review.evaluate(el=>getComputedStyle(el).color),'rgb(13, 24, 35)');
+  await page.locator('main').evaluate(el=>{
+    for(const name of ['--color-background-primary-solid','--color-text-primary-solid','--radius-button-action'])
+      el.style.removeProperty(name);
+    document.documentElement.classList.remove('dark');
+  });
+  await page.setViewportSize({width:1280,height:960});
+  await checkCorner(true);
   await later.click();
+  assert.equal(await focused(nav),true);
   assert.equal(await notice.count(),0);
   const sample = () => page.evaluate(()=>globalThis.__codexPowertoolsBridge.sample());
   assert.equal((await sample()).deferUpdate,'1.2.1');
@@ -129,6 +194,7 @@ try {
   assert.equal(await confirm.isVisible(),false,'Stale notice must not confirm another version');
   await tab('概览').click();
   await announce(offer.version);
+  await checkCorner();
   await review.click();
   await present(ready);
   assert.equal(await confirm.isVisible(),true);

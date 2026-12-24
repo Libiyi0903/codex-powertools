@@ -163,14 +163,14 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
 
   // The host is a body sibling of the app, so it does not inherit tokens
   // scoped to the active pane. Ignore hidden copies of the shell.
-  function syncTheme(pane: HTMLElement) {
+  function paneTheme(pane: HTMLElement) {
     const css = getComputedStyle(pane);
     function color(name: string) {
       const value = css.getPropertyValue(name).trim();
       return value && value !== 'transparent' && CSS.supports('color', value) ? value : '';
     }
     const surface = color('--color-surface') || color('--app-color-background-surface');
-    const card = color('--color-surface-card') || color('--app-color-background-card');
+    const cardColor = color('--color-surface-card') || color('--app-color-background-card');
     const marker = pane.closest('.dark,.light,[data-theme=dark],[data-theme=light]');
     let dark = marker ? marker.matches('.dark,[data-theme=dark]') :
       css.colorScheme === 'dark' ? true : css.colorScheme === 'light' ? false : undefined;
@@ -187,9 +187,13 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     }
     dark ??= matchMedia('(prefers-color-scheme:dark)').matches;
     backing ||= dark ? '#181818' : '#fff';
+    return { css, surface, cardColor, dark, backing };
+  }
+  function syncTheme(pane: HTMLElement) {
+    const { surface, cardColor, dark, backing } = paneTheme(pane);
     host.style.backgroundColor = backing;
     root.style.setProperty('--pt-surface', surface || backing);
-    root.style.setProperty('--pt-card', card);
+    root.style.setProperty('--pt-card', cardColor);
     root.classList.toggle('dark', dark);
   }
 
@@ -339,37 +343,94 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
   // takes focus from the editor, and it cannot initiate a download.
   let card: HTMLElement | undefined;
   let shown = '', handled = '';
+  const noticeTargets = new Set<HTMLElement>();
+  const noticeResize = new ResizeObserver(() => {
+    if (card && !stopped) layoutNotice();
+  });
   function removeNotice() {
+    if (!card) return;
+    noticeResize.disconnect();
+    noticeTargets.clear();
     card?.remove();
     card = undefined;
     shown = '';
+  }
+  function layoutNotice() {
+    const pane = active ?? mainPane();
+    if (!card || !pane || !card.isConnected || !button.isConnected) return removeNotice();
+    const bounds = pane.getBoundingClientRect();
+    const right = Math.min(innerWidth, bounds.right) - 16;
+    const width = Math.min(332, right - Math.max(0, bounds.left) - 16);
+    const left = right - width;
+    let bottom = Math.min(innerHeight, bounds.bottom) - 16;
+    const { css, dark, backing } = paneTheme(pane);
+    card.toggleAttribute('data-dark', dark);
+    card.style.fontFamily = getComputedStyle(button).fontFamily;
+    card.style.setProperty('--pt-backing', backing);
+    // The notification is a body sibling. Mirror only the theme properties
+    // it needs from the active Codex surface, including per-window overrides.
+    for (const name of ['--color-surface-elevated', '--color-surface-card', '--app-color-background-elevated-primary-opaque',
+      '--color-text-primary', '--color-text-secondary', '--app-color-border', '--shadow-popover-overlay',
+      '--color-background-primary-solid', '--color-background-primary-solid-hover', '--color-text-primary-solid',
+      '--color-background-secondary-ghost-hover', '--radius-button-action', '--radius-2xl', '--text-sm', '--text-base']) {
+      card.style.setProperty(name, css.getPropertyValue(name).trim());
+    }
+    card.style.width = Math.max(0, width) + 'px';
+    const height = card.offsetHeight;
+    // The dashboard covers the editor. In chat, keep the bottom corner
+    // whenever it fits beside the composer, otherwise move just above it.
+    const obstacles = active ? [] : [...pane.querySelectorAll<HTMLElement>(
+      '[data-codex-composer-root],[data-codex-powertools-git]')].filter(el => !el.closest(rightArea));
+    const targets = [pane, card, ...obstacles];
+    for (const el of noticeTargets) if (!targets.includes(el)) {
+      noticeResize.unobserve(el);
+      noticeTargets.delete(el);
+    }
+    for (const el of targets) if (!noticeTargets.has(el)) {
+      noticeTargets.add(el);
+      noticeResize.observe(el);
+    }
+    const boxes = obstacles.filter(el => visible(el)).map(el => el.getBoundingClientRect());
+    for (const rect of boxes.sort((a, b) => b.bottom - a.bottom)) {
+      if (rect.left < right + 12 && rect.right > left - 12 && rect.top < bottom + 12 && rect.bottom > bottom - height - 12) {
+        bottom = Math.min(bottom, rect.top - 12);
+      }
+    }
+    card.style.right = innerWidth - right + 'px';
+    card.style.bottom = innerHeight - bottom + 'px';
+    card.style.visibility = width >= 210 && bottom - height >= Math.max(0, bounds.top) + 12 ? 'visible' : 'hidden';
   }
   function notice(item: UpdateNotice | null, review: (version: string) => void, later: (version: string) => void) {
     if (!item || stopped || !button.isConnected || !document.hasFocus() || nativePopupOpen()) return removeNotice();
     const key = item.channel + '/' + item.version;
     if (handled === key) return removeNotice();
-    const pane = active ?? mainPane();
-    if (!pane) return removeNotice();
-    const bounds = pane.getBoundingClientRect();
-    if (bounds.width < 255 || bounds.height < 175) return removeNotice();
     if (!card || shown !== key) {
       removeNotice();
       card = document.createElement('div');
       shown = key;
       card.dataset.codexPowertoolsUpdate = '';
-      card.style.cssText = 'position:fixed;z-index:39;isolation:isolate;-webkit-app-region:no-drag';
+      card.style.cssText = 'position:fixed;z-index:39;isolation:isolate;-webkit-app-region:no-drag;visibility:hidden';
       const content = card.attachShadow({ mode: 'closed' });
       const style = document.createElement('style');
       style.textContent = `
-        section{background:#fff;color:#16211d;border:1px solid #15291c22;box-shadow:0 5px 24px #0418211c;
-          font:13px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;padding:15px 17px;border-radius:14px;overflow-wrap:anywhere}
-        :host([data-dark]) section{background:#25272b;color:#f3f7f5;border-color:#fff2;box-shadow:0 6px 22px #0004}
-        strong{font-size:14px;font-weight:600}p{margin:5px 0 14px;opacity:.78}
-        footer{display:flex;justify-content:flex-end;gap:8px}
-        button{font:inherit;font-weight:500;color:inherit;background:transparent;cursor:pointer;
-          border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:8px;padding:5px 12px}
-        button:last-child{background:#1766c2;border-color:transparent;color:white}
-        button:hover{box-shadow:inset 0 0 0 40px #80808022}button:focus-visible{outline:2px solid Highlight;outline-offset:2px}`;
+        :host{color-scheme:light;--ink:var(--color-text-primary,light-dark(#181818,#f5f5f5));
+          --paper:var(--app-color-background-elevated-primary-opaque,var(--color-surface-elevated,var(--color-surface-card,light-dark(#fff,#2b2b2b))));
+          border-radius:var(--radius-2xl,16px);background:var(--pt-backing);color:var(--ink);text-align:left;
+          box-shadow:var(--shadow-popover-overlay,0 2px 6px #0000000a,0 8px 24px light-dark(#00000014,#0004))}
+        :host([data-dark]){color-scheme:dark}
+        section{display:grid;grid-template-columns:18px minmax(0,1fr);gap:4px 10px;border-radius:inherit;
+          border:1px solid var(--app-color-border,light-dark(#00000017,#ffffff20));background:var(--paper);
+          padding:15px 15px 12px;color:inherit;font-size:var(--text-sm,13px);line-height:1.5;overflow-wrap:anywhere}
+        svg{align-self:start;margin-top:2px}
+        strong{font-size:var(--text-base,14px);font-weight:600;line-height:1.5}
+        p{grid-column:2;margin:0;color:var(--color-text-secondary,light-dark(#656565,#b5b5b5));text-wrap:pretty}
+        footer{grid-column:1/-1;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;margin-top:9px}
+        button{font:inherit;font-weight:500;color:inherit;background:transparent;cursor:pointer;border:0;
+          border-radius:var(--radius-button-action,10px);min-height:30px;padding:5px 12px}
+        button:hover{background:var(--color-background-secondary-ghost-hover,light-dark(#0001,#fff1))}
+        button:last-child{background:var(--color-background-primary-solid,var(--ink));color:var(--color-text-primary-solid,light-dark(white,#181818))}
+        button:last-child:hover{background:var(--color-background-primary-solid-hover,light-dark(#333,#ddd))}
+        button:active{opacity:.8}button:focus-visible{outline:2px solid Highlight;outline-offset:2px}`;
       const box = document.createElement('section');
       box.setAttribute('aria-label', 'Powertools 更新');
       const title = document.createElement('strong');
@@ -378,6 +439,7 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
       const detail = document.createElement('p');
       detail.textContent = item.source ? '安装发行包后会暂停源码热更新。' : '可在设置中查看更新说明，确认后再安装。';
       const actions = document.createElement('footer');
+      actions.onmousedown = event => event.preventDefault();
       for (const now of [false, true]) {
         const action = document.createElement('button');
         action.type = 'button';
@@ -393,16 +455,13 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
         };
         actions.append(action);
       }
-      box.append(title, detail, actions);
+      const mark = svg.cloneNode(true) as SVGSVGElement;
+      mark.style.width = mark.style.height = '18px';
+      box.append(mark, title, detail, actions);
       content.append(style, box);
       document.body.append(card);
     }
-    const theme = pane.closest('.dark,.light,[data-theme=dark],[data-theme=light]');
-    card.toggleAttribute('data-dark', theme ? theme.matches('.dark,[data-theme=dark]') :
-      getComputedStyle(pane).colorScheme === 'dark' || matchMedia('(prefers-color-scheme:dark)').matches);
-    card.style.right = Math.max(14, innerWidth - bounds.right + 14) + 'px';
-    card.style.top = Math.max(60, bounds.top + (active ? 62 : 14)) + 'px';
-    card.style.width = Math.min(332, bounds.width - 28) + 'px';
+    layoutNotice();
   }
   button.addEventListener('mousedown', e => e.preventDefault(), { signal });
   button.addEventListener('click', toggle, { signal });
@@ -483,6 +542,7 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
       align(match.more);
       if (match.row.nextElementSibling !== button) match.row.after(button);
     }
+    if (card) layoutNotice();
     if (!active) return;
     // A missing/zero-width anchor during layout is not a close request.
     // Keep the same shadow tree, scroll position, tab and request serial.
