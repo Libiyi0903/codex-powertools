@@ -5,6 +5,7 @@ function Set-PowertoolsFollowResult([string]$Result) {
     $null=[IO.Directory]::CreateDirectory($desktopStateDir)
     $file=Join-Path $desktopStateDir 'follow.json'
     $info=@{ result=$Result; time=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
+    if ($script:exitAttempts.Count) { $info.exits=$script:exitAttempts }
     [IO.File]::WriteAllText($file,($info | ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
     $script:followResult=$Result
 }
@@ -13,15 +14,47 @@ function Test-PowertoolsFollowEnabled {
     return (Get-PowertoolsLoginKind (Get-PowertoolsLoginSpec)) -eq 'ours'
 }
 
-function Test-PowertoolsNewClient($sample,[long]$NotBefore) {
+function Test-PowertoolsNewClient($sample,[long]$NotBefore,[switch]$Retry) {
     if ($sample.kind -ne 'ordinary' -or !$sample.identity -or $sample.client.HasExited -or
         $sample.birth -lt $NotBefore) { return $false }
     # The factory StartupTask can finish before Explorer runs the shortcut.
     # Never apply a delayed logon check to an established interactive session.
     $age=([DateTime]::UtcNow.ToFileTimeUtc()-$sample.birth)/[TimeSpan]::TicksPerSecond
     if ($age -lt 0 -or $age -gt 120) { return $false }
-    if ($age -gt 30 -and $sample.client.MainWindowHandle -ne 0) { return $false }
+    # Only an already verified fresh startup can reach this branch. Windows
+    # can spend 30 seconds in RmShutdown. Recheck session input separately.
+    $visibleLimit=if ($Retry) { 60 } else { 30 }
+    if ($age -gt $visibleLimit -and $sample.client.MainWindowHandle -ne 0) { return $false }
     return $true
+}
+
+function Test-PowertoolsDesktopReady($sample) {
+    if (!('CodexPowertools.DesktopQuit' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'DesktopQuit.cs') }
+    return [CodexPowertools.DesktopQuit]::WindowReady($sample.client)
+}
+
+function Get-PowertoolsLastInputTick {
+    return [CodexPowertools.DesktopQuit]::LastInputTick()
+}
+
+function Test-PowertoolsSameLaunch($sample,$first) {
+    return $sample.kind -eq 'ordinary' -and $sample.identity -eq $first.identity -and
+        $sample.notificationTag -ceq $first.notificationTag -and $sample.update -eq $first.update
+}
+
+function Wait-PowertoolsDesktopReady($sample,$stop) {
+    # Require two responsive observations. Never infer readiness from elapsed
+    # time alone or try to exit after an unbounded slow start.
+    $previous=$false
+    for ($i=0;$i -le 40;$i++) {
+        if ($sample.client.HasExited) { return 'changed' }
+        $ready=Test-PowertoolsDesktopReady $sample
+        if ($ready -and $null -eq $sample.readyInputTick) { $sample.readyInputTick=Get-PowertoolsLastInputTick }
+        if ($previous -and $ready) { return 'ready' }
+        $previous=$ready
+        if ($i -lt 40 -and $stop.WaitOne(500)) { return 'stopped' }
+    }
+    return 'window-timeout'
 }
 
 function Invoke-PowertoolsAutomaticRepair([long]$Birth,[long]$NotBefore,$StopSignal) {
@@ -42,21 +75,44 @@ function Invoke-PowertoolsAutomaticRepair([long]$Birth,[long]$NotBefore,$StopSig
         if ($first.kind -ne 'ordinary') { return 'unsafe' }
         if ($first.birth -ne $Birth -or !(Test-PowertoolsNewClient $first $NotBefore)) { return 'existing' }
         Set-PowertoolsFollowResult 'checking'
-        # Two observations separated by a short startup grace. A missing
-        # composer or a disconnected worker is never a restart signal.
-        if ($StopSignal.WaitOne(2500)) { return 'stopped' }
-        $second=Get-PowertoolsRepairSnapshot
-        if ($second.kind -ne 'ordinary' -or $second.identity -ne $first.identity -or
-            $second.notificationTag -cne $first.notificationTag) { return 'changed' }
-        if (!(Test-PowertoolsRepairReady)) { return 'unready' }
-        if (!(Test-PowertoolsFollowEnabled)) { return 'stopped' }
-        $final=Get-PowertoolsRepairSnapshot
-        if ($final.identity -ne $first.identity -or $final.notificationTag -cne $first.notificationTag -or
-            !(Test-PowertoolsNewClient $final $NotBefore)) { return 'changed' }
-        if ($StopSignal.WaitOne(0)) { return 'stopped' }
-        if (!(Request-PowertoolsDesktopExit $final)) { return 'not-closed' }
+        $candidate=$first
+        for ($attempt=0;$attempt -lt 2;$attempt++) {
+            $retry=$attempt -eq 1
+            if ($retry) {
+                if ($StopSignal.WaitOne(1000)) { return 'stopped' }
+                $candidate=Get-PowertoolsRepairSnapshot
+                if (!(Test-PowertoolsSameLaunch $candidate $first) -or
+                    !(Test-PowertoolsNewClient $candidate $NotBefore -Retry)) { return 'changed' }
+            }
+            $readiness=Wait-PowertoolsDesktopReady $candidate $StopSignal
+            if ($readiness -ne 'ready') { return $readiness }
+            if (!(Test-PowertoolsSameLaunch (Get-PowertoolsRepairSnapshot) $first)) { return 'changed' }
+            if (!(Test-PowertoolsRepairReady)) { return 'unready' }
+            if (!(Test-PowertoolsFollowEnabled)) { return 'stopped' }
+            $final=Get-PowertoolsRepairSnapshot
+            if (!(Test-PowertoolsSameLaunch $final $first) -or
+                !(Test-PowertoolsNewClient $final $NotBefore -Retry:$retry) -or
+                !(Test-PowertoolsDesktopReady $final)) { return 'changed' }
+            if (!$retry) {
+                $inputTick=Get-PowertoolsLastInputTick
+                if ($final.client.MainWindowHandle -ne 0 -and $inputTick -ne $candidate.readyInputTick) {
+                    return 'input-active'
+                }
+            } elseif ((Get-PowertoolsLastInputTick) -ne $inputTick) { return 'input-active' }
+            if ($StopSignal.WaitOne(0)) { return 'stopped' }
+            $closed=Request-PowertoolsDesktopExit $final
+            $script:exitAttempts+=@($final.exit)
+            if ($closed) { break }
+            # ERROR_FAIL_SHUTDOWN only. Never retry an identity mismatch,
+            # cancellation, drain failure, changed input or uncertain result.
+            if ($retry -or $final.exit.stage -ne 'shutdown' -or $final.exit.code -ne 351 -or
+                $final.client.HasExited -or $inputTick -lt 0) {
+                return 'not-closed'
+            }
+            if ((Get-PowertoolsLastInputTick) -ne $inputTick) { return 'input-active' }
+        }
         # Once the old client has closed, finish this single re-open even if
-        # the watcher was disabled in the meantime. No second exit attempt.
+        # the watcher was disabled in the meantime.
         if (!(Start-PowertoolsAfterExit $final.notificationTag)) { return 'launch-failed' }
         return 'repaired'
     } finally {
@@ -106,10 +162,11 @@ function Invoke-PowertoolsFollowLoop($stop,$spec,[long]$notBefore) {
                     $birth=$observed.StartTime.ToFileTimeUtc()
                     if ($birth -ne $lastBirth) {
                         $lastBirth=$birth
+                        $script:exitAttempts=@()
                         $outcome=if ($birth -lt $notBefore) { 'existing' }
                             elseif ($birth -lt $cooldown) { 'cooldown' }
                             else { Invoke-PowertoolsAutomaticRepair $birth $notBefore $stop }
-                        if ($outcome -in 'not-closed','launch-failed') {
+                        if ($outcome -ne 'repaired' -and $script:exitAttempts.Count) {
                             $cooldown=[DateTime]::UtcNow.AddSeconds(45).ToFileTimeUtc()
                         }
                         if ($outcome -ne 'managed' -or $script:followResult -ne 'repaired') {

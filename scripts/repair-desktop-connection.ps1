@@ -12,7 +12,7 @@ function Get-PowertoolsActivation([string]$Line,[string]$Executable) {
     $pattern=$prefix+'(?:[ \t]+(?:"'+$click+'"|'+$click+'|'+$update+'))?\z'
     $match=[regex]::Match($Line.Trim([char[]]@(32,9)), $pattern)
     if (!$match.Success) { return @{kind='arguments'} }
-    return @{kind='ordinary'; notificationTag=$match.Groups['tag'].Value}
+    return @{kind='ordinary'; notificationTag=$match.Groups['tag'].Value; update=$match.Value.Contains('--codex-update-attempt=')}
 }
 
 function Get-PowertoolsRepairSnapshot {
@@ -36,7 +36,7 @@ function Get-PowertoolsRepairSnapshot {
     $birth=$client.StartTime.ToFileTimeUtc()
     if ([Math]::Abs($birth-$info.CreationDate.ToFileTimeUtc()) -ge 10) { return @{kind='unsafe'} }
     return @{ kind='ordinary'; client=$client; birth=$birth; identity=([string]$client.Id+'-'+$birth)
-        notificationTag=$activation.notificationTag }
+        notificationTag=$activation.notificationTag; update=$activation.update }
 }
 
 function Test-PowertoolsInsideDesktop {
@@ -87,18 +87,27 @@ function Get-PowertoolsProcessFamily {
 }
 
 function Request-PowertoolsDesktopExit($sample) {
+    $sample.exit=@{stage='exited';code=$null}
     if ($sample.client.HasExited) { return $false }
-    $code=[CodexPowertools.DesktopQuit]::Request($sample.client,$exe,$sample.birth)
-    if ($code -ne 0 -or !$sample.client.WaitForExit(12000)) { return $false }
+    $stage=''
+    $code=[CodexPowertools.DesktopQuit]::Request($sample.client,$exe,$sample.birth,[ref]$stage)
+    $sample.exit=@{stage=$stage;code=$code}
+    if ($code -ne 0) { return $false }
+    $sample.exit.stage='wait'
+    if (!$sample.client.WaitForExit(12000)) { return $false }
     # Allow the original profile lock and desktop helpers to exit. If a different
     # launch has already won the race, never close or adopt its process.
     $clear=0
+    $sample.exit.stage='drain'
     for ($i=0;$i -lt 24;$i++) {
         Start-Sleep -Milliseconds 400
         $remaining=@(Get-PowertoolsProcessFamily)
-        if (@($remaining | Where-Object { $_.CommandLine -notmatch '(?:^|\s)--type=' }).Count) { return $false }
+        if (@($remaining | Where-Object { $_.CommandLine -notmatch '(?:^|\s)--type=' }).Count) {
+            $sample.exit.stage='replaced'
+            return $false
+        }
         if ($remaining.Count) { $clear=0 } else { $clear++ }
-        if ($clear -ge 2) { return $true }
+        if ($clear -ge 2) { $sample.exit.stage='closed'; return $true }
     }
     return $false
 }

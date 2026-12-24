@@ -44,12 +44,44 @@ Edit-FixtureScript 'control-desktop-plugin.ps1' '--user-data-dir|--remote-debugg
 $repair='repair-desktop-connection.ps1'
 Edit-FixtureScript $repair 'Get-PowertoolsActivation $info.CommandLine $exe' 'Get-PowertoolsActivation ($info.CommandLine -creplace $fixturePrefix,''$1'') $exe'
 Edit-FixtureScript $repair '$_.ExecutablePath -eq $exe }' '$_.ExecutablePath -eq $exe -and $_.CommandLine.Contains($fixtureFlag) }'
-Edit-FixtureScript $repair '$code=[CodexPowertools.DesktopQuit]::Request' @'
+Edit-FixtureScript $repair '$code=[CodexPowertools.DesktopQuit]::Request($sample.client,$exe,$sample.birth,[ref]$stage)' @'
     $target=Get-CimInstance Win32_Process -Filter ("ProcessId="+$sample.client.Id)
     if (!$target -or $target.CommandLine -cnotmatch $fixturePrefix -or
         $target.ProcessId -ne [int][IO.File]::ReadAllText((Join-Path $root 'allowed.pid'))) { throw 'Not our fixture' }
-    [IO.File]::AppendAllText((Join-Path $root 'exits.txt'),[string]$target.ProcessId+[Environment]::NewLine)
-    $code=[CodexPowertools.DesktopQuit]::Request
+    $scenario=[IO.File]::ReadAllText((Join-Path $root 'scenario.txt'))
+    $elapsed=if ($scenario -eq 'slow-start') { $script:slowClock.ElapsedMilliseconds } else { 0 }
+    if ($scenario -eq 'slow-start' -and $elapsed -lt 6000) { throw 'Premature exit request' }
+    $requestClock=[Diagnostics.Stopwatch]::StartNew()
+    if ($scenario -eq 'first-exit-failed' -and !$script:injectedFailure) {
+        $script:injectedFailure=$true
+        # Keep this visible update instance alive for a full Restart Manager timeout.
+        do { Start-Sleep -Milliseconds 250 } while ($requestClock.ElapsedMilliseconds -lt 30000)
+        $sample.client.Refresh()
+        if ($sample.client.HasExited -or $sample.client.MainWindowHandle -eq 0) { throw 'Expected a live visible update instance' }
+        $stage='shutdown'
+        $code=351
+    } else {
+        $code=[CodexPowertools.DesktopQuit]::Request($sample.client,$exe,$sample.birth,[ref]$stage)
+    }
+    $attempt=@{client=$target.ProcessId;code=$code;probeMs=$elapsed;requestMs=$requestClock.ElapsedMilliseconds} | ConvertTo-Json -Compress
+    [IO.File]::AppendAllText((Join-Path $root 'exits.txt'),$attempt+[Environment]::NewLine)
+'@
+# Simulate only the external timing and the first OS error in this disposable
+# copy. The real window probe must still succeed, as must the final shutdown.
+Edit-FixtureScript 'watch-desktop-launch.ps1' 'function Test-PowertoolsDesktopReady($sample) {' @'
+function Test-PowertoolsDesktopReady($sample) {
+    if ([IO.File]::ReadAllText((Join-Path $root 'scenario.txt')) -eq 'slow-start') {
+        if (!$script:slowClock) { $script:slowClock=[Diagnostics.Stopwatch]::StartNew() }
+        if ($script:slowClock.ElapsedMilliseconds -lt 6000) { return $false }
+    }
+'@
+Edit-FixtureScript 'watch-desktop-launch.ps1' 'function Get-PowertoolsLastInputTick {' @'
+function Get-PowertoolsLastInputTick {
+    if ([IO.File]::ReadAllText((Join-Path $root 'scenario.txt')) -eq 'input-active') {
+        $script:simulatedInput++
+        return $script:simulatedInput
+    }
+    return 123
 '@
 Edit-FixtureScript 'watch-desktop-launch.ps1' '$script:followResult=$Result' @'
     [IO.File]::AppendAllText((Join-Path $root 'events.txt'),$Result+[Environment]::NewLine)
@@ -109,7 +141,9 @@ function Invoke-Scenario([string]$scenario) {
     $previous=(Read-FixtureState).run
     $before=if (Test-Path $events) { @(Get-Content $events).Count } else { 0 }
     $exitCount=if (Test-Path $exits) { @(Get-Content $exits).Count } else { 0 }
-    $activation=if ($scenario -eq 'update') { '--codex-update-attempt='+[guid]::NewGuid().ToString() } else { '' }
+    $retry=$scenario -eq 'first-exit-failed'
+    $activation=if ($scenario -in 'update','input-active' -or $retry) { '--codex-update-attempt='+[guid]::NewGuid().ToString() } else { '' }
+    [IO.File]::WriteAllText((Join-Path $dir 'scenario.txt'),$scenario)
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $initial=& node.exe $helper $dir $Executable $activation
     if ($LASTEXITCODE -or $initial -notmatch '^[1-9][0-9]*$') { throw 'Native launch failed' }
@@ -125,11 +159,22 @@ function Invoke-Scenario([string]$scenario) {
         Start-Sleep -Seconds 4
         Start-TestLogin
     }
+    if ($scenario -eq 'input-active') {
+        Wait-ForFixture 'input protection' { (Get-PowertoolsFollowStatus).last -eq 'input-active' }
+        Start-Sleep -Seconds 2
+        $current=@(Get-FixtureClients)
+        if ($first.HasExited -or $current.Count -ne 1 -or $current[0].ProcessId -ne $first.Id -or
+            @(Get-Content $exits).Count -ne $exitCount -or (Read-FixtureState).run -ne $previous) {
+            throw 'Input protection failed'
+        }
+        [pscustomobject]@{scenario=$scenario; initial=$first.Id; preserved=$true; automaticExits=0} | ConvertTo-Json -Compress
+        return
+    }
     Wait-ForFixture 'automatic reopen' {
         $steps=@(Get-Content $events -ErrorAction SilentlyContinue | Select-Object -Skip $before)
         if ($steps.Where({$_ -notin 'waiting','checking','repaired'}).Count) { throw "Unexpected lifecycle: $steps" }
         return $steps -contains 'repaired'
-    } 65
+    } 105
     if (!$first.HasExited) { throw 'Original test instance still alive' }
     $next=@(Get-FixtureClients)
     if ($next.Count -ne 1 -or $next[0].ProcessId -eq $first.Id) { throw 'Expected one replacement' }
@@ -140,7 +185,10 @@ function Invoke-Scenario([string]$scenario) {
         $state=Read-FixtureState
         if (!$state.run -or $state.run -eq $previous) { return $false }
         $proof=Join-Path $dir ('.runtime\'+$state.run)
-        if (Test-Path ($proof+'.probe-failed')) { throw 'DOM probe failed' }
+        if (Test-Path ($proof+'.probe-failed')) {
+            $reason=[IO.File]::ReadAllText($proof+'.probe-failed')
+            throw "DOM probe failed: $reason, phase=$($state.phase), counts=$($state.summary.counts | ConvertTo-Json -Compress)"
+        }
         return $state.phase -eq 'connected' -and $state.summary.counts.bound -eq 1 -and (Test-Path ($proof+'.mounted'))
     } 30
     $status=& powershell.exe -NoProfile -NonInteractive -File $control -Action Status | ConvertFrom-Json
@@ -150,14 +198,23 @@ function Invoke-Scenario([string]$scenario) {
         throw ('Unexpected mount: '+($status | ConvertTo-Json -Compress))
     }
     $steps=@(Get-Content $events | Select-Object -Skip $before)
-    $closed=@(Get-Content $exits | Select-Object -Skip $exitCount)
-    if (($steps -join ',') -notmatch '^(waiting,)?checking,repaired$' -or $closed.Count -ne 1 -or $closed[0] -ne $initial) {
-        throw 'Expected one automatic repair'
+    $attempts=@(Get-Content $exits | Select-Object -Skip $exitCount | ConvertFrom-Json)
+    $diagnostic=Get-Content -LiteralPath (Join-Path $desktopStateDir 'follow.json') -Raw | ConvertFrom-Json
+    $codes=if ($retry) { '351,0' } else { '0' }
+    $stages=if ($retry) { 'shutdown,closed' } else { 'closed' }
+    if (($steps -join ',') -notmatch '^(waiting,)?checking,repaired$' -or
+        $attempts.Where({$_.client -ne $first.Id}).Count -or ($attempts.code -join ',') -ne $codes -or
+        ($scenario -eq 'slow-start' -and $attempts[0].probeMs -lt 6000) -or
+        ($retry -and $attempts[0].requestMs -lt 30000) -or
+        $diagnostic.result -ne 'repaired' -or ($diagnostic.exits.code -join ',') -ne $codes -or
+        ($diagnostic.exits.stage -join ',') -ne $stages) {
+        throw "Unexpected repair for $scenario, attempts=$($attempts.code -join ','), stages=$($diagnostic.exits.stage -join ',')"
     }
     [pscustomobject]@{scenario=$scenario; initial=$first.Id; replacement=$newId; seconds=[Math]::Round($timer.Elapsed.TotalSeconds,1)
         follow=$steps; release=$release; privatePipe=$status.privatePipe; mount=$status.mount; bound=$status.bound
         context=$status.contextVisible; speed=$status.speedVisible; inline=$true; git=$true; draftIntact=$true
-        packageIdentity=$true; onlyPipeAfterRestart=$true; automaticExits=$closed.Count} | ConvertTo-Json -Compress
+        packageIdentity=$true; onlyPipeAfterRestart=$true; automaticExits=$attempts.Where({$_.code -eq 0}).Count
+        exitCodes=@($attempts.code); requestMs=@($attempts.requestMs); simulatedReadinessMs=$attempts[0].probeMs} | ConvertTo-Json -Compress
 }
 try {
     Invoke-Scenario 'app-first'
@@ -170,6 +227,11 @@ try {
     Start-TestLogin
     Wait-ForFixture 'watcher first' { (Get-PowertoolsFollowStatus).last -eq 'waiting' }
     Invoke-Scenario 'follower-first'
+    foreach ($case in 'slow-start','first-exit-failed','input-active') {
+        Close-Fixture
+        Wait-ForFixture 'host shutdown' { (Read-FixtureState).phase -eq 'client-closed' }
+        Invoke-Scenario $case
+    }
 } catch {
     Write-Host ('Scenario failed at line '+$_.InvocationInfo.ScriptLineNumber+': '+$_.Exception.Message)
     throw

@@ -23,7 +23,7 @@ export async function probe(pipe: DesktopPipe, run: string) {
     const { frameTree } = await pipe.rpc<{ frameTree: { frame: { id: string } } }>('Page.getFrameTree', {}, sessionId);
     const { executionContextId } = await pipe.rpc<{ executionContextId: number }>('Page.createIsolatedWorld',
       { frameId: frameTree.frame.id, worldName: 'PowertoolsLifecycleTest' }, sessionId);
-    async function check(expression: string) {
+    async function check(stage: string, expression: string) {
       for (let i = 0; i < 100; i++) {
         const reply = await pipe.rpc<{ result: { value: boolean }; exceptionDetails?: unknown }>('Runtime.evaluate',
           { expression, contextId: executionContextId, returnByValue: true }, sessionId);
@@ -31,15 +31,23 @@ export async function probe(pipe: DesktopPipe, run: string) {
         if (reply.result.value === true) return;
         await wait(150);
       }
-      throw new Error('Fixture not ready');
+      const diag = await pipe.rpc<{ result: { value?: Record<string,boolean> } }>('Runtime.evaluate', {
+        expression: `typeof fixture !== "undefined" && ({
+          connected:fixture.root.isConnected, host:!!fixture.host(), git:!!fixture.gitHost(),
+          inline:!!fixture.host() && fixture.inline(), native:fixture.nativeIntact(),
+          draft:fixture.editor.textContent==="test draft", visible:fixture.host()?.style.visibility==="visible",
+          unique:fixture.root.querySelectorAll("[data-codex-powertools]").length===1
+        })`, contextId: executionContextId, returnByValue: true,
+      }, sessionId);
+      throw new Error('Fixture timeout ' + stage + ' ' + JSON.stringify(diag.result.value));
     }
-    await check('document.readyState==="complete"');
-    await check('(' + fixture.toString() + ')(' + JSON.stringify(threadA) + ')');
+    await check('document', 'document.readyState==="complete"');
+    await check('composer', '(' + fixture.toString() + ')(' + JSON.stringify(threadA) + ')');
     const mounted = '!!fixture.host() && !!fixture.gitHost() && fixture.inline() && fixture.nativeIntact() && ' +
       'fixture.editor.textContent==="test draft" && fixture.root.querySelectorAll("[data-codex-powertools]").length===1';
-    await check(mounted);
+    await check('mount', mounted);
     await wait(2000);
-    await check(mounted);
+    await check('stable', mounted);
     await writeFile(join(project, '.runtime', run + '.mounted'), 'inline+git+draft');
   } finally {
     await pipe.rpc('Target.detachFromTarget', { sessionId });
@@ -53,7 +61,10 @@ async function prepare(dir: string) {
   }
   await writeFile(join(dir, 'package.json'), '{"type":"module"}');
   await mkdir(join(dir, 'profile'));
-  const session = await makeSession(join(dir, 'empty-home'), threadA, 'Alpha');
+  // The Store app can create its own SQLite index in CODEX_HOME. Keep the
+  // worker's synthetic rollouts separate from that empty native index.
+  await mkdir(join(dir, 'empty-home'));
+  const session = await makeSession(join(dir, 'fixture-home'), threadA, 'Alpha');
   await mkdir(session.cwd);
   await appendFile(session.file, exampleRows().map(row => JSON.stringify(row)).join('\n') + '\n');
   const builds = releases(dir);
@@ -68,13 +79,14 @@ async function prepare(dir: string) {
     "const dir = await realpath(project);",
     "assert.match(relative(await realpath(tmpdir()), dir), /^codex-powertools-pipe-test-[a-f0-9]{32}$/);",
     "({ pipe } = await openDesktop(exe, dir, process.argv[3]));",
-    "void probe(pipe, io.run).catch(() => writeFile(join(dir, '.runtime', io.run + '.probe-failed'), 'failed'));",
+    "void probe(pipe, io.run).catch(e => writeFile(join(dir, '.runtime', io.run + '.probe-failed'), " +
+      "e.message?.startsWith('Fixture timeout ') ? e.message : 'probe line ' + (e.stack?.match(/lifecycle\\.ts:(\\d+)/)?.[1] ?? '?')));",
   ].join('\n');
   const imports = "import assert from 'node:assert/strict'; import { realpath } from 'node:fs/promises'; " +
     "import { tmpdir } from 'node:os'; import { relative } from 'node:path'; import { probe } from '../tests/desktop/lifecycle.ts';\n";
   assert.equal(source.split('await runHost(pipe, io);').length, 2);
   await writeFile(path, imports + source.replace(entry, test)
-    .replace('await runHost(pipe, io);', "await runHost(pipe, io, dir, join(dir, 'empty-home'));"));
+    .replace('await runHost(pipe, io);', "await runHost(pipe, io, dir, join(dir, 'fixture-home'));"));
   console.log(hash.slice(0, 10));
 }
 

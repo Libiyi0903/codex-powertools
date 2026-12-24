@@ -48,11 +48,32 @@ function Get-PowertoolsRepairSnapshot {
 }
 function Test-PowertoolsRepairReady { return !$case.badBuild }
 function Test-PowertoolsFollowEnabled { return !$case.removed }
+function Test-PowertoolsDesktopReady($sample) {
+    if ($sample.identity -ne 'A') { throw 'Probed a replacement' }
+    $script:probes++
+    return $script:probes -gt [int]$case.slow -and !($case.lostReady -and $script:closed)
+}
+function Get-PowertoolsLastInputTick {
+    $script:reads++
+    if ($case.noInputInfo) { return -1 }
+    if ($case.input -and $script:closed) { return 11 }
+    if ($case.earlyInput -and $script:reads -gt 1) { return 11 }
+    if ($case.lateInput -and $script:delays -ge 2) { return 11 }
+    return 10
+}
 function Confirm-PowertoolsRepair { throw 'Unexpected confirmation' }
 function Set-PowertoolsFollowResult($Result) { if ($Result -ne 'checking') { throw 'Unexpected progress' } }
 function Request-PowertoolsDesktopExit($sample) {
     if ($sample.identity -ne 'A') { throw 'Wrong process' }
+    if ($case.slow -and $script:probes -le $case.slow) { throw 'Exit requested before startup completed' }
     $script:closed++
+    if ($case.failure -and ($script:closed -eq 1 -or $case.permanent)) {
+        $sample.exit=@{stage='shutdown';code=$case.failure}
+        if ($case.exitStage) { $sample.exit.stage=$case.exitStage }
+        if ($case.expired) { $script:birth=[DateTime]::UtcNow.AddSeconds(-62).ToFileTimeUtc() }
+        return $false
+    }
+    $sample.exit=@{stage='closed';code=0}
     return !$case.refuse
 }
 function Get-PowertoolsStatus {
@@ -69,11 +90,31 @@ $signal=New-Object PSObject
 $signal | Add-Member -MemberType ScriptMethod -Name WaitOne -Value {
     param([int]$timeout)
     if ($timeout -eq 1800) { return [bool]$case.cancel }
-    if ($timeout -eq 2500) { $script:delays++; return [bool]$case.cancel }
+    if ($timeout -eq 500) { $script:delays++; return [bool]$case.cancel }
+    if ($timeout -eq 1000) { return [bool]$case.stopRetry }
     if ($timeout -ne 0) { throw 'Unexpected delay' }
     return [bool]$case.lateCancel
 }
 $cases=@(
+    @{ list='U'; expected='repaired'; failure=351; delay=2; close=2; open=1 },
+    @{ list='U'; expected='repaired'; slow=12; delay=13; close=1; open=1 },
+    @{ list='U'; expected='window-timeout'; slow=99; delay=40 },
+    @{ list='N'; expected='repaired'; failure=351; delay=2; close=2; open=1; tag=$tag },
+    @{ list='A'; expected='not-closed'; failure=351; permanent=$true; delay=2; close=2 },
+    @{ list='A'; expected='input-active'; failure=351; input=$true; delay=1; close=1 },
+    @{ list='A'; expected='input-active'; failure=351; lateInput=$true; delay=2; close=1 },
+    @{ list='U'; expected='input-active'; slow=9; earlyInput=$true; visible=1; delay=10 },
+    @{ list='A'; expected='repaired'; failure=351; age=65; delay=2; close=2; open=1 },
+    @{ list='A'; expected='not-closed'; failure=351; noInputInfo=$true; delay=1; close=1 },
+    @{ list='A'; expected='not-closed'; failure=5; delay=1; close=1 },
+    @{ list='A'; expected='not-closed'; failure=351; exitStage='register'; delay=1; close=1 },
+    @{ list='A'; expected='stopped'; failure=351; stopRetry=$true; delay=1; close=1 },
+    @{ list='A,A,A,B'; expected='changed'; failure=351; delay=1; close=1 },
+    @{ list='N,N,N,M'; expected='changed'; failure=351; delay=1; close=1 },
+    @{ list='A,A,A,connected'; expected='changed'; failure=351; delay=1; close=1 },
+    @{ list='U,U,U,A'; expected='changed'; failure=351; delay=1; close=1 },
+    @{ list='A'; expected='changed'; failure=351; expired=$true; visible=1; delay=1; close=1 },
+    @{ list='A'; expected='window-timeout'; failure=351; lostReady=$true; delay=41; close=1 },
     @{ list='U'; expected='repaired'; delay=1; close=1; open=1 },
     @{ list='starting,U'; expected='repaired'; delay=1; close=1; open=1 },
     @{ list='U'; expected='existing'; existing=$true },
@@ -128,7 +169,7 @@ $cases=@(
 )
 foreach ($case in $cases) {
     $script:steps=@($case.list -split ',')
-    $script:closed=$script:opened=$script:delays=0
+    $script:closed=$script:opened=$script:delays=$script:probes=$script:reads=0
     $script:launched=$false
     $script:forwarded=''
     $script:birth=[DateTime]::UtcNow.AddSeconds(-[int]$case.age-1).ToFileTimeUtc()
@@ -136,7 +177,8 @@ foreach ($case in $cases) {
     $result=Invoke-PowertoolsAutomaticRepair $script:birth $notBefore $signal
     if ($result -ne $case.expected -or $script:forwarded -cne [string]$case.tag -or $script:closed -ne [int]$case.close -or
         $script:opened -ne [int]$case.open -or $script:delays -ne [int]$case.delay) {
-        throw ('Unexpected automatic repair '+$case.list+' expected '+$case.expected+' got '+$result)
+        throw ('Unexpected automatic repair '+$case.list+' expected '+$case.expected+' got '+$result+
+            ' delays='+$script:delays+' closes='+$script:closed+' opens='+$script:opened)
     }
 }
 # Simulate two consecutive cold starts, their managed replacements, a refused
