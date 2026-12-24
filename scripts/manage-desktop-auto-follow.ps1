@@ -12,19 +12,23 @@ function Get-PowertoolsLoginSpec {
         legacyArguments=($command -f (Join-Path $PSScriptRoot $legacy.loginScript))
         directory=(Split-Path -Parent $PSScriptRoot)
         description='Codex Powertools · 跟随 ChatGPT 启动，缺少连接时自动重开一次'
+        portableDescription='Codex Powertools - Follow ChatGPT at startup and reopen once if disconnected'
     }
 }
 
-function Get-PowertoolsLoginKind($spec) {
+function Get-PowertoolsLoginKind($spec,[switch]$VerifyNew) {
     if (!(Test-Path -LiteralPath $spec.file)) { return 'absent' }
     $info=Get-Item -LiteralPath $spec.file -Force
     if ($info.PSIsContainer -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return 'conflict' }
     $shell=New-Object -ComObject WScript.Shell
     $link=$shell.CreateShortcut($spec.file)
-    if ($link.TargetPath -ne $spec.target -or $link.WorkingDirectory -ne $spec.directory -or
-        $link.Description -cne $spec.description) { return 'conflict' }
-    if ($link.Arguments -ceq $spec.arguments) { return 'ours' }
-    if ($link.Arguments -ceq $spec.legacyArguments) { return 'legacy' }
+    $mismatch=if ($link.TargetPath -ne $spec.target) { 'TargetPath' }
+        elseif ($link.WorkingDirectory -ne $spec.directory) { 'WorkingDirectory' }
+        elseif ($link.Description -cne $spec.description -and $link.Description -cne $spec.portableDescription) { 'Description' }
+        elseif ($link.Arguments -ceq $spec.arguments) { return 'ours' }
+        elseif ($link.Arguments -ceq $spec.legacyArguments) { return 'legacy' }
+        else { 'Arguments' }
+    if ($VerifyNew) { throw ('新快捷方式校验失败。字段 '+$mismatch) }
     return 'conflict'
 }
 
@@ -53,7 +57,13 @@ function Add-PowertoolsLoginLink($spec) {
         $link.Description=$spec.description
         $link.WindowStyle=7
         $link.Save()
-        if ((Get-PowertoolsLoginKind $temp) -ne 'ours') { throw '新快捷方式校验失败。' }
+        # WScript.Shell may use the system ANSI code page. Only retry our
+        # new temporary link. Never accept a lossy description as proof of ownership.
+        if ($shell.CreateShortcut($temp.file).Description -cne $spec.description) {
+            $link.Description=$spec.portableDescription
+            $link.Save()
+        }
+        if ((Get-PowertoolsLoginKind $temp -VerifyNew) -ne 'ours') { throw '新快捷方式校验失败。' }
         [IO.File]::Move($temp.file,$spec.file)
     } finally {
         if (Test-Path -LiteralPath $temp.file -PathType Leaf) { Remove-Item -LiteralPath $temp.file -Force }

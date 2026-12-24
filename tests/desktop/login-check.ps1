@@ -17,6 +17,10 @@ try {
     }
     $shell=New-Object -ComObject WScript.Shell
     $link=$shell.CreateShortcut($spec.file)
+    $savedDescription=$link.Description
+    if ($savedDescription -cne $spec.description -and $savedDescription -cne $spec.portableDescription) {
+        throw 'Unexpected shortcut description'
+    }
     $root=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
     if ($link.Arguments -notlike '*\control-desktop-plugin.ps1" -Action Follow' -or $link.TargetPath -ne $spec.target -or
         $link.WorkingDirectory -ne $root) { throw 'Unexpected link target' }
@@ -38,11 +42,21 @@ try {
     try { Add-PowertoolsLoginLink $spec } catch { $guarded++ }
     try { Remove-PowertoolsLoginLink $spec } catch { $guarded++ }
     if ($guarded -ne 2 -or (Get-PowertoolsLoginKind $spec) -ne 'conflict') { throw 'Collision protection failed' }
-    $link.Description=$spec.description
+    $link.Description=$savedDescription
     $link.Save()
     if ((Remove-PowertoolsLoginLink $spec) -ne 'removed' -or
         (Remove-PowertoolsLoginLink $spec) -ne 'unchanged' -or @(Get-ChildItem $temp -Force).Count) { throw 'Remove failed' }
-    Write-Output 'passed=install,readback,duplicate,migrate,repeat-migrate,remove,reinstall,protect-write,protect-remove,legacy-remove,repeat-remove'
+    # WSH can lose characters outside the system code page. A Unicode-capable
+    # installation may preserve the input, otherwise require our exact fallback.
+    $probe=$spec.Clone()
+    $probe.description='Codex Powertools '+[char]::ConvertFromUtf32(128640)
+    if ((Add-PowertoolsLoginLink $probe) -ne 'installed') { throw 'Unicode install failed' }
+    $actual=$shell.CreateShortcut($probe.file).Description
+    if ($actual -cne $probe.description -and $actual -cne $probe.portableDescription) { throw 'Lossy description accepted' }
+    if ((Get-PowertoolsLoginKind $probe) -ne 'ours' -or (Remove-PowertoolsLoginLink $probe) -ne 'removed') {
+        throw 'Unicode readback failed'
+    }
+    Write-Output 'passed=install,readback,duplicate,migrate,repeat-migrate,remove,reinstall,protect-write,protect-remove,legacy-remove,repeat-remove,unicode'
 } finally {
     $target=(Resolve-Path -LiteralPath $temp).ProviderPath
     if ($target -eq $temp -and (Split-Path -Parent $target) -eq $parent.TrimEnd('\') -and
