@@ -107,15 +107,12 @@ try {
   };
   const later = notice.getByRole('button',{name:'稍后'});
   const review = notice.getByRole('button',{name:'现在更新'});
-  const checkCorner = async (avoidComposer = false) => {
-    await page.waitForFunction(avoid => {
+  const checkCorner = async () => {
+    await page.waitForFunction(() => {
       const card = document.querySelector('[data-codex-powertools-update]')?.getBoundingClientRect();
-      const pane = document.querySelector('[data-app-shell-focus-area=main],main').getBoundingClientRect();
-      const editor = document.querySelector('[data-codex-composer-root]').getBoundingClientRect();
-      const bottom = avoid ? editor.top - 12 : Math.min(innerHeight, pane.bottom) - 16;
-      return card && Math.abs(card.bottom - bottom) <= 1 && Math.abs(card.right - pane.right + 16) <= 1 &&
-        card.left >= pane.left + 15 && card.top > pane.top;
-    }, avoidComposer);
+      return card && Math.abs(innerHeight - card.bottom - 18) <= 1 && Math.abs(innerWidth - card.right - 18) <= 1 &&
+        card.left >= 17 && card.top >= 17;
+    });
     assert.equal(await notice.isVisible(),true);
     assert.equal(await notice.locator('section').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
   };
@@ -127,18 +124,18 @@ try {
   assert.match(await notice.locator('section').innerText(),/正式版 v1\.2\.1.*暂停源码热更新/s);
   await later.evaluate(el=>el.click());
   assert.equal(await notice.isVisible(),true);
-  await checkCorner(true);
+  await checkCorner();
   await shot('update-notice');
   const cornerShot = async name => {
     const {width,height} = page.viewportSize();
     await page.screenshot({path: join(output, name+'.png'),clip:{x:width-388,y:height-328,width:388,height:328}});
   };
   await cornerShot('notice-light');
-  // Reflow on a taller draft, an open right panel and narrow windows,
-  // without sending another offer or reading any draft contents.
+  // Like the reference client, stay at the window corner through changes
+  // in draft height, Git toolbar visibility, split position and window size.
   const editor = page.locator('#editor');
   await editor.evaluate(el=>el.style.minHeight='118px');
-  await checkCorner(true);
+  await checkCorner();
   await editor.evaluate(el=>el.style.minHeight='');
   await page.locator('main').evaluate(main=>{
     const git = document.createElement('div');
@@ -149,18 +146,17 @@ try {
   });
   await announce('1.2.1');
   const gitStrip = page.locator('main > [data-codex-powertools-git]');
-  const cardBounds = await notice.boundingBox();
-  assert.ok(cardBounds.y+cardBounds.height <= (await gitStrip.boundingBox()).y-11);
+  await checkCorner();
   await gitStrip.evaluate(el=>el.remove());
   await page.locator('main').evaluate(el=>el.style.marginRight='350px');
-  await checkCorner(true);
+  await checkCorner();
   await page.locator('main').evaluate(el=>el.style.marginRight='');
   await page.setViewportSize({width:1920,height:900});
   await checkCorner();
   await shot('update-notice-wide');
   await page.setViewportSize({width:505,height:800});
   await page.evaluate(()=>document.documentElement.classList.add('dark'));
-  await checkCorner(true);
+  await checkCorner();
   await page.waitForFunction(()=>document.querySelector('[data-codex-powertools-update]').hasAttribute('data-dark'));
   await shot('update-notice-dark');
   await cornerShot('notice-dark');
@@ -179,7 +175,7 @@ try {
     document.documentElement.classList.remove('dark');
   });
   await page.setViewportSize({width:1280,height:960});
-  await checkCorner(true);
+  await checkCorner();
   await later.click();
   assert.equal(await focused(nav),true);
   assert.equal(await notice.count(),0);

@@ -343,26 +343,14 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
   // takes focus from the editor, and it cannot initiate a download.
   let card: HTMLElement | undefined;
   let shown = '', handled = '';
-  const noticeTargets = new Set<HTMLElement>();
-  const noticeResize = new ResizeObserver(() => {
-    if (card && !stopped) layoutNotice();
-  });
   function removeNotice() {
-    if (!card) return;
-    noticeResize.disconnect();
-    noticeTargets.clear();
     card?.remove();
     card = undefined;
     shown = '';
   }
-  function layoutNotice() {
+  function syncNoticeTheme() {
     const pane = active ?? mainPane();
     if (!card || !pane || !card.isConnected || !button.isConnected) return removeNotice();
-    const bounds = pane.getBoundingClientRect();
-    const right = Math.min(innerWidth, bounds.right) - 16;
-    const width = Math.min(332, right - Math.max(0, bounds.left) - 16);
-    const left = right - width;
-    let bottom = Math.min(innerHeight, bounds.bottom) - 16;
     const { css, dark, backing } = paneTheme(pane);
     card.toggleAttribute('data-dark', dark);
     card.style.fontFamily = getComputedStyle(button).fontFamily;
@@ -375,30 +363,6 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
       '--color-background-secondary-ghost-hover', '--radius-button-action', '--radius-2xl', '--text-sm', '--text-base']) {
       card.style.setProperty(name, css.getPropertyValue(name).trim());
     }
-    card.style.width = Math.max(0, width) + 'px';
-    const height = card.offsetHeight;
-    // The dashboard covers the editor. In chat, keep the bottom corner
-    // whenever it fits beside the composer, otherwise move just above it.
-    const obstacles = active ? [] : [...pane.querySelectorAll<HTMLElement>(
-      '[data-codex-composer-root],[data-codex-powertools-git]')].filter(el => !el.closest(rightArea));
-    const targets = [pane, card, ...obstacles];
-    for (const el of noticeTargets) if (!targets.includes(el)) {
-      noticeResize.unobserve(el);
-      noticeTargets.delete(el);
-    }
-    for (const el of targets) if (!noticeTargets.has(el)) {
-      noticeTargets.add(el);
-      noticeResize.observe(el);
-    }
-    const boxes = obstacles.filter(el => visible(el)).map(el => el.getBoundingClientRect());
-    for (const rect of boxes.sort((a, b) => b.bottom - a.bottom)) {
-      if (rect.left < right + 12 && rect.right > left - 12 && rect.top < bottom + 12 && rect.bottom > bottom - height - 12) {
-        bottom = Math.min(bottom, rect.top - 12);
-      }
-    }
-    card.style.right = innerWidth - right + 'px';
-    card.style.bottom = innerHeight - bottom + 'px';
-    card.style.visibility = width >= 210 && bottom - height >= Math.max(0, bounds.top) + 12 ? 'visible' : 'hidden';
   }
   function notice(item: UpdateNotice | null, review: (version: string) => void, later: (version: string) => void) {
     if (!item || stopped || !button.isConnected || !document.hasFocus() || nativePopupOpen()) return removeNotice();
@@ -409,7 +373,9 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
       card = document.createElement('div');
       shown = key;
       card.dataset.codexPowertoolsUpdate = '';
-      card.style.cssText = 'position:fixed;z-index:39;isolation:isolate;-webkit-app-region:no-drag;visibility:hidden';
+      // Use the client viewport as the anchor even with a split panel open.
+      card.style.cssText = 'position:fixed;right:18px;bottom:18px;width:min(332px,calc(100vw - 36px));' +
+        'max-height:calc(100vh - 36px);overflow:auto;z-index:39;isolation:isolate;-webkit-app-region:no-drag';
       const content = card.attachShadow({ mode: 'closed' });
       const style = document.createElement('style');
       style.textContent = `
@@ -461,7 +427,7 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
       content.append(style, box);
       document.body.append(card);
     }
-    layoutNotice();
+    syncNoticeTheme();
   }
   button.addEventListener('mousedown', e => e.preventDefault(), { signal });
   button.addEventListener('click', toggle, { signal });
@@ -542,7 +508,7 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
       align(match.more);
       if (match.row.nextElementSibling !== button) match.row.after(button);
     }
-    if (card) layoutNotice();
+    if (card) syncNoticeTheme();
     if (!active) return;
     // A missing/zero-width anchor during layout is not a close request.
     // Keep the same shadow tree, scroll position, tab and request serial.
