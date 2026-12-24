@@ -5,7 +5,7 @@ import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { tempdir } from '../fixtures/metrics-fixtures.ts';
-import { makeRepo } from '../fixtures/git-fixtures.ts';
+import { gitAt, makeRepo } from '../fixtures/git-fixtures.ts';
 import { createAssistant } from '../../scripts/desktop-plugin-runtime.ts';
 import { desktopReady } from '../../scripts/desktop-plugin-host.ts';
 import { project, releases } from '../../scripts/local-release-store.ts';
@@ -71,6 +71,103 @@ test('offline, empty channel, later and noninteractive CLI never download or cha
   }
   assert(!existsSync(stateFile(root)));
   assert(!calls.some(url=>url.endsWith('.zip')));
+});
+
+test('source at or beyond the release stays current without losing an explicit package switch',async t=>{
+  const root=await tempdir(t);
+  const git=await makeRepo(root);
+  git('switch','-c','biyi');
+  await writeFile(join(root,'package.json'),'{"version":"0.5.0"}');
+  const pkg=await buildPackage(project,'0.5.2',git('rev-parse','HEAD'));
+  const {get,calls}=remote(pkg.manifest,pkg.archive);
+  const desktop=new UpdateCenter(root,get,{});
+  await desktop.pulse();
+  const initial=desktop.view();
+  assert.equal(initial.phase,'current');
+  assert.equal(initial.activeVersion,'0.5.0');
+  assert.equal(initial.available,undefined);
+  assert.equal(initial.sourcePackage?.version,'0.5.2');
+  assert.match(initial.message!,/本地源码已包含.*0\.5\.2/);
+  git('commit','--allow-empty','-m','new local work');
+  await writeFile(join(root,'base.txt'),'uncommitted work');
+  const cached=new UpdateCenter(root,get);
+  await cached.check('auto');
+  assert.equal(cached.view().cached,true);
+  assert.equal(cached.view().phase,'current');
+  assert.equal(await hint(root,get),'');
+  assert.equal(calls.length,1,'no download or second lookup');
+  const lines:string[]=[];
+  t.mock.method(console,'log',(value:string)=>lines.push(value));
+  assert.equal(await updateCommand(root,['--check','--json'],get),0);
+  const result=JSON.parse(lines[0]!);
+  assert.equal(result.state,'current');
+  assert.equal(result.data.available,undefined);
+  assert.equal(result.data.sourcePackage.version,'0.5.2');
+  assert.equal(result.data.sourcePackage.token,undefined);
+  if(!process.stdin.isTTY||!process.stdout.isTTY){
+    assert.equal(await updateCommand(root,[],get),0);
+    assert.match(lines.at(-1)!,/未更改/);
+  }
+  assert.equal(calls.some(url=>url.endsWith(asset)),false);
+  await desktop.check();
+  assert.equal(desktop.view().available,undefined);
+  await assert.rejects(desktop.confirm(initial.sourcePackage!.token));
+  await desktop.confirm(desktop.view().sourcePackage!.token);
+  assert.equal(readState(root).active,'0.5.2');
+  assert.equal(calls.filter(url=>url.endsWith(asset)).length,1);
+  assert.equal(await readFile(join(root,'base.txt'),'utf8'),'uncommitted work');
+  pkg.manifest.version='0.5.3';
+  await desktop.check();
+  assert.equal(desktop.view().available?.version,'0.5.3','package mode still uses its installed version');
+});
+
+test('matching source and release versions keep the manual download until the package is installed',async t=>{
+  const root=await tempdir(t);
+  const git=await makeRepo(root);
+  git('switch','-c','biyi');
+  await writeFile(join(root,'package.json'),'{"version":"0.5.2"}');
+  const pkg=await buildPackage(project,'0.5.2',git('rev-parse','HEAD'));
+  const {get,calls}=remote(pkg.manifest,pkg.archive);
+  const center=new UpdateCenter(root,get,{});
+  await center.pulse();
+  assert.equal(center.view().phase,'current');
+  assert.equal(center.view().available,undefined);
+  assert.equal(center.view().sourcePackage?.version,'0.5.2');
+  assert.equal(await hint(root,get),'');
+  assert.equal(calls.length,1);
+  await locked(root,async s=>{
+    s.packages['0.5.2']={info:pkg.manifest,files:{'scripts/codex-pt.ts':'sha'}};
+  });
+  await center.check('auto');
+  assert.equal(center.view().phase,'current');
+  assert.equal(center.view().sourcePackage,undefined);
+  assert.equal(center.view().alternate?.version,'0.5.2');
+  assert.equal(calls.length,1);
+});
+
+test('check inclusion against the current worktree on cache hits, never an unrelated ref or missing commit',async t=>{
+  const root=await tempdir(t), linked=join(root,'linked');
+  const git=await makeRepo(root,linked);
+  git('commit','--allow-empty','-m','new release');
+  const pkg=await buildPackage(project,'0.5.2-beta.5',git('rev-parse','HEAD'));
+  const {get,calls}=remote(pkg.manifest,pkg.archive);
+  const center=new UpdateCenter(linked,get);
+  await center.channel('dev');
+  await center.check();
+  assert.equal(center.view().available?.version,pkg.manifest.version);
+  assert.match(await hint(linked,get),/测试版 v0\.5\.2-beta\.5/);
+  gitAt(linked,'merge','--ff-only','main');
+  const before=calls.length;
+  await center.check('auto');
+  assert.equal(center.view().cached,true);
+  assert.equal(center.view().available,undefined);
+  assert.equal(await hint(linked,get),'');
+  assert.equal(calls.length,before);
+  pkg.manifest.commit='f'.repeat(40);
+  await center.check();
+  assert.equal(center.view().phase,'ready');
+  assert.equal(center.view().sourcePackage,undefined);
+  assert.equal(calls.some(url=>url.endsWith(asset)),false);
 });
 
 test('stable ignores Beta and dev selects a newer stable fix over an older Beta',async ()=>{

@@ -313,6 +313,18 @@ try {
   assert.equal(await panel.locator('.controls > button').count(),0);
   assert.equal(await refresh.count(),0);
   assert.equal(await button('检查更新').count(),1);
+  const included={ ...local,phase:'current',sourcePackage:{...offer,channel:'main',version:'1.2.1'},
+    message:'本地源码已包含正式版 v1.2.1 的提交。' };
+  await present(included);
+  assert.equal(await button('现在更新').count(),0);
+  assert.equal(await button('稍后').count(),0);
+  assert.match(await pane.innerText(),/本地源码已包含正式版 v1\.2\.1/);
+  await button('下载并切换到正式版 v1.2.1').click();
+  assert.match(await confirm.innerText(),/下载 2\.50 MB.*暂停 biyi/s);
+  await action(undefined);
+  await button('确认下载并更新').click();
+  await action('pt:confirm:'+offer.token);
+  await present(local);
   const detect=button('检测空闲');
   const diagnostic={...local,activityCheck:{state:'ready'}};
   const at=Date.parse('2026-12-21T10:12:03+08:00');

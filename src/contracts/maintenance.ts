@@ -43,6 +43,8 @@ export type MaintenanceView = {
   deferred?: boolean;
   message?: string;
   available?: Choice;
+  /** Already in local history. Only an explicit switch may download this package. */
+  sourcePackage?: Choice;
   alternate?: Choice;
   components: string[];
 };

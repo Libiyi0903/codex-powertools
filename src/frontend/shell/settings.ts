@@ -288,6 +288,12 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
         switcher.disabled=busy||!!data.alternateBlocked;
         actions.push(switcher);
       }
+      const pkg=source&&data.phase==='current'&&data.sourcePackage;
+      if(pkg){
+        const download=button('下载并切换到'+version(pkg),'border',()=>askInstall(pkg,true,download));
+        download.disabled=!!data.manualInstallBlocked;
+        actions.push(download);
+      }
       const origin=row(title,current,...actions);
       if(alt&&data.alternateBlocked)origin.querySelector('.pt-copy')!.append(el('p','pt-error',data.alternateBlocked));
       sections.push(header('系统与维护',

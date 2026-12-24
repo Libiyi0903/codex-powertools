@@ -59,7 +59,7 @@ export class UpdateCenter {
   readonly #localDeferrals=new Map<Channel,{version:string;until:number;unsaved:boolean}>();
   readonly #stop=new AbortController();
   readonly #actions=new Set<Promise<void>>();
-  #known?:{epoch:number;manifest:Manifest;token:string};
+  #known?:{epoch:number;manifest:Manifest;token:string;included:boolean};
   #other?:{epoch:number;target:string;token:string};
   #flight?:Promise<void>;
   #installing=false;
@@ -112,6 +112,7 @@ export class UpdateCenter {
       alt=version==='source'?{version:'biyi',token,notes:'核对本地工作树，恢复先前的源码监听偏好。'}:
         choice(s.packages[version]!.info,token);
     }
+    const offer=this.#known && choice(this.#known.manifest,this.#known.token);
     const manualInstallBlocked=this.#known && this.blocked(this.#known.manifest);
     const later=this.#localDeferrals.get(s.channel);
     const warning=later?.unsaved && later.until>Date.now() && later.version===this.#known?.manifest.version ?
@@ -134,7 +135,8 @@ export class UpdateCenter {
       cached:this.#cached,retryAt:this.#retryAt,deferred:this.#laterUntil>Date.now(),
       message:s.pending?'等待桌面连接验证，当前版本保持运行。':
         s.failure && feedback?s.failure+' '+feedback:s.failure??feedback,
-      available:this.#known?choice(this.#known.manifest,this.#known.token):undefined,
+      available:this.#known?.included?undefined:offer,
+      sourcePackage:this.#known?.included?offer:undefined,
     };
   }
   blocked(m:Manifest) {
@@ -252,6 +254,15 @@ export class UpdateCenter {
       try{
         const result=await lookup(this.root,initial.channel,get,mode,this.desktop?.options.clientVersion,controller.signal);
         const m=result.manifest;
+        const baseline=initial.source==='source'?(initial.installed??this.#base):initial.activeVersion;
+        const newer=!!m && compareVersions(m.version,baseline)>0;
+        // Only the public manifest is cached. HEAD may have moved since the
+        // last check. Missing Git or incomplete history must not hide updates.
+        // A matching source baseline does not imply the ZIP is installed.
+        const included=!!m && initial.source==='source' && initial.local &&
+          (newer || (!initial.installed && m.version===this.#base)) &&
+          await import('../../adapters/git/git-command.ts')
+            .then(git=>git.containsCommit(this.root,m.commit,controller.signal)).catch(()=>false);
         const s=readState(this.root);
         if(s.epoch!==epoch||controller.signal.aborted)return;
         this.#checkedAt=result.checkedAt;
@@ -261,13 +272,16 @@ export class UpdateCenter {
         const local=m&&s.packages[m.version];
         if(m&&local&&identify(local.info)!==identify(m))
           throw new UpdateError('manifest','发行包 v'+m.version+' 的清单与本机已安装的同版本内容不一致，已停止更新。');
-        const baseline=s.active==='source'?(newest(s,'dev')??this.#base):s.active;
-        if(m&&compareVersions(m.version,baseline)>0) {
-          this.#known={manifest:m,epoch,token:randomUUID()};
-          const localLater=this.#localDeferrals.get(s.channel);
-          this.#laterUntil=Math.max(deferred(this.root,s.channel,m.version),
-            localLater?.version===m.version?localLater.until:0);
-          this.#phase='ready';
+        if(m && (newer || included)) {
+          this.#known={manifest:m,epoch,token:randomUUID(),included};
+          if(included) {
+            this.#message='本地源码已包含'+(m.channel==='dev'?'测试版':'正式版')+' v'+m.version+' 的提交。';
+          } else {
+            const localLater=this.#localDeferrals.get(s.channel);
+            this.#laterUntil=Math.max(deferred(this.root,s.channel,m.version),
+              localLater?.version===m.version?localLater.until:0);
+            this.#phase='ready';
+          }
         } else if(!m)this.#message='此渠道尚无可用的 Windows 发行包。';
         else if(compareVersions(m.version,baseline)<0)this.#message='已安装的版本较高。切换渠道不会自动降级。';
         else this.#message='已是此渠道的最新版本。';

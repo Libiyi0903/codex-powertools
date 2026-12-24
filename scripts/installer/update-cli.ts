@@ -50,7 +50,7 @@ export async function updateCommand(root:string,args:string[],get?:Transport) {
   if(v.phase==='pending'||option==='--status')return 0;
   const switchOnly=option==='--switch';
   if(switchOnly&&(value==='local')===(v.source==='source'))return 0;
-  const item=switchOnly?v.alternate:v.available;
+  const item=switchOnly?v.alternate:v.available??(!option?v.sourcePackage:undefined);
   if(!item){
     if(switchOnly){console.error('目标来源不可用，请先核对 biyi 工作树或安装发行包。');return 3;}
     return 0;

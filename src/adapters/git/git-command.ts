@@ -137,6 +137,15 @@ export async function branchLabel(repo: Repository, signal?: AbortSignal) {
 const reserved = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'AUTO_MERGE', 'rebase-merge',
   'rebase-apply', 'sequencer', 'BISECT_START', 'BISECT_LOG', 'index.lock', 'HEAD.lock', 'REBASE_HEAD'];
 const objectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+
+// A release on another local branch or tag need not be in this checkout.
+// Use only local history, including in partial clones and linked worktrees.
+export async function containsCommit(root: string, commit: string, signal?: AbortSignal) {
+  if (!objectId.test(commit) || !existsSync(join(root, '.git'))) return false;
+  await run(root, ['--no-replace-objects', 'merge-base', '--is-ancestor', commit, 'HEAD'], false, signal);
+  return true;
+}
+
 const safeName = (name: string) => !!name && !/^[-]|^HEAD$|^@$|@\{|[\x00-\x20\x7f\u202a-\u202e\u2066-\u2069]/i.test(name);
 
 async function occupied(repo: Repository, signal?: AbortSignal) {
