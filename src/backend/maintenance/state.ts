@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, lstatSync } from 'node:fs';
+import { existsSync, readFileSync, lstatSync, renameSync } from 'node:fs';
 import { mkdir, writeFile, rename, readFile, unlink, rm, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -10,7 +10,7 @@ import { compareVersions, identify, isVersion, validateManifest, type Manifest }
 import { verifyFiles, unpack, inventory, extractFresh } from './archive.ts';
 
 export type Installed = { info: Manifest; files: Record<string,string> };
-export type Transition = { id: string; target: string; run: string; until: number; branch?:string };
+export type Transition = { id: string; target: string; run: string; until: number; branch?:string; automatic?:true };
 export type State = {
   epoch: number; channel: Channel; active: string;
   packages: Record<string,Installed>; pending?: Transition;
@@ -41,22 +41,34 @@ export function readState(root: string): State {
   }
   return s;
 }
-export async function atomic(path:string, value:string) {
+export async function atomic(path:string, value:string, beforeRename?:()=>void) {
   await mkdir(join(path,'..'),{recursive:true});
   const tmp=path+'.'+randomUUID()+'.tmp';
   try {
     await writeFile(tmp,value,{flag:'wx',mode:0o600});
-    await rename(tmp,path);
+    // Avoid another asynchronous gap after checking a live desktop worker.
+    if (beforeRename) {
+      beforeRename();
+      renameSync(tmp,path);
+    } else await rename(tmp,path);
   } finally { await unlink(tmp).catch(()=>{}); }
 }
-export async function locked<T>(root:string, work:(s:State)=>Promise<T>) {
+export async function locked<T>(root:string, work:(s:State)=>Promise<T>, beforeRename?:()=>void) {
   const dir=folder(root), lock=join(dir,'install.lock');
   await mkdir(dir,{recursive:true});
   if (!lstatSync(dir).isDirectory()) throw new Error('安装目录无效');
+  let conflicts=0;
   for(let i=0;;i++){
     try { await mkdir(lock); break; }
     catch(error) {
-      if ((error as NodeJS.ErrnoException).code!=='EEXIST') throw error;
+      const code=(error as NodeJS.ErrnoException).code;
+      // On Windows mkdir can race the previous owner's rmdir while the
+      // directory is delete-pending. Always reacquire it before any write.
+      if (process.platform==='win32' && (code==='EPERM'||code==='EACCES') && conflicts<3 && i<40) {
+        await wait(20 * ++conflicts);
+        continue;
+      }
+      if (code!=='EEXIST') throw error;
       // A killed installer leaves a PID. Never steal a lock from a live process.
       if (i===3) {
         try {
@@ -85,7 +97,7 @@ export async function locked<T>(root:string, work:(s:State)=>Promise<T>) {
     const result=await work(state);
     if (JSON.stringify(state)!==original) {
       state.epoch++;
-      await atomic(stateFile(root),JSON.stringify(state));
+      await atomic(stateFile(root),JSON.stringify(state),beforeRename);
     }
     return result;
   } finally {
@@ -174,19 +186,29 @@ export function transitionValid(root:string,t:Transition) {
     const state=readState(root);
     const run=connectedRun(root);
     return state.pending?.id===t.id && state.pending.target===t.target &&
-      state.pending.run===t.run && (!run || run===t.run) &&
+      state.pending.run===t.run && (run===t.run || (!run && !t.automatic)) &&
+      state.pending.automatic===t.automatic && state.pending.branch===t.branch && state.pending.until===t.until &&
       t.until>Date.now() && (t.target!=='source'||!!t.branch&&watchBranch(root)===t.branch);
   }catch{return false;}
 }
-export async function finish(root:string,t:Transition,success:boolean) {
+export async function finish(root:string,t:Transition,success:boolean|'restore-failed'|'cancelled',
+    verifyAuto?:()=>Promise<void>, ready?:()=>boolean) {
   await locked(root,async s=>{
     if(s.pending?.id!==t.id)throw new Error('切换已失效');
-    if(success) {
-      if(!transitionValid(root,t))throw new Error('切换条件已变化');
+    if(success===true) {
+      if(s.pending.automatic){
+        if(!verifyAuto)throw new Error('需复查自动更新条件');
+        await verifyAuto();
+      }
       s.active=t.target;
       delete s.previous;
       delete s.failure;
-    } else s.failure='切换未通过检查，已保留原版本。';
+    } else if (success==='cancelled') delete s.failure;
+    else s.failure=success==='restore-failed'
+      ? '切换未通过检查，原版本的桌面挂载恢复失败。请核实窗口和设置入口。'
+      : '切换未通过检查，已保留原版本。';
     delete s.pending;
-  });
+  },success===true?()=>{
+    if(!transitionValid(root,t) || (ready && !ready()))throw new Error('切换条件已变化');
+  }:undefined);
 }

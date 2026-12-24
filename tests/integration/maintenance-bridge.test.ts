@@ -3,11 +3,15 @@ import { existsSync } from 'node:fs';
 import { copyFile, cp, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { project, releases } from '../../scripts/local-release-store.ts';
 import { folder, readState } from '../../scripts/installer/state.ts';
 import { asset, manifestName, repo } from '../../scripts/installer/feed.ts';
 import { buildPackage } from '../../scripts/release/package.ts';
 import type { MaintenanceView } from '../../src/contracts/maintenance.ts';
+import { UpdateCenter, updaterVersion } from '../../src/backend/maintenance/center.ts';
+import { workerMaintenance } from '../../src/backend/maintenance/bridge.ts';
+import type { ActivitySnapshot } from '../../src/backend/maintenance/idle-update.ts';
 import { gitAt } from '../fixtures/git-fixtures.ts';
 import { tempdir } from '../fixtures/metrics-fixtures.ts';
 
@@ -15,6 +19,85 @@ const legacy: MaintenanceView = {
   source: 'source', activeVersion: '0.5.0', channel: 'main', local: true, eligible: true,
   watching: true, phase: 'error', message: 'old host', density: 'standard', components: ['desktop', 'cli'],
 };
+
+test('a v3 source worker adds only the diagnostic, preserving host actions, offers and network ownership', async t => {
+  const root = await tempdir(t);
+  await mkdir(join(root, '.git'));
+  const entry = pathToFileURL(join(root, '.runtime', 'a'.repeat(64)+'-bbbbbbbb', 'bootstrap', 'desktop-plugin-worker.ts'));
+  const host: MaintenanceView = {
+    ...legacy, updaterVersion: 3, phase: 'ready',
+    preferences: { enabled: true, autoCheckUpdates: true, autoInstallUpdates: false, revision: 0 },
+    available: { version: '0.5.1', notes: 'host offer', token: 'only-host-can-confirm' },
+  };
+  const actions: string[] = [];
+  let probes = 0, closed = 0;
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('No network')).mock;
+  const result = Promise.withResolvers<ActivitySnapshot>();
+  const bridge = workerMaintenance(entry.href, undefined, action => actions.push(action), () => {
+    probes++;
+    return { sample: () => result.promise, close() { closed++; } };
+  });
+  t.after(() => bridge.close());
+  bridge.receive(host);
+  bridge.synced(2);
+  assert.deepEqual(bridge.view(), { ...host, activityCheck: { state: 'ready' } });
+  assert.equal(probes, 0);
+  bridge.dispatch('pt:activity:injected' as 'pt:activity');
+  bridge.dispatch('pt:activity');
+  bridge.dispatch('pt:activity');
+  bridge.receive(host);
+  assert.equal(bridge.view()?.activityCheck?.state, 'checking');
+  assert.equal(probes, 1);
+  result.resolve({ state: 'busy', dot: 'idle', generation: 1 });
+  await new Promise(resolve => setImmediate(resolve));
+  bridge.receive(host);
+  assert.equal(bridge.view()?.activityCheck?.state, 'busy');
+  assert.equal(bridge.view()?.activityCheck?.dot, 'idle');
+  assert.equal(bridge.view()?.available, host.available);
+  assert.equal(closed, 1);
+  bridge.dispatch('pt:check');
+  bridge.dispatch('pt:confirm:only-host-can-confirm');
+  for (const next of [{...host, phase:'pending'}, {...host, phase:'checking'},
+      {...host, preferences:{...host.preferences!, autoCheckUpdates:false}},
+      {...host, preferences:{...host.preferences!, enabled:false}}, {...host, source:'package'}] as const) {
+    bridge.receive(next);
+    bridge.dispatch('pt:activity');
+    assert.equal(bridge.view()?.activityCheck, undefined);
+  }
+  const modern = { ...host, updaterVersion, activityCheck: { state:'ready' as const } };
+  bridge.receive(modern);
+  bridge.dispatch('pt:activity');
+  assert.deepEqual(actions, ['pt:check','pt:confirm:only-host-can-confirm','pt:activity']);
+  assert.equal(fetch.callCount(), 0);
+  assert.equal(probes, 1);
+  assert.equal(existsSync(folder(root)), false);
+});
+
+test('the original compatibility worker cancels its local diagnostic when replaced by a modern host', async t => {
+  const root = await tempdir(t);
+  // A marker in an isolated fixture is enough for watchBranch's read-only check.
+  await mkdir(join(root, '.git'));
+  await writeFile(join(root, '.git/HEAD'), 'ref: refs/heads/biyi\n');
+  const entry = pathToFileURL(join(root, '.runtime', 'c'.repeat(64)+'-dddddddd', 'bootstrap', 'desktop-plugin-worker.ts'));
+  const reply = Promise.withResolvers<ActivitySnapshot>();
+  let closed = 0;
+  t.mock.method(UpdateCenter.prototype, 'check', async () => {});
+  const bridge = workerMaintenance(entry.href, undefined, () => assert.fail('Unexpected forwarding'), () => ({
+    sample: () => reply.promise, close() { closed++; },
+  }));
+  t.after(() => bridge.close());
+  bridge.receive(legacy);
+  assert.equal(bridge.view()?.activityCheck?.state, 'ready');
+  bridge.dispatch('pt:activity');
+  bridge.receive(legacy);
+  assert.equal(bridge.view()?.activityCheck?.state, 'checking');
+  const modern = { ...legacy, updaterVersion };
+  bridge.receive(modern);
+  reply.resolve({ state: 'idle', generation: 1 });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(closed, 1);
+  assert.equal(bridge.view(), modern);
+});
 
 async function snapshot(t: TestContext) {
   const root = await tempdir(t);
@@ -81,7 +164,7 @@ test('new hosts, isolated homes, other branches and invalid worker paths stay on
   const send = (action: string) => { forwarded.push(action); };
   t.mock.method(globalThis, 'fetch', () => assert.fail('network access'));
   const host = workerMaintenance(entry.href, undefined, send);
-  for (const settings of [{ ...legacy, updaterVersion: 2 }, { ...legacy, local: false },
+  for (const settings of [{ ...legacy, updaterVersion }, { ...legacy, local: false },
     { ...legacy, source: 'package' }, { ...legacy, eligible: false }] as const) {
     host.receive(settings);
     assert.equal(host.view(), settings);

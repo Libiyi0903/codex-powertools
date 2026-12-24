@@ -1,12 +1,33 @@
 export type Channel = 'main' | 'dev';
 export type Density = 'compact' | 'standard' | 'detail';
-export type MaintenanceAction = 'pt:check' | 'pt:later' | `pt:later:${string}` |
-  `pt:channel:${Channel}` | `pt:density:${Density}` | `pt:confirm:${string}`;
+export type DesktopPreferences = {
+  revision: number;
+  enabled: boolean;
+  autoCheckUpdates: boolean;
+  autoInstallUpdates: boolean;
+  authorizedChannel?: Channel;
+};
+export type PreferenceAction =
+  `pt:pref:${'enabled'|'autoCheckUpdates'}:${0|1}:${number}` |
+  `pt:pref:autoInstallUpdates:${0|1}:${number}:${Channel}`;
+export type MaintenanceAction = 'pt:check' | 'pt:activity' | 'pt:later' | `pt:later:${string}` |
+  PreferenceAction | `pt:channel:${Channel}` | `pt:density:${Density}` | `pt:confirm:${string}`;
 
 export type Choice = { token: string; version: string; channel?: Channel; size?: number; notes: string };
 export type UpdateNotice = { version: string; channel: Channel; source: boolean };
 export type MaintenanceView = {
   updaterVersion?: number;
+  preferences?: DesktopPreferences;
+  preferenceError?: string;
+  autoInstallBlocked?: string;
+  manualInstallBlocked?: string;
+  alternateBlocked?: string;
+  activityCheck?: {
+    state: 'ready' | 'checking' | 'idle' | 'busy' | 'unknown';
+    at?: number;
+    dot?: 'idle' | 'busy' | 'unknown';
+    dotReason?: string;
+  };
   source: 'source' | 'package';
   activeVersion: string;
   installed?: string;
