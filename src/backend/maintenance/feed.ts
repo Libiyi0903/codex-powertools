@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Channel } from '../../contracts/maintenance.ts';
+import { parseCompatibility, type Compatibility } from './compatibility.ts';
 
 export const repo = 'Libiyi0903/codex-powertools';
 export const asset = 'powertools-win32-x64.zip';
@@ -13,6 +14,7 @@ export type Manifest = {
   schemaVersion: 1; platform: 'win32'; arch: 'x64'; version: string;
   channel: Channel; commit: string; sha256: string; size: number;
   asset: string; components: ['desktop','cli']; notes: string;
+  compatibility?: Compatibility;
 };
 export type Transport = (url: string, limit: number, timeout: number, signal?: AbortSignal) => Promise<Buffer>;
 
@@ -79,8 +81,12 @@ export function validateManifest(raw: unknown): Manifest {
       typeof m.notes !== 'string' || m.notes.length > 16000) {
     throw new UpdateError('manifest','发行清单无效或与 Windows x64 不兼容。');
   }
+  const compatibility = parseCompatibility(m.compatibility);
+  if (m.compatibility !== undefined && !compatibility)
+    throw new UpdateError('manifest','发行包适配信息无效，请核对 Codex 版本范围和宿主协议。');
   return { schemaVersion: 1, platform:'win32', arch:'x64', version:m.version, channel:m.channel,
     commit:m.commit, sha256:m.sha256, size:m.size, asset, components:['desktop','cli'],
+    ...(compatibility ? { compatibility } : {}),
     notes:m.notes.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,'') };
 }
 
@@ -179,6 +185,14 @@ export async function manifestFor(version: string, get: Transport = github) {
   return readManifest(await get(address(version, manifestName), 65536, 4500), version);
 }
 
+function completeAsset(files: unknown, name: string, limit: number) {
+  if (!Array.isArray(files)) return false;
+  const matches = files.filter(file => file?.name === name);
+  const file = matches[0];
+  return matches.length === 1 && (file.state === undefined || file.state === 'uploaded') &&
+    (file.size === undefined || Number.isSafeInteger(file.size) && file.size > 0 && file.size <= limit);
+}
+
 async function apiVersion(channel: Channel, get: Transport) {
   const tags: string[] = [];
   const incomplete = new Set<string>();
@@ -190,15 +204,15 @@ async function apiVersion(channel: Channel, get: Transport) {
       if (item?.draft !== false || typeof item.tag_name !== 'string' || !item.tag_name.startsWith('v')) continue;
       const v = item.tag_name.slice(1);
       if (!isVersion(v) || item.prerelease !== v.includes('-beta.') || channel === 'main' && item.prerelease) continue;
-      const files = Array.isArray(item.assets) ? item.assets.map((a:{name?:string})=>a?.name) : [];
       tags.push(v);
-      if (!files.includes(asset) || !files.includes(manifestName)) incomplete.add(v);
+      if (!completeAsset(item.assets, asset, archiveLimit) || !completeAsset(item.assets, manifestName, 65536))
+        incomplete.add(v);
     }
     if (releases.length < 100 || tags.some(v=>!v.includes('-beta.'))) break;
     if (page === 5) throw new UpdateError('manifest','未能完整检查正式渠道。');
   }
   const best = tags.sort(compareVersions).at(-1);
-  if (best && incomplete.has(best)) throw new UpdateError('manifest','最新版本缺少 Windows 发行包或清单，请稍后重试。');
+  if (best && incomplete.has(best)) throw new UpdateError('manifest','最新版本的 Windows 发行包或清单不完整，请稍后重试。');
   return best;
 }
 

@@ -2,8 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
 import { appendFile, readFile } from 'node:fs/promises';
 import { github, type Github, type Release } from './github.ts';
-import { asset, buildPackage, commitPattern, digest, manifestFor, metadata, repository } from './package.ts';
-import { compareVersions, isVersion } from '../installer/feed.ts';
+import { asset, buildPackage, commitPattern, compatibilityFile, compatibilityFor,
+  digest, manifestFor, metadata, repository } from './package.ts';
+import { compareVersions, isVersion, type Manifest } from '../installer/feed.ts';
 import { unpack } from '../installer/archive.ts';
 
 const workflow = 'windows-release.yml';
@@ -86,6 +87,23 @@ export function nextBeta(pkg: string, tags: string[], run: string) {
   return result;
 }
 
+// Promotion runs on main. Resolve the declaration from the tested commit,
+// never from main, the current dev head or editable release metadata.
+async function expectedManifest(api: Github, archive: Buffer, version: string, commit: string, notes: string) {
+  const manifest = manifestFor(archive, version, commit, notes);
+  const entries = await api.get<{ path: string; type: string }[]>('/contents/scripts/release?ref=' + commit);
+  check(Array.isArray(entries) && entries.length < 1000, 'Cannot verify compatibility declarations');
+  const declaration = entries.find(item => item.path === compatibilityFile);
+  if (declaration) {
+    check(declaration.type === 'file', 'Invalid compatibility file');
+    const file = await api.get<{ encoding: string; content: string }>('/contents/' + compatibilityFile + '?ref=' + commit);
+    check(file.encoding === 'base64' && typeof file.content === 'string', 'Invalid compatibility file content');
+    const compatibility = compatibilityFor(Buffer.from(file.content, 'base64'), manifest.sha256);
+    if (compatibility) manifest.compatibility = compatibility;
+  }
+  return manifest;
+}
+
 async function readAssets(api: Github, release: Release) {
   const find = (name: string) => {
     const matches = release.assets.filter(item => item.name === name);
@@ -94,7 +112,7 @@ async function readAssets(api: Github, release: Release) {
   };
   const manifest = JSON.parse((await api.download(find(metadata))).toString('utf8'));
   const archive = await api.download(find(asset));
-  const expected = manifestFor(archive, release.tag_name.slice(1), release.target_commitish, manifest.notes);
+  const expected = await expectedManifest(api, archive, release.tag_name.slice(1), release.target_commitish, manifest.notes);
   check(typeof manifest.notes === 'string' && isDeepStrictEqual(manifest, expected), 'Release metadata or digest mismatch');
   return { archive, manifest: expected };
 }
@@ -126,13 +144,13 @@ export async function plan(api: Github, ctx: Context): Promise<Ticket> {
   return { commit: manifest.commit, sha256: manifest.sha256 };
 }
 
-async function verifyPublished(api: Github, tag: string, commit: string, sha256: string, beta: boolean) {
+async function verifyPublished(api: Github, tag: string, expected: Manifest, beta: boolean) {
   const current = await api.get<Release>('/releases/tags/' + tag);
   check(current.tag_name === tag && !current.draft && current.prerelease === beta &&
-    current.target_commitish === commit && await ref(api, 'tags/' + tag) === commit,
+    current.target_commitish === expected.commit && await ref(api, 'tags/' + tag) === expected.commit,
     'Published release or tag changed');
   const { manifest } = await readAssets(api, current);
-  check(manifest.sha256 === sha256, 'Published package differs from tested files');
+  check(isDeepStrictEqual(manifest, expected), 'Published manifest differs from tested files');
 }
 
 export async function publish(api: Github, ctx: Context, tested: Ticket, zip: Buffer, pkg: string, notes: string) {
@@ -145,7 +163,7 @@ export async function publish(api: Github, ctx: Context, tested: Ticket, zip: Bu
     r.tag_name.startsWith('v') && isVersion(r.tag_name.slice(1)) && r.tag_name.includes('-beta.'));
   const version = ctx.stable ?? prior?.tag_name.slice(1) ?? nextBeta(pkg, stableTags, ctx.run);
   const tag = 'v' + version;
-  const manifest = manifestFor(zip, version, commit, notes);
+  const manifest = await expectedManifest(api, zip, version, commit, notes);
   check(!beta || ctx.sha === commit, 'Beta must match dev push');
   if (!beta) {
     check(ctx.beta && promotion(ctx.beta, version).stable === version, 'Missing accepted beta');
@@ -155,7 +173,7 @@ export async function publish(api: Github, ctx: Context, tested: Ticket, zip: Bu
   if (existing) {
     check(existing.target_commitish === commit && existing.prerelease === beta, 'Version already claimed by another candidate');
     if (!existing.draft) {
-      await verifyPublished(api, tag, commit, sha256, beta);
+      await verifyPublished(api, tag, manifest, beta);
       return tag;
     }
   }
@@ -200,7 +218,7 @@ export async function publish(api: Github, ctx: Context, tested: Ticket, zip: Bu
     check(await ref(api, 'heads/dev') === commit, 'dev changed during staging');
   }
   await api.post('/releases/' + existing.id, { draft: false, prerelease: beta, make_latest: beta ? 'false' : 'true' }, 'PATCH');
-  await verifyPublished(api, tag, commit, sha256, beta);
+  await verifyPublished(api, tag, manifest, beta);
   if (!beta) check(await ref(api, 'heads/main') === commit, 'main changed during publication');
   return tag;
 }

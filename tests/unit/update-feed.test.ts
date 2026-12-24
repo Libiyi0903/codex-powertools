@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
 import { asset, checkReleases, github, manifestName, RateLimitError, repo, UpdateError } from '../../scripts/installer/feed.ts';
+import { defer, lookup } from '../../src/backend/maintenance/check-cache.ts';
+import { folder } from '../../src/backend/maintenance/state.ts';
+import { tempdir } from '../fixtures/metrics-fixtures.ts';
 
 const releases = 'https://github.com/' + repo + '/releases';
 const api = 'https://api.github.com/repos/' + repo + '/releases?per_page=100&page=1';
@@ -11,6 +16,48 @@ const manifest = (version:string) => JSON.stringify({
   commit:'a'.repeat(40), sha256:'b'.repeat(64), size:123, asset, components:['desktop','cli'], notes:'',
 });
 const redirect = (location:string) => new Response(null, {status:302, headers:{location}});
+
+test('a fresh CLI check cannot inherit the desktop client identity from a previous check',async t=>{
+  const root=await tempdir(t), client='26.1218.6710.0';
+  let calls=0;
+  const get=async()=>Buffer.from(manifest('1.0.'+(++calls)));
+  const check=(version?:string)=>lookup(root,'main',get,'auto',version);
+  assert.equal((await check(client)).manifest?.version,'1.0.1');
+  assert.equal((await check()).cached,true);
+  assert.equal((await check(client)).cached,true);
+  assert.equal((await lookup(root,'main',get,'manual')).manifest?.version,'1.0.2');
+  assert.equal((await check(client)).manifest?.version,'1.0.3');
+  assert.equal((await check(client)).cached,true);
+  assert.equal(calls,3);
+});
+
+test('late replies to cancelled checks cannot overwrite a newer cache or start a fallback request',async t=>{
+  const root=await tempdir(t);
+  const controller=new AbortController();
+  const reply=Promise.withResolvers<Buffer>();
+  const old=lookup(root,'main',()=>reply.promise,'manual',undefined,controller.signal);
+  controller.abort();
+  await lookup(root,'main',async()=>Buffer.from(manifest('1.0.2')),'manual');
+  reply.resolve(Buffer.from(manifest('1.0.1')));
+  await assert.rejects(old,{kind:'cancelled'});
+  const result=await lookup(root,'main',async()=>assert.fail('unexpected request'),'auto');
+  assert.equal(result.manifest?.version,'1.0.2');
+  const other=new AbortController();
+  let calls=0;
+  await assert.rejects(lookup(root,'dev',async(_url,_limit,_timeout,signal)=>{
+    calls++;
+    assert.equal(signal,other.signal);
+    other.abort();
+    throw new TypeError('offline');
+  },'manual',undefined,other.signal),{kind:'cancelled'});
+  assert.equal(calls,1);
+});
+
+test('failure to persist the user’s deferral is reported to the update center',async t=>{
+  const root=await tempdir(t);
+  await mkdir(join(folder(root),'later-main.json'),{recursive:true});
+  await assert.rejects(defer(root,'main','1.0.2',Date.now()+60000));
+});
 
 test('stable follows the same repo tag to the asset CDN without API or ZIP requests', async t=>{
   const calls:string[] = [];
@@ -60,6 +107,18 @@ test('an incomplete newer release cannot make an older version look current', as
   const items = ['1.0.1','1.0.0'].map((version,i)=>({tag_name:'v'+version, draft:false, prerelease:false,
     assets:i?[{name:asset},{name:manifestName}]:[{name:asset}]}));
   await assert.rejects(checkReleases('dev', async ()=>Buffer.from(JSON.stringify(items))),{kind:'manifest'});
+});
+
+test('incomplete or ambiguous Windows assets do not become a downloadable offer',async ()=>{
+  for(const files of [[{name:asset,state:'starter'}],[{name:asset,size:0}],[{name:asset},{name:asset}]]){
+    const release={tag_name:'v1.0.2',draft:false,prerelease:false,assets:[{name:manifestName},...files]};
+    const calls:string[]=[];
+    await assert.rejects(checkReleases('dev',async url=>{
+      calls.push(url);
+      return Buffer.from(url===api?JSON.stringify([release]):manifest('1.0.2'));
+    }),{kind:'manifest'});
+    assert.deepEqual(calls,[api]);
+  }
 });
 
 test('worker shutdown aborts fetch without a retry through the other endpoint', async t=>{

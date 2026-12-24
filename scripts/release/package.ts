@@ -3,9 +3,22 @@ import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { asset, manifestName, repo, sha256, validateManifest, type Manifest } from '../installer/feed.ts';
+import { parseCompatibility } from '../../src/backend/maintenance/compatibility.ts';
 
 export { asset, manifestName as metadata, repo as repository, sha256 as digest };
 export const commitPattern = /^[a-f0-9]{40}$/;
+export const compatibilityFile = 'scripts/release/windows-compatibility.json';
+
+// A reviewer may add {sha256, compatibility} for one tested Windows ZIP.
+// The declaration is excluded from that ZIP. Never carry it to a new payload.
+export function compatibilityFor(bytes: Buffer, digest: string): Manifest['compatibility'] {
+  if (bytes.length > 4096) throw new Error('Oversized compatibility declaration');
+  const record = JSON.parse(bytes.toString('utf8'));
+  const compatibility = parseCompatibility(record?.compatibility);
+  if (!compatibility || typeof record.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(record.sha256))
+    throw new Error('Invalid Windows compatibility declaration');
+  return record.sha256 === digest ? compatibility : undefined;
+}
 
 const rootFiles = new Set(['LICENSE', 'package.json', 'codex-pt.cmd', 'install.ps1']);
 const runtime = new Set(['adapters', 'backend', 'bootstrap', 'contracts', 'frontend']);
@@ -45,19 +58,21 @@ function listTracked(root: string, commit: string) {
   if (git('rev-parse', 'HEAD').trim() !== commit ||
       git('status', '--porcelain', '--untracked-files=no').trim()) throw new Error('Release checkout changed');
   const paths: string[] = [];
+  let declared = false;
   for (const record of git('ls-tree', '-rz', commit).split('\0')) {
     if (!record) continue;
     const path = record.slice(record.indexOf('\t') + 1);
-    if (!ship(path)) continue;
+    if (!ship(path) && path !== compatibilityFile) continue;
     if (!/^100(644|755) blob /.test(record)) throw new Error('Only regular release files are allowed');
-    paths.push(path);
+    if (path === compatibilityFile) declared = true;
+    else paths.push(path);
   }
   for (const file of [...rootFiles, 'scripts/codex-pt.ts', 'src/bootstrap/desktop-plugin-worker.ts',
     'scripts/installer/setup.ts', 'scripts/cli/index.ts', 'scripts/statusline/index.ts',
     'scripts/control-desktop-plugin.ps1', 'scripts/desktop-plugin-host.ts']) {
     if (!paths.includes(file)) throw new Error('Missing release file: ' + file);
   }
-  return paths;
+  return { paths, declared };
 }
 
 // ZIP32, STORE, ASCII names, no directory/symlink entries, descriptors, comments or extra fields.
@@ -101,16 +116,30 @@ async function zip(root: string, paths: string[]) {
   return Buffer.concat([...records, central, end]);
 }
 
-export function manifestFor(archive: Buffer, version: string, commit: string, notes: string): Manifest {
+export function manifestFor(archive: Buffer, version: string, commit: string, notes: string,
+    compatibility?: Manifest['compatibility']): Manifest {
   return validateManifest({
     schemaVersion: 1, platform: 'win32', arch: 'x64', version, channel: version.includes('-beta.') ? 'dev' : 'main',
-    commit, sha256: sha256(archive), size: archive.length, asset, components: ['desktop', 'cli'], notes,
+    commit, sha256: sha256(archive), size: archive.length, asset, components: ['desktop', 'cli'], notes, compatibility,
   });
 }
 
 export async function buildPackage(root: string, version: string, commit: string, notes = 'Windows 桌面与 CLI 更新', tracked = false) {
   if (!commitPattern.test(commit)) throw new Error('Invalid commit');
-  const files = (tracked ? listTracked(root, commit) : await listLocal(root)).sort();
+  const checkout = tracked ? listTracked(root, commit) : undefined;
+  const files = (checkout?.paths ?? await listLocal(root)).sort();
   const archive = await zip(root, files);
-  return { archive, manifest: manifestFor(archive, version, commit, notes), files };
+  const manifest = manifestFor(archive, version, commit, notes);
+  if (!checkout || checkout.declared) {
+    const path = join(root, compatibilityFile);
+    const stat = await lstat(path).catch(error => {
+      if (tracked || error.code !== 'ENOENT') throw error;
+    });
+    if (stat) {
+      if (!stat.isFile() || stat.size > 4096) throw new Error('Invalid Windows compatibility file');
+      const compatibility = compatibilityFor(await readFile(path), manifest.sha256);
+      if (compatibility) manifest.compatibility = compatibility;
+    }
+  }
+  return { archive, manifest, files };
 }

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { extractFresh, unpack } from '../../scripts/installer/archive.ts';
-import { buildPackage, digest, metadata, asset } from '../../scripts/release/package.ts';
+import { buildPackage, compatibilityFile, digest, metadata, asset } from '../../scripts/release/package.ts';
 import { plan, publish } from '../../scripts/release/workflow.ts';
 import type { Github, Release } from '../../scripts/release/github.ts';
 
@@ -14,6 +14,7 @@ const dev = { sha: chosen, run: '7' }, beta = 'v0.5.1-beta.7';
 const manual = { sha: base, run: '9', stable: '0.5.1', beta };
 const payload = Buffer.from('verified package');
 const tested = { commit: chosen, sha256: digest(payload) };
+const supported = { codexMin: '1.2.9.0', codexMax: '1.2.11.0', hostProtocolMin: 1, hostProtocolMax: 2, hotUpdate: true };
 
 test('the runtime ZIP boots the actual CLI without node_modules or a local checkout', async t => {
   const work = await mkdtemp(join(tmpdir(), 'powertools-package-'));
@@ -57,10 +58,20 @@ test('Windows ZIP round-trips through the real installer, including clean source
   assert.throws(() => unpack(Buffer.concat([b.archive, Buffer.from([1])]), b.manifest));
   assert.equal(b.manifest.channel, 'main');
   assert.equal(a.manifest.channel, 'dev');
+  assert.equal(a.manifest.compatibility, undefined);
+  const declaration = join(root, compatibilityFile);
+  await writeFile(declaration, JSON.stringify({ sha256: a.manifest.sha256, compatibility: supported }));
+  const reviewed = await buildPackage(root, beta.slice(1), chosen);
+  assert.deepEqual(reviewed.manifest.compatibility, supported);
+  assert.deepEqual(reviewed.archive, a.archive);
+  await writeFile(join(root, 'LICENSE'), 'different package');
+  assert.equal((await buildPackage(root, beta.slice(1), chosen)).manifest.compatibility, undefined);
+  await writeFile(declaration, JSON.stringify({ sha256: a.manifest.sha256, compatibility: {} }));
+  await assert.rejects(buildPackage(root, beta.slice(1), chosen), /Invalid Windows compatibility/);
 });
 
 // No network, credentials, desktop, repository writes or actual GitHub workflow runs.
-function simulatedGithub() {
+function simulatedGithub(declaration?: object) {
   const refs = new Map([['heads/main', base], ['heads/dev', chosen]]);
   const releases: Release[] = [];
   const blobs = new Map<number, Buffer>();
@@ -78,6 +89,10 @@ function simulatedGithub() {
       if (path.startsWith('/contents/.github/workflows?ref=')) {
         return [{ name: 'windows-release.yml', sha: path.endsWith('main') && state.workflowDiff ? later : base }] as T;
       }
+      if (path === '/contents/scripts/release?ref=' + chosen)
+        return (declaration ? [{ path: compatibilityFile, type: 'file' }] : []) as T;
+      if (path === '/contents/' + compatibilityFile + '?ref=' + chosen && declaration)
+        return { encoding: 'base64', content: Buffer.from(JSON.stringify(declaration)).toString('base64') } as T;
       if (path.startsWith('/compare/')) return { status: state.diverged ? 'diverged' : 'ahead' } as T;
       if (path.startsWith('/releases/tags/')) return structuredClone(locate(path.slice(15))) as T;
       if (path.startsWith('/actions/workflows/windows-release.yml/runs?event=push&head_sha=' + chosen)) {
@@ -169,6 +184,40 @@ test('tampered digest, moved tag, missing success and non-fast-forward all block
   await assert.rejects(publish(api, dev, tested, Buffer.from('other'), '0.5.0', 'release'), /payload changed/);
   assert.equal(state.writes, before);
   assert.equal(refs.get('heads/main'), base);
+});
+
+test('only the pinned Beta declaration can authorize hot updates of the same ZIP after promotion', async () => {
+  const { api, refs, push, promote, bytes } = simulatedGithub({ sha256: tested.sha256, compatibility: supported });
+  await push();
+  refs.set('heads/dev', later);
+  const betaInfo = bytes(beta, metadata);
+  assert.deepEqual(JSON.parse(betaInfo.toString()).compatibility, supported);
+  const original = Buffer.from(betaInfo);
+  const altered = betaInfo.toString().replace('1.2.11.0', '1.2.99.0');
+  betaInfo.write(altered);
+  await assert.rejects(plan(api, manual), /metadata or digest mismatch/);
+  const stripped = JSON.parse(original.toString());
+  delete stripped.compatibility;
+  betaInfo.fill(' ').write(JSON.stringify(stripped));
+  await assert.rejects(plan(api, manual), /metadata or digest mismatch/);
+  original.copy(betaInfo);
+  assert.deepEqual(await plan(api, manual), tested);
+  await promote();
+  assert.deepEqual(JSON.parse(bytes('v0.5.1', metadata).toString()).compatibility, supported);
+  assert.deepEqual(bytes('v0.5.1', asset), bytes(beta, asset));
+  const stale = simulatedGithub({ sha256: digest(Buffer.from('different')), compatibility: supported });
+  await stale.push();
+  assert.equal(JSON.parse(stale.bytes(beta, metadata).toString()).compatibility, undefined);
+});
+
+test('a retry verifies the full published manifest, including the notes shown for user approval', async () => {
+  const { push, bytes, state } = simulatedGithub({ sha256: tested.sha256, compatibility: supported });
+  await push();
+  const before = state.writes;
+  const info = bytes(beta, metadata);
+  info.write(info.toString().replace('"release"', '"changed"'));
+  await assert.rejects(push(), /Published .* differs/);
+  assert.equal(state.writes, before);
 });
 
 test('dev cannot publish a changed workflow using the default Actions token', async () => {

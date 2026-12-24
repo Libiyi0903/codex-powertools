@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Channel } from '../../contracts/maintenance.ts';
-import { checkReleases, RateLimitError, validateManifest, type Manifest, type Transport } from './feed.ts';
+import { isClientVersion } from './compatibility.ts';
+import { checkReleases, RateLimitError, UpdateError, validateManifest, type Manifest, type Transport } from './feed.ts';
 import { atomic, folder } from './state.ts';
 
 export const checkTtl = 12 * 60 * 60 * 1000;
@@ -27,17 +28,19 @@ function future(ms: unknown): ms is number {
 }
 
 export function defer(root: string, channel: Channel, version: string, until: number) {
-  return save(root, 'later-' + channel, { version, until });
+  // A user decision must be acknowledged only after it has been saved.
+  return atomic(join(folder(root), 'later-' + channel + '.json'), JSON.stringify({ version, until }));
 }
 export function deferred(root: string, channel: Channel, version: string) {
   const record = read(root, 'later-' + channel);
   return record?.version === version && future(record.until) ? record.until as number : 0;
 }
 
-function cached(root: string, channel: Channel): Check | undefined {
+function cached(root: string, channel: Channel, clientVersion?: string): Check | undefined {
   const entry = read(root, 'check-' + channel);
   if (!Number.isSafeInteger(entry?.checkedAt) || entry.checkedAt > Date.now() ||
       Date.now() - entry.checkedAt >= checkTtl) return;
+  if (clientVersion && entry.clientVersion !== clientVersion) return;
   try {
     const manifest = entry.manifest === null ? null : validateManifest(entry.manifest);
     if (manifest && channel === 'main' && manifest.channel !== 'main') return;
@@ -54,25 +57,33 @@ export class ApiCooldown extends RateLimitError {
   }
 }
 
-export async function lookup(root: string, channel: Channel, get: Transport, mode: 'auto' | 'manual'): Promise<Check> {
+export async function lookup(root: string, channel: Channel, get: Transport, mode: 'auto' | 'manual',
+    clientVersion?: string, signal?: AbortSignal): Promise<Check> {
+  const checkActive = () => {
+    if (signal?.aborted) throw new UpdateError('cancelled', '已取消本次更新检查。');
+  };
+  checkActive();
   const key = 'check-' + channel;
+  const client = isClientVersion(clientVersion) ? clientVersion : undefined;
   let webRetryAt = read(root, 'limit-web')?.until;
   let apiRetryAt = read(root, 'limit-api')?.until;
   if (mode === 'auto') {
-    const prior = cached(root, channel);
+    const prior = cached(root, channel, client);
     if (prior) return prior;
     if (future(apiRetryAt) && future(read(root, 'pause-' + channel)?.until)) throw new ApiCooldown(apiRetryAt);
   }
   if (future(webRetryAt)) throw new RateLimitError(webRetryAt);
   let fallback: Check['fallback'];
   const guarded: Transport = async (url, limit, timeout) => {
+    checkActive();
     const api = new URL(url).hostname === 'api.github.com';
     if (api && future(apiRetryAt)) throw new RateLimitError(apiRetryAt);
     if (!api && future(webRetryAt)) throw new RateLimitError(webRetryAt);
     if (api && channel === 'main') fallback = 'api';
     if (url.endsWith('/releases.atom')) fallback = 'atom';
-    try { return await get(url, limit, timeout); }
+    try { return await get(url, limit, timeout, signal); }
     catch (error) {
+      checkActive();
       if (error instanceof RateLimitError) {
         if (api) apiRetryAt = error.retryAt;
         else webRetryAt = error.retryAt;
@@ -83,10 +94,13 @@ export async function lookup(root: string, channel: Channel, get: Transport, mod
   };
   try {
     const manifest = await checkReleases(channel, guarded);
+    checkActive();
     const result = { checkedAt: Date.now(), manifest };
-    await save(root, key, result);
+    // Bind the client to the result atomically. A CLI refresh replaces both.
+    await save(root, key, { ...result, clientVersion: client });
     return { ...result, fallback, apiRetryAt: fallback && future(apiRetryAt) ? apiRetryAt : undefined };
   } catch (error) {
+    checkActive();
     if (error instanceof RateLimitError) {
       if (future(webRetryAt)) throw new RateLimitError(webRetryAt);
       if (future(apiRetryAt)) {
