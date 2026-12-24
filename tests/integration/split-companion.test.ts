@@ -101,6 +101,16 @@ test('split only counts actual panes, including hidden or failed controls, witho
   assert.deepEqual(await app.tick(), { windows: 1, counts: { bound: 1 } });
 });
 
+test('an empty main slot never hides a right-only composer binding error', async t => {
+  const { desktop, panes } = splitPage();
+  panes[0] = {paneId: 0, revision: 3, state: 'no-composer', threadId: null};
+  const app = new Companion(desktop, async () => ({state:'unavailable'}));
+  t.after(() => app.stop());
+  assert.deepEqual((await app.tick()).counts, {unavailable: 1});
+  panes[1] = {paneId: 1, revision: 4, state: 'ambiguous-thread', threadId: null};
+  assert.deepEqual((await app.tick()).counts, {'ambiguous-thread': 1});
+});
+
 test('one failed lookup or stale side reply does not detach the other pane', async t => {
   const home = await tempdir(t);
   await makeSession(home, threadA, 'Alpha');

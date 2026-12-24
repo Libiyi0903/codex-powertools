@@ -103,13 +103,15 @@ const ready: QuotaRead = {
   verified: { subject: 'private-user', member: 'test-member', personal: readResetSummary({ rateLimitResetCredits: { availableCount: 1 } }) },
 };
 
-test('the installed radar has no settings, switch or disabled-state prompt', () => {
+test('the installed dashboard has page refresh actions and no global refresh or radar switch', () => {
   const script = bridgeScript(8000, 'test-only');
   assert.match(script, /同步雷达/);
+  assert.match(script, /刷新本机统计/);
+  assert.doesNotMatch(script, /刷新全部|refresh-all/);
   assert.doesNotMatch(script, /雷达设置|关闭雷达|恢复同步|公共预告已关闭|未能保存雷达开关/);
 });
 
-test('only open settings tabs share maintenance data and can request actions, even before login', async t => {
+test('only open settings tabs receive maintenance data and can dispatch pt actions directly, even before login', async t => {
   const a=new WindowPage(), b=new WindowPage();
   const actions:string[]=[];
   const app=new Companion(desktop(a,b),noThread,undefined,undefined,undefined,undefined,undefined,undefined,{
@@ -139,10 +141,11 @@ test('chat notifications expose only the public version, and can only defer that
   page.tracker.open = false;
   page.reading.state = 'no-thread';
   const actions:string[]=[];
+  let phase:'ready'|'applying'='ready';
   const app=new Companion(desktop(page),noThread,undefined,undefined,undefined,undefined,undefined,undefined,{
     dispatch:action=>actions.push(action),
     view:()=>({source:'source',activeVersion:'0.5.0',channel:'main',density:'standard',
-      local:true,eligible:true,watching:true,phase:'ready',components:['desktop','cli'],
+      local:true,eligible:true,watching:true,phase,components:['desktop','cli'],
       available:{version:'0.5.1',channel:'main',notes:'never relay',token:'settings only'}}),
   });
   t.after(()=>app.stop());
@@ -161,6 +164,13 @@ test('chat notifications expose only the public version, and can only defer that
   page.reading.deferUpdate='0.5.1';
   await app.tick();
   assert.deepEqual(actions,['pt:later:0.5.1']);
+  assert.equal((page.last as Presentation | undefined)?.updateNotice,null);
+  phase='applying';
+  page.reading.deferUpdate='0.5.1';
+  await app.tick();
+  assert.deepEqual(actions,['pt:later:0.5.1','pt:later:0.5.1']);
+  delete page.reading.deferUpdate;
+  await app.tick();
   assert.equal((page.last as Presentation | undefined)?.updateNotice,null);
 });
 
@@ -546,7 +556,7 @@ test('only a new execution can trigger one automatic check across windows, never
 
 test('late, incomplete, stale or fallback snapshots never initiate a private check', async t => {
   for (const patch of [
-    { loading: true }, { stale: true }, { complete: false }, { error: 'offline' },
+    { loading: true }, { stale: true }, { syncFailed: true }, { complete: false }, { error: 'offline' },
     { source: 'backup' }, { source: null },
   ] satisfies Partial<RadarView>[]) {
     const { app, data, requests } = tracking(new WindowPage());
@@ -1062,6 +1072,72 @@ test('two overviews share one read, suppress duplicate payloads and add no quota
 const localActivity = (checkedAt: number): LocalView => ({
   state: 'ready', checkedAt, partial: false, priceDate: '2026-12-20', ranges: {},
 });
+
+for (const source of ['local', 'usage'] as const) {
+  test('manual ' + source + ', public radar, account and update checks only read their own data', async t => {
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const page = new WindowPage(), other = new WindowPage();
+    page.reading.quotaOwner = { binding: 'team', member: 'A' };
+    other.reading.quotaOwner = { binding: 'team', member: 'B' };
+    const calls: string[] = [];
+    const quota: QuotaMonitor = {
+      permits: owner => owner?.binding === 'team' && owner.member === 'A',
+      personal(trigger) { if (trigger) calls.push(trigger); return personalState('ready'); },
+      sample() { calls.push('footer'); return { state: 'loading' }; }, clear() {},
+    };
+    const radar = new ResetRadar().view();
+    const app = new Companion(desktop(page, other), noThread, quota, {
+      view: () => radar, tick() {}, stop() {}, refresh() { calls.push('radar'); },
+    }, async () => { calls.push('usage'); return dailyUsage(12); }, source === 'local' ? () => ({
+      async read() { calls.push('local'); return localActivity(now); }, close() {},
+    }) : undefined, undefined, undefined, {
+      dispatch: action => calls.push(action),
+      view: () => ({ source: 'source', activeVersion: '0.5.0', channel: 'main', density: 'standard',
+        local: true, eligible: true, watching: true, phase: 'idle', components: ['desktop'] }),
+    });
+    t.after(() => app.stop());
+    // Warm the cache so opening the overview cannot be mistaken for a manual refresh.
+    page.tracker.page = 'overview';
+    await app.tick(); await flush(); await app.tick();
+    assert.deepEqual(calls.splice(0), [source]);
+    for (const [tab, action, expected] of [
+      ['overview', source, [source]],
+      ['radar', 'refresh', ['radar']],
+      ['radar', 'verify', ['manual']],
+      ['settings', 'pt:check', ['pt:check']],
+      // A stale renderer must not restart the retired combined action.
+      ['overview', 'refresh-all' as Tracker['action'], []],
+    ] as const) {
+      now += 3000;
+      page.tracker.page = tab;
+      page.tracker.action = action;
+      await app.tick(); await flush(); await app.tick();
+      assert.deepEqual(calls.splice(0), expected, action);
+      assert.equal(!!page.last?.tracker?.settings, tab === 'settings');
+      if (action === source) {
+        assert.deepEqual(page.last?.tracker?.[source], source === 'local' ? localActivity(now) : dailyUsage(12));
+      } else {
+        assert.equal(page.last?.tracker?.[source], undefined);
+      }
+    }
+
+    // Neither a different member nor a pending identity may trigger private reads.
+    for (const blocked of [other, page]) {
+      now += 3000;
+      blocked.reading.checkingOwner = blocked === page;
+      blocked.tracker.page = 'overview';
+      blocked.tracker.action = source;
+      await app.tick();
+      assert.equal(blocked.last?.tracker?.quota.state, 'identity');
+      assert.notEqual(blocked.last?.tracker?.[source]?.state, 'ready');
+      blocked.tracker.page = 'radar';
+      blocked.tracker.action = 'verify';
+      await app.tick();
+      assert.deepEqual(calls, []);
+    }
+  });
+}
 
 for (const startup of ['empty', 'config', 'reconnect']) {
   test('restart restores quota and overview after ' + startup + ' with fresh desktop evidence', async t => {

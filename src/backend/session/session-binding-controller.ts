@@ -8,7 +8,7 @@ import type { QuotaOwner, QuotaStatus } from '../../contracts/quota.ts';
 import { cacheReading } from '../quota/quota-controller.ts';
 import type { ResetRadar } from '../reset-radar/radar-controller.ts';
 import type { DashboardView } from '../../contracts/dashboard.ts';
-import type { MaintenanceAction, MaintenanceBridge } from '../../contracts/maintenance.ts';
+import type { MaintenanceAction, MaintenanceBridge, MaintenanceView } from '../../contracts/maintenance.ts';
 import type { UsageReader } from '../../contracts/account-usage.ts';
 import { UsageSession } from '../overview/account-usage-session.ts';
 import { LocalSession } from '../overview/local-usage-controller.ts';
@@ -32,6 +32,7 @@ type PaneView = {
 };
 type Slot = {
   page: Page; panes: Map<number, Pane>;
+  resumeView?: MaintenanceView;
   paneStates?: WindowStatus[];
   quotaEpoch?: number; owner?: QuotaOwner; checking?: boolean; quotaEligible?: boolean; mirrored?: boolean;
   trackerSerial?: number; radarEligible?: boolean; desktopOwner?: 'account' | 'subscription';
@@ -44,6 +45,7 @@ type Slot = {
 type StatusCounts = Partial<Record<WindowStatus, number>>;
 export type Summary = {
   windows: number; counts: StatusCounts; split?: StatusCounts; mirrored?: number; quotaCache?: number;
+  settingsOnly?: number;
   cacheMatched?: number;
   cacheSubscribed?: number; cacheReceived?: number; cacheCurrent?: number; cacheLocal?: number; cacheChanges?: number;
   cacheWait?: Reading['cacheWait'];
@@ -75,6 +77,7 @@ export class Companion {
   #knownEvents = new Set<string>();
   readonly #slots = new Map<string, Slot>();
   #closed = false;
+  #pauseSent = false;
   #pending?: Promise<Summary>;
   #wake?: NodeJS.Timeout;
   #wakeAt = Infinity;
@@ -104,19 +107,27 @@ export class Companion {
     this.#initial = null;
   }
 
-  // Only the public source receives the refresh action. It never
-  // sees a quota, window identifier, session, path or credential.
-  #track(slot: Slot, tracker: Reading['tracker']) {
+  // Keep the public radar, account verification and version check independent.
+  // Only the settings pane may supply maintenance commands or installation tokens.
+  #track(slot: Slot, tracker: Reading['tracker'], maintenance?: MaintenanceView, pause?: number) {
     const action = tracker?.action;
-    if (tracker?.open && tracker.page === 'settings' && typeof action === 'string' && action.startsWith('pt:')) {
+    const settings = tracker?.open && tracker.page === 'settings';
+    const prefs = maintenance?.preferences;
+    // A quick close can beat the next poll. Honor only an explicit pause
+    // for this revision, once across all windows sampled in the same tick.
+    if (prefs?.enabled && !this.#pauseSent &&
+        (settings ? action === `pt:pref:enabled:0:${prefs.revision}` : pause === prefs.revision)) {
+      this.#pauseSent = true;
+      this.#maintenance?.dispatch(`pt:pref:enabled:0:${prefs.revision}`);
+    } else if (settings && typeof action === 'string' && action.startsWith('pt:') &&
+        !action.startsWith('pt:pref:enabled:')) {
       this.#maintenance?.dispatch(action as MaintenanceAction);
     }
-    if (action === 'refresh') this.#radar?.refresh();
+    if (tracker?.open && action === 'refresh') this.#radar?.refresh();
     if (!tracker?.open || (this.#local && !tracker.workspace)) slot.trackerSerial = undefined;
     if (slot.radarEligible) this.#radar?.tick(false, !tracker?.open || tracker.page !== 'radar');
-    // Both tabs consume the existing quota snapshot. Only explicit account
-    // verification may ask for credit details outside the regular schedule.
-    if (tracker?.open && this.#allowed(slot) && action === 'verify') {
+    // The detail read already includes quota. Do not also refresh the footer.
+    if (tracker?.open && action === 'verify' && this.#allowed(slot)) {
       this.#quota?.personal?.('manual', slot.mirrored);
     }
   }
@@ -131,7 +142,7 @@ export class Companion {
     }
     const radar = this.#radar?.view();
     const latest = radar?.history[0];
-    if (radar?.source !== 'primary' || !radar.complete || radar.stale || radar.loading ||
+    if (radar?.source !== 'primary' || !radar.complete || radar.stale || radar.syncFailed || radar.loading ||
         radar.error || latest?.source !== 'primary') return false;
     const event = this.#lastEvent !== undefined && latest.at > this.#lastEvent &&
       !this.#knownEvents.has(latest.id) && (latest.kind === 'regular' || latest.kind === 'banked') &&
@@ -152,7 +163,7 @@ export class Companion {
   // Construct both surfaces synchronously after the final metadata check.
   // Never authorize a slot with the worker-wide generation alone.
   #account(slot: Slot, tracker: Reading['tracker'], sampled?: DashboardView['quota'],
-      waiting: 'loading' | QuotaStatus = 'identity') {
+      waiting: 'loading' | QuotaStatus = 'identity', maintenance?: DashboardView['settings']) {
     const radar = tracker?.open ? this.#radar?.view() : undefined;
     const allowed = !!slot.quotaEligible && this.#allowed(slot);
     const account = allowed && (tracker?.open || this.#quota?.permits) ? this.#quota?.tracker?.() : undefined;
@@ -163,10 +174,11 @@ export class Companion {
     this.#usage?.observe(this.#quota?.generation ?? 0);
     this.#local?.observe(this.#quota?.generation ?? 0);
     let local: Pick<DashboardView, 'local' | 'localRevision'> | undefined =
-      this.#local?.withdrawal(tracker?.localRevision);
+      this.#local?.withdrawal(tracker?.localRevision, allowed && slot.desktopOwner ? slot.owner : undefined);
     let workspace: Pick<DashboardView, 'usage' | 'usageRevision'> | undefined =
       this.#usage?.withdrawal(tracker?.usageRevision);
-    if (tracker?.open && (tracker.page === 'overview' || tracker.action === 'usage' || tracker.action === 'local')) {
+    const overview = tracker?.page === 'overview';
+    if (tracker?.open && (overview || tracker.action === 'usage' || tracker.action === 'local')) {
       // A recovered CLI identity may restore the quota rings. Usage has no
       // owner in its response and requires independent desktop evidence.
       if (!slot.desktopOwner || !slot.owner?.member || !allowed || !this.#quota?.permits?.(slot.owner)) {
@@ -177,14 +189,17 @@ export class Companion {
         if (this.#local) local = { local: { state: 'identity' } };
       } else {
         const reset = quota.state === 'ready' ? quota.windows.find(w => w.minutes === 10080)?.resetsAt : null;
-        if (tracker.page === 'overview' || tracker.action === 'local') {
-          local = this.#local?.snapshot(slot.owner, tracker.localRevision, tracker.action === 'local',
+        // A click may be followed by an immediate tab switch. Only send the board when visible.
+        if (overview || tracker.action === 'local') {
+          const snapshot = this.#local?.snapshot(slot.owner, tracker.localRevision, tracker.action === 'local',
             reset ? reset * 1000 : undefined);
+          if (overview) local = snapshot;
         }
         // With local records available, only read daily usage when that source is selected.
-        if ((tracker.page === 'overview' && (!this.#local || tracker.workspace)) || tracker.action === 'usage') {
-          workspace = this.#usage?.snapshot(slot.owner, tracker.usageRevision,
-            slot.trackerSerial !== tracker.serial, tracker.action === 'usage') ?? { usage: { state: 'unavailable' } };
+        if ((overview && (!this.#local || tracker.workspace)) || tracker.action === 'usage') {
+          const snapshot = this.#usage?.snapshot(slot.owner, tracker.usageRevision,
+            slot.trackerSerial !== tracker.serial, tracker.action === 'usage');
+          if (overview) workspace = snapshot ?? { usage: { state: 'unavailable' } };
           slot.trackerSerial = tracker.serial;
         }
       }
@@ -196,7 +211,9 @@ export class Companion {
         !['idle', 'identity', 'signed-out', 'unsupported'].includes(personal.state) ? preview(personal) : undefined,
       tracker: tracker?.open ? {
         serial: tracker.serial, ...workspace, ...local,
-        ...(tracker.page === 'settings' ? { settings: this.#maintenance?.view() } : {}),
+        overviewRefreshing: !!(overview && allowed && slot.desktopOwner &&
+          (this.#local?.refreshing ?? this.#usage?.refreshing)),
+        ...(tracker.page === 'settings' ? { settings: maintenance } : {}),
         radar: radar?.revision === tracker.radarRevision ? undefined : radar, quota, personal,
       } : undefined,
     };
@@ -309,7 +326,24 @@ export class Companion {
       slot = { page, panes: new Map() };
       this.#slots.set(id, slot);
     }
+    // A paused document may still be rebuilding its UI. Only sample an
+    // acknowledged page. Retry the rest without remounting healthy siblings.
+    if (slot.resumeView) {
+      if (!slot.page.settingsOnly) throw new Error('Missing settings bridge');
+      const receipt = await slot.page.settingsOnly(false, this.#maintenance?.view() ?? slot.resumeView);
+      if (this.#closed || receipt.available !== true) return;
+      slot.resumeView = undefined;
+    }
     return { slot, reading: await slot.page.sample() };
+  }
+
+  // A resumed document keeps its navigation and scroll position. All owner,
+  // quota, session and workspace bindings are re-established from scratch.
+  resume(pages: Map<string, Page>, resumeView: MaintenanceView) {
+    // Account changes were deliberately unobserved during the pause. Do not
+    // treat a resumed document as a pristine single-window cold start.
+    this.#initial = null;
+    for (const [id, page] of pages) this.#slots.set(id, { page, panes: new Map(), resumeView });
   }
 
   async #sync(id: string, soleCandidate: boolean, preloaded?: { slot: Slot; reading: Reading }): Promise<WindowStatus> {
@@ -412,7 +446,8 @@ export class Companion {
           }
           if (eligible) {
             initial.pending = true;
-            const result = this.#quota.recover(refreshQuota === true || tracker?.action === 'verify',
+            const manual = tracker?.open && tracker.action === 'verify';
+            const result = this.#quota.recover(refreshQuota === true || !!manual,
               initial.workspace, initial.member, live);
             waiting = result.state;
             if (result.owner) {
@@ -446,16 +481,22 @@ export class Companion {
       }
       const mirrored = slot.mirrored;
       if (eligible && this.#allowed(slot)) this.#activeQuota = true;
+      const pause = page.reading.disableRequest;
+      const maintenance = chat || radarAvailable || pause !== undefined ? this.#maintenance?.view() : undefined;
+      this.#track(slot, tracker, maintenance, pause);
       // Only the public version and channel leave settings. A notification
       // can defer a matching offer, never supply an installation token.
-      const maintenance = chat || radarAvailable ? this.#maintenance?.view() : undefined;
-      const offer = maintenance?.phase === 'ready' && !maintenance.deferred ? maintenance.available : undefined;
+      // A click can reach the host just after the download begins. Forward
+      // that exact deferral, but never show another toast during a transfer.
+      const offer = (maintenance?.phase === 'ready' || maintenance?.phase === 'applying') &&
+        !maintenance.deferred && !maintenance.manualInstallBlocked &&
+        maintenance.preferences?.enabled !== false && maintenance.preferences?.autoCheckUpdates !== false
+        ? maintenance.available : undefined;
       if (offer && page.reading.deferUpdate === offer.version) {
         this.#maintenance?.dispatch(`pt:later:${offer.version}`);
       }
-      const notice = offer?.channel && offer.version !== page.reading.deferUpdate
+      const notice = maintenance?.phase === 'ready' && offer?.channel && offer.version !== page.reading.deferUpdate
         ? { version: offer.version, channel: offer.channel, source: maintenance?.source === 'source' } : null;
-      this.#track(slot, tracker);
       slot.mirrored = false;
       slot.readings = undefined;
 
@@ -505,7 +546,7 @@ export class Companion {
         this.#quota?.sample(refreshQuota === true, views.some(view => view.completed), mirrored) :
         { state: 'identity' as const };
       const account = pageUpdate || views.some(view => view.frame) ?
-        this.#account(slot, tracker, sampled, waiting) : undefined;
+        this.#account(slot, tracker, sampled, waiting, maintenance) : undefined;
 
       let responded = false;
       const states = await Promise.all(views.map(async (view, index): Promise<WindowStatus> => {
@@ -543,7 +584,7 @@ export class Companion {
       slot.paneStates = actual.length > 1 ? actual : undefined;
       // Host health and update checks count real windows, not composers.
       const priority: WindowStatus[] = ['bound', 'quota-only', 'bound-hidden', 'quota-hidden'];
-      return priority.find(state => states.includes(state)) ?? states[0]!;
+      return priority.find(state => actual.includes(state)) ?? actual[0] ?? states[0]!;
     } catch {
       await this.#drop(id);
       return 'reconnecting';
@@ -639,6 +680,7 @@ export class Companion {
   }
 
   async #tick(): Promise<Summary> {
+    this.#pauseSent = false;
     const ids = new Set(await this.#desktop.list());
     if (this.#closed) return { windows: 0, counts: {} };
     await Promise.all([...this.#slots.keys()].filter(id => !ids.has(id)).map(id => this.#drop(id)));
@@ -740,13 +782,24 @@ export class Companion {
     return this.tick();
   }
 
-  async stop() {
+  async stop(keepPages?: Map<string, Page>) {
     this.#closed = true;
     this.#usage?.clear();
     this.#local?.clear();
     clearTimeout(this.#wake);
     this.#radar?.stop();
     this.#quota?.clear();
+    if (keepPages) {
+      // Drain the previous poll before changing the renderer's mode. A late
+      // presentation must never arrive after the settings-only receipt.
+      await this.#pending?.catch(() => {});
+      await Promise.all([...this.#slots].map(async ([id, slot]) => {
+        this.#slots.delete(id);
+        keepPages.set(id, slot.page);
+        await Promise.all([...slot.panes.values()].map(pane => this.#unbind(pane)));
+      }));
+      return;
+    }
     await Promise.all([...this.#slots.keys()].map(id => this.#drop(id)));
   }
 }

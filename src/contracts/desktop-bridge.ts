@@ -6,10 +6,10 @@ import type { GitAction, GitView } from './git.ts';
 import type { DashboardAction, DashboardView } from './dashboard.ts';
 import type { RadarView } from './reset-radar.ts';
 import type { TaskReading } from './desktop-task.ts';
-import type { UpdateNotice } from './maintenance.ts';
+import type { MaintenanceAction, MaintenanceView, UpdateNotice } from './maintenance.ts';
 
 export type ComposerReading = {
-  state: 'identified' | 'no-composer' | 'ambiguous-composer' | 'no-thread' | 'ambiguous-thread' | 'unsupported-id';
+  state: 'identified' | 'no-composer' | 'dot-composer' | 'ambiguous-composer' | 'no-thread' | 'ambiguous-thread' | 'unsupported-id';
   // Stable for the lifetime of a pane. Revisions are unique across this document,
   // so a late frame or Git action can never target a newly created composer.
   paneId?: number;
@@ -25,6 +25,8 @@ export type Reading = ComposerReading & {
   panes?: ComposerReading[];
   refreshQuota?: boolean;
   deferUpdate?: string;
+  // Revision of an explicit pause click if settings closed before sampling.
+  disableRequest?: number;
   quotaEpoch?: number;
   ownerRevision?: number;
   checkingOwner?: boolean;
@@ -56,7 +58,9 @@ export type RenderResult = {
   readings?: { context: boolean; speed: boolean };
 };
 
+export type SettingsReceipt = { available: boolean; action?: MaintenanceAction };
 export type Page = {
+  settingsOnly?: (only: boolean, view?: MaintenanceView) => Promise<SettingsReceipt>;
   sample: () => Promise<Reading>;
   taskStatus?: (threadId: string, revision: number) => Promise<TaskReading | null>;
   validGit?: (threadId: string, revision: number, seq: number, taskEpoch?: number, historyVerified?: boolean) => Promise<boolean>;
@@ -65,5 +69,5 @@ export type Page = {
 };
 export type Desktop = {
   list: () => Promise<string[]>;
-  attach: (id: string) => Promise<Page>;
+  attach: (id: string, settingsOnly?: boolean) => Promise<Page>;
 };
