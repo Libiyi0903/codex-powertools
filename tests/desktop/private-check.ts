@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import { setTimeout as wait } from 'node:timers/promises';
 import { controls, runHost } from '../../scripts/desktop-plugin-host.ts';
 import { openDesktop, packageLauncher, waitForDesktop } from '../../scripts/private-pipe-launcher.ts';
-import { project, releases } from '../../scripts/local-release-store.ts';
+import { IsolatedSource, project, releases } from '../../scripts/local-release-store.ts';
+import type { DesktopPipe } from '../../scripts/desktop-pipe.ts';
 import { fixture } from '../fixtures/composer-fixture.ts';
 import { makeSession, threadA, threadB } from '../fixtures/metrics-fixtures.ts';
 
@@ -111,14 +112,15 @@ async function check() {
   const builds = releases(root);
   const publish = async () => builds.publish(await builds.fingerprint());
   const first = await publish();
-  const { pipe, child } = await openDesktop(exe, dir, forwardedTag);
+  const recovery = mode === 'recovery';
+  const { pipe, child } = await openDesktop(exe, dir, forwardedTag, recovery);
   let running: Promise<void> | undefined;
   let failed = false;
   const state = async () => {
     try { return JSON.parse(await readFile(io.state, 'utf8')); } catch { return {}; }
   };
   const until = async (test: () => Promise<boolean>) => {
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < (recovery ? 240 : 90); i++) {
       if (failed || child.exitCode !== null) break;
       if (await test()) return;
       await wait(100);
@@ -170,7 +172,7 @@ async function check() {
     const listeners = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', query], {
       windowsHide: true, encoding: 'utf8', timeout: 15000, env: { ...process.env, POWERTOOLS_TEST_PROFILE: profile },
     });
-    assert.equal(listeners.trim(), 'visible');
+    assert.equal(listeners.trim(), recovery ? 'hidden' : 'visible');
     checks.push(stage);
     checks.push('initial-window-' + listeners.trim());
     if (before) {
@@ -181,12 +183,91 @@ async function check() {
       console.log(JSON.stringify({ before, after }));
     }
     stage = 'mounted-after-ready';
-    running = runHost(pipe, io, root, fixtureHome, 135).catch(() => { failed = true; });
+    // Inject only at this test's worker transport. The independent DOM probe
+    // keeps using the untouched pipe, even when all worker queries fail.
+    let failScan = false, failedScans = 0;
+    const workerPipe: DesktopPipe = {
+      ...pipe,
+      rpc(method, params, sessionId) {
+        if (failScan && method === 'Target.getTargets') {
+          failedScans++;
+          return Promise.reject(new Error('fixture: private scan failed'));
+        }
+        return pipe.rpc(method, params, sessionId);
+      },
+    };
+    running = runHost(recovery ? workerPipe : pipe, io, root, fixtureHome, recovery ? 850 : 135)
+      .catch(() => { failed = true; });
     const mounted = () => evaluate('!!fixture.host() && !!fixture.gitHost() && fixture.inline() && fixture.nativeIntact() && ' +
       'fixture.editor.textContent === "test draft" && fixture.root.querySelectorAll("[data-codex-powertools]").length === 1');
     await until(async () => (await state()).summary?.counts?.bound === 1 && await mounted());
     assert.equal((await state()).release, first.slice(0, 10));
     checks.push(stage);
+    if (recovery) {
+      const renderer = join(root, 'src/frontend/shell/desktop-renderer.ts');
+      const source = await readFile(renderer, 'utf8');
+      const pointer = (name: string) => readFile(join(root, '.runtime', name), 'utf8');
+      stage = 'refuse-instrumented-release';
+      await writeFile(renderer, source + '\n// @powertools-isolated-only\n');
+      await assert.rejects(publish(), IsolatedSource);
+      assert.equal(await pointer('accepted'), first);
+      assert.equal(await pointer('ready'), first);
+      assert.ok(await mounted());
+      checks.push(stage);
+      stage = 'accept-before-failure';
+      await writeFile(renderer, source + '\n// second checked revision\n');
+      const second = await publish();
+      await until(async () => (await state()).release === second.slice(0, 10) && await mounted());
+      assert.equal(await pointer('accepted'), second);
+      assert.equal(await pointer('previous'), first);
+      checks.push(stage);
+      stage = 'fail-active-poll-and-two-starts';
+      failScan = true;
+      const record = io.record;
+      const failures: string[] = [];
+      io.record = async status => {
+        await record(status);
+        if (status.phase !== 'starting' || !status.recovery) return;
+        failures.push(status.recovery.stage);
+        if (status.recovery.attempts === 3) failScan = false;
+      };
+      await until(async () => (await state()).recovery?.result === 'restored' && await mounted());
+      assert.deepEqual(failures, ['poll', 'start', 'start']);
+      assert.ok(failedScans >= 3);
+      assert.equal(await pointer('accepted'), first);
+      assert.equal(await pointer('rejected'), second);
+      const diagnostic = await pointer('desktop-host/recovery.json');
+      assert.doesNotMatch(diagnostic, /private scan|test draft|[\\/]/);
+      assert.equal(JSON.parse(diagnostic).recovery.attempts, 3);
+      checks.push(stage);
+      stage = 'same-process-pipe-page-draft-and-binding';
+      await wait(9000); // Survive the renderer lease, not just a stale UI.
+      const stable = await state();
+      assert.equal(stable.run, io.run);
+      assert.equal(stable.phase, 'connected');
+      assert.equal(stable.update, 'rolled-back');
+      assert.equal(stable.release, first.slice(0, 10));
+      assert.equal(stable.summary.counts.bound, 1);
+      assert.equal(child.exitCode, null);
+      assert.equal(pipe.signal.aborted, false);
+      assert.deepEqual((await pages()).map(t => t.targetId), [targetId]);
+      assert.ok(await mounted());
+      checks.push(stage);
+      stage = 'accept-follow-up-update';
+      await writeFile(renderer, source + '\n// repaired revision\n');
+      const third = await publish();
+      await until(async () => (await state()).release === third.slice(0, 10) && await mounted());
+      assert.equal(await pointer('accepted'), third);
+      checks.push(stage);
+      console.log(JSON.stringify({ pid: child.pid, failures, failedScans, release: stable.release,
+        samePipe: true, sameTarget: true, bound: 1, draftIntact: true, recovery: stable.recovery }));
+      await command('stop');
+      await until(async () => (await state()).phase === 'stopped');
+      await running;
+      assert.equal(failed, false);
+      await pipe.rpc('Target.detachFromTarget', { sessionId });
+      return;
+    }
     for (const [name, args] of [
       ['ordinary', []],
       ['protocol', ['--single-argument', 'codex://']],
