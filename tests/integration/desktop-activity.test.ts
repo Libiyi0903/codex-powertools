@@ -228,7 +228,57 @@ test('a cloud connection without the initial cached id receipt cannot prove idle
   const subscribe=remote.client.rpc.subscribe;
   remote.client.rpc.subscribe=s=>subscribe(s.field==='cachedThreadIds'?{...s, listener:()=>{}}:s);
   assert.equal((await p.sample()).state,'unknown');
+  assert.equal(remote.subscriptions.size+p.subscriptions.size,0);
 });
+
+// The transport can acknowledge a subscription before delivering its initial
+// host fields. Linux creates a fresh observer on every handover attempt.
+function delayedCloud(t: TestContext) {
+  const p=page(t), remote=p.addHost('durable');
+  const subscribe=remote.client.rpc.subscribe;
+  const receipts:(()=>void)[]=[];
+  remote.client.rpc.subscribe=s=>subscribe(!s.field?s:{...s,listener:value=>{
+    receipts.push(()=>s.listener(value));
+  }});
+  async function start() {
+    const sample=p.observer.sample(true);
+    await new Promise<void>(resolve=>setImmediate(resolve));
+    assert.equal(receipts.length,3);
+    return {sample};
+  }
+  return { p, remote, start, deliver(){ for(const send of receipts)send(); } };
+}
+
+test('a fresh observer can verify the first asynchronous cloud snapshot in one sample',async t=>{
+  const {p,remote,start,deliver}=delayedCloud(t);
+  const {sample}=await start();
+  deliver();
+  const first=await sample;
+  assert.equal(first.state,'idle');
+  assert.ok(p.observer.stable(first.generation));
+  assert.deepEqual(await p.sample(),first);
+  p.observer.close();
+  assert.equal(remote.subscriptions.size+p.subscriptions.size,0);
+});
+
+for(const cause of ['input','disconnect','close','work','active','incomplete','registry'] as const){
+  test('a delayed initial cloud snapshot cannot override '+cause,async t=>{
+    const {p,remote,start,deliver}=delayedCloud(t);
+    const {sample}=await start();
+    if(cause==='input')p.window.dispatchEvent(new Event('keydown'));
+    if(cause==='disconnect')for(const broken of remote.broken)broken();
+    if(cause==='close')p.observer.close();
+    if(cause==='work')remote.pending.work=[{}];
+    if(cause==='active')remote.cache.status[0]!.threadRuntimeStatus.type='active';
+    if(cause==='incomplete')remote.cache.status.length=0;
+    if(cause==='registry')p.registered.revision++;
+    deliver();
+    const result=await sample;
+    assert.notEqual(result.state,'idle');
+    if(cause==='work'||cause==='active')assert.equal(result.state,'busy');
+    if(cause==='disconnect'||cause==='close')assert.equal(remote.subscriptions.size+p.subscriptions.size,0);
+  });
+}
 
 test('a Dot composer cannot be covered by an idle Codex AppScope', async t => {
   const p = page(t);

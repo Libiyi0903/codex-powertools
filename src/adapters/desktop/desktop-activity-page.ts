@@ -4,7 +4,7 @@ import { dotProof } from './dot-activity.ts';
 // The owning host keeps its own observer across both workers. A manual
 // diagnostic uses a separate, short-lived instance of the same adapter.
 // Keep the registry, native handles and thread ids inside this closure.
-export function observeDesktopActivity(leaseMs: number, readDot = dotProof) {
+export function observeDesktopActivity(leaseMs: number, readDot = dotProof, diagnostic = false) {
   type Status = ActivitySnapshot['state'];
   type Lease = Disposable & { onRpcBroken(callback: () => void): void };
   type Client = {hostId: string; directPortGeneration?: string; rpc: {
@@ -141,6 +141,17 @@ export function observeDesktopActivity(leaseMs: number, readDot = dotProof) {
   let durable:Durable={};
   const resources=new Set<Disposable>();
   const bump=()=>{ generation++; };
+  // Only fixed categories can cross the page boundary. The status and
+  // generation are always authoritative, even if a diagnostic is missing.
+  let issue:string|undefined;
+  function blocked(reason:string, status:Status='unknown') {
+    if (diagnostic && status!=='idle') issue??=reason;
+    return status;
+  }
+  async function checked<T>(reason:string, pending:Promise<T>) {
+    try { return await pending; }
+    catch (error) { blocked(reason); throw error; }
+  }
   function release(value:unknown) {
     try { (value as Partial<Disposable>)?.[Symbol.dispose]?.(); } catch { bump(); }
   }
@@ -205,15 +216,6 @@ export function observeDesktopActivity(leaseMs: number, readDot = dotProof) {
       resources.add(lease);
       lease.onRpcBroken(broken);
     }
-    if(hostId==='durable'){
-      for(const field of ['cachedThreadIds','threadStatuses','hasFetchedRecentConversations']){
-        await listen({type:'host',field}, data=>{
-          if(identity!==owner)return;
-          bump();
-          try{cloudField(field,data);}catch{durable={};}
-        });
-      }
-    }
     for (const options of [
       {type:'notification',methods:['thread/status/changed','thread/started','thread/closed']},
       {type:'event',event:'turn-started',submissionRequests:{listener:bump}},
@@ -225,6 +227,34 @@ export function observeDesktopActivity(leaseMs: number, readDot = dotProof) {
       {type:'event',event:'mcp-elicitation-request'},
     ]) {
       await listen(options,bump);
+    }
+    if(hostId==='durable'){
+      // A lease can resolve before its first value. A handover closes the
+      // observer on an unknown sample, so retrying alone can miss every value.
+      const fields=['cachedThreadIds','threadStatuses','hasFetchedRecentConversations'];
+      const missing=new Set(fields);
+      const initial=Promise.withResolvers<boolean>();
+      for(const field of fields){
+        await listen({type:'host',field}, data=>{
+          if(identity!==owner)return;
+          try{cloudField(field,data);}catch{durable={};}
+          if(!missing.delete(field))bump();
+          else if(!missing.size)initial.resolve(true);
+        });
+      }
+      if(missing.size){
+        const cancel=()=>initial.resolve(false);
+        const pending={ [Symbol.dispose]: cancel };
+        const timeout=window.setTimeout(cancel,400);
+        resources.add(pending);
+        try {
+          if (!await initial.promise) {
+            blocked('cloud-timeout');
+            throw new Error('Incomplete initial subscription');
+          }
+        }
+        finally { window.clearTimeout(timeout); resources.delete(pending); }
+      }
     }
   }
   async function hasWork({rpc}: Client) {
@@ -268,30 +298,30 @@ export function observeDesktopActivity(leaseMs: number, readDot = dotProof) {
           return status?.type;
         } finally { release(response); }
       }));
-      if (states.some(s=>s!=='idle' && s!=='active')) return 'unknown';
-      if (states.includes('active')) return 'busy';
+      if (states.some(s=>s!=='idle' && s!=='active')) return blocked('thread-status');
+      if (states.includes('active')) return blocked('active-thread','busy');
     }
     return 'idle';
   }
   async function inspect(client: Client, owner:unknown[]): Promise<Status> {
-    if (await hasWork(client)) return 'busy';
+    if (await checked('work',hasWork(client))) return blocked('work','busy');
     if(client.hostId==='durable'){
       const initial=cloudStatus();
-      if(initial!=='idle')return initial;
-      const active=await hasWork(client);
+      if(initial!=='idle')return blocked('cloud-status',initial);
+      const active=await checked('work',hasWork(client));
       requireValue(identity===owner);
-      return active?'busy':cloudStatus();
+      return active?blocked('work','busy'):blocked('cloud-status',cloudStatus());
     }
-    const ids=[...await loaded(client,owner)];
-    const state=await threadStates(client,ids,owner);
+    const ids=[...await checked('thread-list',loaded(client,owner))];
+    const state=await checked('thread-status',threadStates(client,ids,owner));
     if(state!=='idle')return state;
-    const final=await loaded(client,owner);
-    if (final.size!==ids.length || !ids.every(id=>final.has(id))) return 'unknown';
+    const final=await checked('thread-list',loaded(client,owner));
+    if (final.size!==ids.length || !ids.every(id=>final.has(id))) return blocked('thread-list');
     requireValue(identity===owner);
     const previous=membership.get(client);
     if (previous && (previous.size!==final.size || ids.some(id=>!previous.has(id)))) bump();
     membership.set(client,final);
-    return await hasWork(client)?'busy':'idle';
+    return await checked('work',hasWork(client))?blocked('work','busy'):'idle';
   }
 
   function input(event:Event) {
@@ -329,7 +359,9 @@ export function observeDesktopActivity(leaseMs: number, readDot = dotProof) {
     document.removeEventListener('resume',input);
     window.removeEventListener('pagehide',close);
   }
-  async function sample(confirm=false):Promise<ActivitySnapshot & {auxiliary?:true}> {
+  async function sample(confirm=false):Promise<ActivitySnapshot & {auxiliary?:true; issue?:string}> {
+    issue=undefined;
+    let step='registry';
     let dot:Status|undefined;
     try {
       requireValue(!closed && !frozen);
@@ -342,8 +374,13 @@ export function observeDesktopActivity(leaseMs: number, readDot = dotProof) {
       if (!matches(current.identity)) {
         disconnect();
         identity=current.identity;
+        const starting=generation;
+        step='subscription';
         await Promise.all(current.clients.map(c=>subscribe(c,current.identity)));
+        step=generation!==starting?'input':'registry';
+        requireValue(!closed && !frozen && generation===starting && matches(discover().identity));
       }
+      step='dot';
       const refresh:Promise<unknown>[]=[];
       let proof=readDot(current.scope,refresh,verifiedLists,confirm);
       if(refresh.length){
@@ -357,6 +394,7 @@ export function observeDesktopActivity(leaseMs: number, readDot = dotProof) {
       if (!sameDot(proof.stamp)) bump();
       dotStamp=proof.stamp;
       const before=generation;
+      step='activity-unknown';
       const states=await Promise.all(current.clients.map(client=>inspect(client,identity)));
       if(proof.background){
         const cloud=current.clients.find(client=>client.hostId==='durable');
@@ -370,17 +408,24 @@ export function observeDesktopActivity(leaseMs: number, readDot = dotProof) {
           if(dot==='idle')dot=linked;
         }
       }
+      step='stability';
       const after=discover();
       const final=readDot(after.scope,undefined,verifiedLists);
       requireValue(matches(after.identity) && !closed && !frozen && final.state===proof.state && sameDot(final.stamp));
       if (dot) states.push(dot);
       const state=!states.length || states.includes('unknown')?'unknown':
         composing || before!==generation || states.includes('busy')?'busy':'idle';
-      if (state!=='idle') bump();
-      return {state,generation,...dot?{dot}:{},...final.issue?{dotIssue:final.issue}:{}};
+      if (state!=='idle') {
+        const dotBlocked=(dot && dot!=='idle') || proof.background?.busy;
+        blocked(composing || before!==generation?'input':dotBlocked?'dot':'activity-unknown');
+        bump();
+      }
+      return {state,generation,...dot?{dot}:{},...final.issue?{dotIssue:final.issue}:{},
+        ...diagnostic && state!=='idle'?{issue}:{}};
     } catch {
       disconnect();
-      return {state:'unknown',generation,...dot || document.querySelector('[data-dot-composer]')?{dot:'unknown'}:{}};
+      return {state:'unknown',generation,...diagnostic?{issue:issue??step}:{},
+        ...dot || document.querySelector('[data-dot-composer]')?{dot:'unknown'}:{}};
     }
   }
   function stable(expected:number) {

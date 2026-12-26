@@ -7,8 +7,8 @@ import type { Rpc } from './desktop-requests.ts';
 type Page = {sessionId:string; objectId?:string; generation?:number};
 type Target = {targetId:string; type:string; url:string};
 
-export function activityExpression() {
-  return '('+observeDesktopActivity.toString()+')(15000,'+dotProof.toString()+')';
+export function activityExpression(diagnostic = false) {
+  return '('+observeDesktopActivity.toString()+')(15000,'+dotProof.toString()+(diagnostic?',true':'')+')';
 }
 
 // Independent CDP sessions survive both workers' pause/dispose. A page handle
