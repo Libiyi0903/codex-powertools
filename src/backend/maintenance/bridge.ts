@@ -24,11 +24,11 @@ export function workerMaintenance(entry: string, home: string | undefined,
         center?.paused();
         return;
       }
-      // V3 lacks the diagnostic. V4 retains its startup copy of the Dot
+      // V3 lacks the diagnostic. V4 and V5 retain their startup copy of the Dot
       // observer after a source hot swap. Replace only the one-shot probe,
       // never its eligibility gate, scheduled checks, offers or installer.
-      if (settings.updaterVersion === 3 || settings.updaterVersion === 4) {
-        if (settings.updaterVersion === 4 &&
+      if (settings.updaterVersion === 3 || settings.updaterVersion === 4 || settings.updaterVersion === 5) {
+        if (settings.updaterVersion >= 4 &&
             (!settings.activityCheck || settings.activityCheck.state === 'checking')) {
           center?.paused();
           return;

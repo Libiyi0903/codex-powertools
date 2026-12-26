@@ -20,13 +20,13 @@ const legacy: MaintenanceView = {
   watching: true, phase: 'error', message: 'old host', components: ['desktop', 'cli'],
 };
 
-for (const version of [3,4]) test(`a v${version} source host uses the worker diagnostic, retaining actions, offers and network ownership`, async t => {
+for (const version of [3,4,5]) test(`a v${version} source host uses the worker diagnostic, retaining actions, offers and network ownership`, async t => {
   const root = await tempdir(t);
   await mkdir(join(root, '.git'));
   const entry = pathToFileURL(join(root, '.runtime', 'a'.repeat(64)+'-bbbbbbbb', 'bootstrap', 'desktop-plugin-worker.ts'));
   const host: MaintenanceView = {
     ...legacy, updaterVersion: version, phase: 'ready',
-    activityCheck: version===4 ? {state:'unknown',dot:'unknown',dotReason:'old observer'} : undefined,
+    activityCheck: version>=4 ? {state:'unknown',dot:'unknown',dotReason:'old observer'} : undefined,
     preferences: { enabled: true, autoCheckUpdates: true, autoInstallUpdates: false, revision: 0 },
     available: { version: '0.5.1', notes: 'host offer', token: 'only-host-can-confirm' },
   };
@@ -67,7 +67,7 @@ for (const version of [3,4]) test(`a v${version} source host uses the worker dia
     bridge.dispatch('pt:activity');
     assert.equal(bridge.view()?.activityCheck, undefined);
   }
-  if (version===4) {
+  if (version>=4) {
     for (const activityCheck of [undefined, {state:'checking' as const}]) {
       bridge.receive({...host,activityCheck});
       bridge.dispatch('pt:activity');
