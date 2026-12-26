@@ -16,11 +16,11 @@ const receipt = (root:string)=>join(folder(root),'ownership.json');
 const removed = (root:string)=>join(folder(root),'removed');
 const marker = 'codex-powertools/windows-v1';
 type Ownership={managed:boolean; files?:Record<string,string>; path?:boolean; follow?:boolean; footer?:boolean};
-type Options = {
+export type Options = {
   apply:boolean; desktop:boolean; cli:boolean; auto:boolean; statusline:boolean; replace:boolean;
   path:boolean; target?:string; archive?:string; manifest?:string; release?:'main'|'dev';
 };
-function parse(args:string[]):Options|null{
+export function parseSetup(args:string[]):Options|null{
   const options=new Map<string,string>();
   for(let i=0;i<args.length;i++){
     const key=args[i]!;
@@ -228,8 +228,12 @@ async function removeInstallation(root:string,apply:boolean){
 }
 
 export async function setup(root:string,command:string,args:string[]){
-  const o=parse(args);
+  const o=parseSetup(args);
   if(!o||command==='uninstall'&&args.some(a=>!['--apply','--plan'].includes(a)))return 2;
+  if(process.platform==='linux'){
+    const {linuxSetup}=await import('./linux-cli.ts');
+    return linuxSetup(root,command,o);
+  }
   if(command==='uninstall')return uninstall(root,o.apply);
   const packaged=!!(o.archive||o.release);
   const target=packaged?resolve(o.target??join(process.env.LOCALAPPDATA??homedir(),'CodexPowertools')):root;

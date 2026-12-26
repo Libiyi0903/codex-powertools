@@ -10,6 +10,7 @@ export async function approve(question:string) {
   finally{rl.close();}
 }
 export async function hint(root:string,get?:Transport) {
+  if(process.platform==='linux')return '';
   try{
     const center=new UpdateCenter(root,get);
     await center.check('auto');
@@ -26,6 +27,12 @@ export async function updateCommand(root:string,args:string[],get?:Transport) {
     return 0;
   }
   const json=args.includes('--json'), flags=args.filter(v=>v!=='--json');
+  if(process.platform==='linux'){
+    const reason='Linux 源码版暂未提供发行包更新，未访问 Windows 发行源。';
+    if(json)console.log(JSON.stringify({schemaVersion:1,state:'unavailable',source:'powertools',observedAt:Date.now(),data:null,reason}));
+    else console.error(reason);
+    return 3;
+  }
   const [option,value,extra]=flags;
   const onlyCheck=!option||option==='--check'||option==='--status';
   if(extra||onlyCheck&&value||!onlyCheck&&!(option==='--channel'&&['main','dev'].includes(value!))&&
