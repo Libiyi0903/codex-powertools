@@ -309,6 +309,52 @@ test('skip wrong thread, conflicts, invalid units and malformed tail; replace ca
   assert.deepEqual([last.partial, last.responses.length, last.responses[0]?.model], [false, 1, 'gpt-6-luna']);
 });
 
+test('a new member can open the overview before the first history index exists', async t => {
+  const home = await tempdir(t);
+  const state = new DatabaseSync(join(home, 'state_5.sqlite'));
+  try {
+    state.exec('CREATE TABLE threads(id,rollout_path,creator_account_id,creator_user_id)');
+    const reader = localSource(home, salt)(owner);
+    try {
+      for (const hasForeignRows of [false, true]) {
+        if (hasForeignRows) state.exec("INSERT INTO threads VALUES ('other', 'elsewhere', 'account-A', 'member-B')");
+        const empty = await reader.read();
+        assert.equal(empty.state, 'ready');
+        assert.equal(empty.noFiles, true);
+        assert.equal(empty.partial, true);
+        assert.ok(!existsSync(join(home, 'thread_history_1.sqlite')));
+      }
+      const dir = join(home, 'sessions', '2026', '12', '19');
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, 'rollout-2026-12-19T14-05-00-' + threadA + '.jsonl');
+      const text = lines({ type: 'session_meta', payload: { id: threadA, account_scoped: true,
+        creator_account_id: 'account-A', creator_user_id: 'member-A' } }, usage('first', 'one'));
+      writeFileSync(path, text);
+      state.prepare('INSERT INTO threads VALUES (?,?,?,?)').run(threadA, path, 'account-A', 'member-A');
+      // Once the user has a thread, do not claim the statistics are ready
+      // until the history DB can verify the rollout and its projection.
+      assert.deepEqual(await reader.read(), { state: 'unavailable' });
+      const history = new DatabaseSync(join(home, 'thread_history_1.sqlite'));
+      try {
+        history.exec('CREATE TABLE thread_turns(thread_id,turn_id,status,completed_at,duration_ms,error_json);' +
+          'CREATE TABLE thread_history_projection_state(thread_id,next_rollout_byte_offset)');
+        history.prepare('INSERT INTO thread_history_projection_state VALUES (?,?)').run(threadA, Buffer.byteLength(text));
+        history.prepare('INSERT INTO thread_turns VALUES (?,?,?,?,?,?)')
+          .run(threadA, 'one', 'completed', Math.floor(at / 1000), 1200, null);
+        const first = await reader.read();
+        assert.equal(first.state, 'ready');
+        assert.ok(!first.noFiles && !first.partial);
+        const week = first.ranges.week!;
+        assert.deepEqual([week.requests, week.tokens, week.completed], [1, 42, 1]);
+        state.prepare('DELETE FROM threads WHERE id=?').run(threadA);
+        const after = await reader.read();
+        assert.equal(after.state, 'ready');
+        assert.ok(after.noFiles && after.partial && !after.ranges.week!.requests);
+      } finally { history.close(); }
+    } finally { reader.close(); }
+  } finally { state.close(); }
+});
+
 test('real worker returns only summaries over live WAL databases and fails closed on missing schemas', async t => {
   const { file, home, turn, history } = await fixture(t);
   file(lines(context('turn', 'C:\\Users\\secret-owner\\Studio'), usage('secret-response', 'turn')));

@@ -40,7 +40,7 @@ function modelName(x: unknown) {
 
 // Never open recorded directories. Only the known Codex conversation layout
 // can contribute a calendar date, never arbitrary parent names or path text.
-function projectRef(value: unknown, creator: Creator): ProjectRef | null {
+export function projectRef(value: unknown, creator: Creator): ProjectRef | null {
   if (typeof value !== 'string' || value.length > 32767 || /[\p{Cc}\p{Cf}]/u.test(value)) return null;
   const raw = value.replace(/^\\\\\?\\(?=[a-z]:\\)/i, '');
   const windows = /^[a-z]:[\\/][^:"*?<>|]*$/i.test(raw);
@@ -84,6 +84,18 @@ function eventOrigin(p: Record<string, unknown>) {
   return origin;
 }
 
+// The current-thread and historical readers accept the same response fields.
+export function usageRecord(p: Record<string, unknown>, thread: string, at: number, endByte: number, child: boolean): UsageRow | undefined {
+  const u = object(p.usage);
+  if (p.thread_id !== thread || !id(p.response_id) || !Number.isFinite(at) || !id(p.turn_id) || !u ||
+      !isUsageCount(u.input_tokens) || !isUsageCount(u.output_tokens) || !isUsageCount(u.cached_input_tokens) ||
+      u.cached_input_tokens > u.input_tokens || !Number.isSafeInteger(u.input_tokens + u.output_tokens) ||
+      (u.total_tokens != null && u.total_tokens !== u.input_tokens + u.output_tokens)) return;
+  return { id: p.response_id, turn: p.turn_id, at, endByte, model: modelName(p.model), child, origin: eventOrigin(p),
+    input: u.input_tokens, cache: u.cached_input_tokens, output: u.output_tokens,
+    writes: isUsageCount(u.cache_write_input_tokens) ? u.cache_write_input_tokens : null };
+}
+
 function parser(thread: string, creator: Creator) {
   const data: FileRows = { rows: [], invalidUsage: [], started: new Set(), origins: new Map(), ended: new Map(), guardians: new Set(),
     projects: new Map(), timings: [], compactions: new Set(), partial: false, bytes: 0 };
@@ -93,7 +105,7 @@ function parser(thread: string, creator: Creator) {
     if (!first) {
       const prefix = bytes.toString('utf8', 0, 220);
       const type = /"type"\s*:\s*"([^"]+)"/.exec(prefix)?.[1];
-      if (type && !['token_usage_record', 'turn_context', 'event_msg', 'compacted'].includes(type)) return;
+      if (type && !['token_usage_record', 'turn_context', 'event_msg', 'compacted', 'session_meta'].includes(type)) return;
       if (type === 'event_msg') {
         const event = /"payload"\s*:\s*\{\s*"type"\s*:\s*"([^"]+)"/.exec(prefix)?.[1];
         if (event === 'item_completed') {
@@ -121,6 +133,7 @@ function parser(thread: string, creator: Creator) {
       child = !!p.parent_thread_id || !!object(p.source)?.subagent;
       return;
     }
+    if (row?.type === 'session_meta') throw new Error('Mixed session headers');
     if (!p) return;
     // A resumed thread may change working directories. Never reuse the
     // session header or a neighbouring turn to fill a missing context.
@@ -167,21 +180,13 @@ function parser(thread: string, creator: Creator) {
       return;
     }
     if (row?.type !== 'token_usage_record') return;
-    if (p.thread_id !== thread || !id(p.response_id) || !Number.isFinite(at)) {
-      data.partial = true;
+    const record = usageRecord(p, thread, at, endByte, child);
+    if (!record) {
+      if (p.thread_id !== thread || !id(p.response_id) || !Number.isFinite(at)) data.partial = true;
+      else data.invalidUsage.push({ id: p.response_id, at, endByte, turn: id(p.turn_id) ? p.turn_id : undefined });
       return;
     }
-    const u = object(p.usage);
-    if (!id(p.turn_id) || !u ||
-        !isUsageCount(u.input_tokens) || !isUsageCount(u.output_tokens) || !isUsageCount(u.cached_input_tokens) ||
-        u.cached_input_tokens > u.input_tokens || !Number.isSafeInteger(u.input_tokens + u.output_tokens) ||
-        (u.total_tokens != null && u.total_tokens !== u.input_tokens + u.output_tokens)) {
-      data.invalidUsage.push({ id: p.response_id, at, endByte, turn: id(p.turn_id) ? p.turn_id : undefined });
-      return;
-    }
-    data.rows.push({ id: p.response_id, turn: p.turn_id, at, endByte, model: modelName(p.model), child, origin: eventOrigin(p),
-      input: u.input_tokens, cache: u.cached_input_tokens, output: u.output_tokens,
-      writes: isUsageCount(u.cache_write_input_tokens) ? u.cache_write_input_tokens : null });
+    data.rows.push(record);
   }
   let pieces: Buffer[] = [], length = 0;
   function consume(chunk: Buffer) {

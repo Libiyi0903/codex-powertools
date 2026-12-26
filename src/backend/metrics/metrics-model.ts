@@ -176,6 +176,8 @@ export class MetricAccumulator {
 
   matchesTurn(id: string) { return this.#turnId === id; }
 
+  latestTurnId() { return this.#turnId ?? undefined; }
+
   // A revision continues the retained observations and deduplication sets.
   // Only its own requests can supply the current window and cumulative counters.
   beginRevision() {
