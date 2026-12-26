@@ -94,14 +94,17 @@ async function check() {
   }
   await cp(join(project, 'src'), join(root, 'src'), { recursive: true });
   await writeFile(join(root, 'package.json'), '{"type":"module"}');
-  const session = await makeSession(home, threadA, 'Alpha');
+  // As in lifecycle.ts, the native app owns empty-home and may create an
+  // authoritative SQLite index there. Synthetic threads belong to the worker.
+  const fixtureHome = join(dir, 'fixture-home');
+  const session = await makeSession(fixtureHome, threadA, 'Alpha');
   await mkdir(session.cwd);
   if (originalTag) {
     // Only our empty test profile exposes the synthetic folder label.
     const gitUI = join(root, 'src/frontend/git/branch-menu.ts');
     const source = await readFile(gitUI, 'utf8');
     await writeFile(gitUI, source.replace("mode: 'closed'", "mode: 'open'"));
-    await mkdir((await makeSession(home, threadB, 'Bravo')).cwd);
+    await mkdir((await makeSession(fixtureHome, threadB, 'Bravo')).cwd);
   }
   const io = controls(root);
   await io.initialize();
@@ -120,6 +123,8 @@ async function check() {
       if (await test()) return;
       await wait(100);
     }
+    const current = await state();
+    console.error('Desktop fixture timeout', { stage, phase: current.phase, counts: current.summary?.counts });
     assert.fail('Timed out');
   };
   const command = async (action: string) => writeFile(io.command, JSON.stringify({ run: io.run, action }));
@@ -176,7 +181,7 @@ async function check() {
       console.log(JSON.stringify({ before, after }));
     }
     stage = 'mounted-after-ready';
-    running = runHost(pipe, io, root, home, 135).catch(() => { failed = true; });
+    running = runHost(pipe, io, root, fixtureHome, 135).catch(() => { failed = true; });
     const mounted = () => evaluate('!!fixture.host() && !!fixture.gitHost() && fixture.inline() && fixture.nativeIntact() && ' +
       'fixture.editor.textContent === "test draft" && fixture.root.querySelectorAll("[data-codex-powertools]").length === 1');
     await until(async () => (await state()).summary?.counts?.bound === 1 && await mounted());
