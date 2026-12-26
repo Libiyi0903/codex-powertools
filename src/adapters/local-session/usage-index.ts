@@ -4,8 +4,8 @@ import { basename, join, normalize } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { QuotaOwner } from '../../contracts/quota.ts';
 import type { LocalDataset, LocalOrigin } from '../../contracts/local-usage.ts';
-import { combineOrigin, RolloutCache, UnscopedFile } from './usage-records.ts';
-import type { Creator, UsageRow } from './usage-records.ts';
+import { combineOrigin, combineProject, RolloutCache, UnscopedFile } from './usage-records.ts';
+import type { Creator, Delivery, ProjectRef, UsageRow } from './usage-records.ts';
 
 type Thread = Creator & { path: string };
 type File = { path: string; thread: string; version: string };
@@ -139,10 +139,46 @@ function projections(home: string, files: File[], since: number) {
 }
 
 type Located = { row: UsageRow; thread: string; origin?: LocalOrigin };
+type TurnTiming = { completedAt: number; latency?: number | null; items: Map<string, Delivery | null> };
 function same(a: Located, b: Located) {
   const x = a.row, y = b.row;
   return a.thread === b.thread && x.child === y.child && x.turn === y.turn && x.at === y.at && x.input === y.input &&
     x.cache === y.cache && x.output === y.output && x.writes === y.writes && x.model === y.model;
+}
+
+// Distinguish residual collisions without sending paths or hashes to the UI.
+function folderAlias(index: number) {
+  let alias = '';
+  for (; index >= 0; index = Math.floor(index / 26) - 1) {
+    alias = String.fromCharCode(65 + index % 26) + alias;
+  }
+  return alias;
+}
+
+// Keep the same folder labels across time and origin filters.
+// Only verified, counted responses can influence these display labels.
+function projectLabels(ids: Map<string, Located | null>, guardians: Set<string>, projects: Map<string, ProjectRef | null>) {
+  const names = new Map<string, string>();
+  for (const [id, item] of ids) {
+    if (!item || guardians.has(id)) continue;
+    const project = projects.get(item.thread + '/' + item.row.turn);
+    if (project && !names.has(project.key)) names.set(project.key, project.name);
+  }
+  const groups = new Map<string, string[]>();
+  for (const [key, name] of names) {
+    const label = name.toLowerCase();
+    const group = groups.get(label) ?? [];
+    group.push(key);
+    groups.set(label, group);
+  }
+  for (const [label, keys] of groups) {
+    if (keys.length > 1) {
+      keys.sort().forEach((key, i) => names.set(key, names.get(key) + ' · 同名目录 ' + folderAlias(i)));
+    } else if (['未归属', '未归属项目', '其他目录', '其他项目'].includes(label)) {
+      names.set(keys[0]!, label + ' · 目录');
+    }
+  }
+  return names;
 }
 
 export class LocalIndex {
@@ -178,6 +214,8 @@ export class LocalIndex {
     if (threads.size !== active.size) issue('missingFile', threads.size - active.size);
     const valid = new Map<string, string>();
     const turnOrigins = new Map<string, LocalOrigin>();
+    const turnProjects = new Map<string, ProjectRef | null>();
+    const timings = new Map<string, TurnTiming | null>();
     const ids = new Map<string, Located | null>();
     const skipped: { id: string; at: number; pending: boolean }[] = [];
     const guardians = new Set<string>(), compactions = new Set<string>();
@@ -218,13 +256,47 @@ export class LocalIndex {
         }
         for (const id of data.guardians) guardians.add(id);
         for (const id of data.compactions) compactions.add(id);
+        // These events have turn IDs, never request IDs. Merge copies by
+        // logical turn and reply item, dropping contradictory observations.
+        for (const sample of data.timings) {
+          const turn = projected.get(sample.turn);
+          if (turn?.status !== 'completed' || turn.completed_at == null || sample.at >= now) continue;
+          const key = thread + '/' + sample.turn;
+          let timing = timings.get(key);
+          if (timing === null) continue;
+          const terminal = data.ended.get(sample.turn);
+          if ((timing && timing.completedAt !== turn.completed_at) ||
+              (terminal !== undefined && terminal?.status !== 'completed')) {
+            timings.set(key, null);
+            continue;
+          }
+          const duration = 'firstTokenMs' in sample ? sample.firstTokenMs : sample.durationMs;
+          if (turn.duration_ms != null && duration > turn.duration_ms) continue;
+          if (!timing) timings.set(key, timing = { completedAt: turn.completed_at, items: new Map() });
+          if ('firstTokenMs' in sample) {
+            const old = timing.latency;
+            timing.latency = old === undefined || old === sample.firstTokenMs ? sample.firstTokenMs : null;
+          } else {
+            const old = timing.items.get(sample.id);
+            if (old === undefined) timing.items.set(sample.id, sample);
+            else if (old && (old.start !== sample.start || old.durationMs !== sample.durationMs || old.tokens !== sample.tokens)) {
+              timing.items.set(sample.id, null);
+            }
+          }
+        }
         for (const [turn, origin] of data.origins) {
           if (!projected.has(turn)) continue;
           const key = thread + '/' + turn;
           turnOrigins.set(key, combineOrigin(turnOrigins.get(key), origin)!);
         }
+        for (const [turn, project] of data.projects) {
+          if (!projected.has(turn)) continue;
+          const key = thread + '/' + turn;
+          turnProjects.set(key, combineProject(turnProjects.get(key), project));
+        }
         for (const row of data.invalidUsage) {
           if (row.at < since || row.at >= now) continue;
+          if (row.turn && projected.has(row.turn)) timings.set(thread + '/' + row.turn, null);
           count('invalidUsage');
           skipped.push({ id: row.id, at: row.at, pending: row.endByte > offset });
         }
@@ -239,7 +311,11 @@ export class LocalIndex {
           const previous = ids.get(row.id);
           if (previous === undefined) ids.set(row.id, next);
           else if (!previous || !same(previous, next)) {
-            if (previous) skipped.push({ id: row.id, at: previous.row.at, pending: false });
+            timings.set(thread + '/' + row.turn, null);
+            if (previous) {
+              timings.set(previous.thread + '/' + previous.row.turn, null);
+              skipped.push({ id: row.id, at: previous.row.at, pending: false });
+            }
             skipped.push({ id: row.id, at: row.at, pending: false });
             ids.set(row.id, null);
             count('conflictingResponse');
@@ -257,6 +333,7 @@ export class LocalIndex {
     }
     // Projection joins are version-specific. A copied record in a later
     // version still belongs to the same logical thread and turn.
+    const labels = projectLabels(ids, guardians, turnProjects);
     const classifications = new Map<string, { guardianOnly: boolean; model: string | null; origin: LocalOrigin }>();
     for (const [id, item] of ids) {
       if (!item) continue;
@@ -270,10 +347,13 @@ export class LocalIndex {
         guardianOnly: guardian && (previous?.guardianOnly ?? true),
         model: previous && previous.model !== row.model ? null : row.model,
       });
+      const project = guardian ? null : turnProjects.get(turn);
       result.responses.push({ at: row.at, model: row.model, input: row.input, cache: row.cache, origin,
+        ...(project && { project: labels.get(project.key) }),
         writes: row.writes, output: row.output, child: row.child, guardian, compaction: compactions.has(id) });
     }
     const ended = new Set<string>();
+    const deliveryGroups = new Map<string, number>();
     for (const [version, thread] of valid) for (const turn of turns.get(version)!.values()) {
       const key = thread + '/' + turn.turn_id;
       const status = turn.status, meta = classifications.get(key);
@@ -287,7 +367,14 @@ export class LocalIndex {
       const event = key + '/' + at + '/' + status;
       if (ended.has(event)) continue;
       ended.add(event);
+      const timing = status === 'completed' && meta?.model ? timings.get(key) : null;
+      const matching = timing?.completedAt === turn.completed_at ? timing : null;
+      const deliveries = matching && [...matching.items.values()].flatMap(item =>
+        item ? [{ tokens: item.tokens, durationMs: item.durationMs, start: item.start }] : []);
+      if (deliveries?.length && !deliveryGroups.has(thread)) deliveryGroups.set(thread, deliveryGroups.size);
       result.turns.push({ at, status, model: meta?.model ?? null, origin: meta?.origin ?? turnOrigins.get(key) ?? 'unknown',
+        ...(matching?.latency != null && { firstTokenMs: matching.latency }),
+        ...(deliveries?.length && { deliveries, deliveryGroup: deliveryGroups.get(thread) }),
         durationMs: typeof turn.duration_ms === 'number' && turn.duration_ms >= 0 ? turn.duration_ms : null,
         error: status === 'failed' ? failures.get(turn.category ?? '') ?? '其他错误' : null });
     }

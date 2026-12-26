@@ -164,7 +164,7 @@ test('Latest can reach into the six preceding calendar dates without extending t
   assert.equal(summarizeLocal(data, now).ranges.latest!.start, date(14));
 });
 
-test('Only top eight model rows and the last 50 failures are sent, without extra source fields', () => {
+test('All models contribute to distribution, only eight timelines and 50 failures are sent without extra fields', () => {
   const responses = Array.from({ length: 10 }, (_, i) => ({
     ...row({ model: 'model-' + i, input: 1000 + i }), id: 'private-id',
   }));
@@ -172,12 +172,111 @@ test('Only top eight model rows and the last 50 failures are sent, without extra
   const result = summary(responses, turns);
   assert.equal(result.models.length, 8);
   assert.equal(result.models[0]!.model, 'model-9');
+  assert.equal(result.modelStats.length, 10);
+  assert.equal(result.modelStats.reduce((n, m) => n + m.tokens, 0), result.tokens);
+  assert.equal(result.projects[0]!.models.length, 10);
   assert.equal(result.requests, 10);
   assert.equal(result.failed, 55);
   assert.equal(result.errors.length, 50);
   assert.equal(result.errors[0]!.at, now - 46);
   assert.equal(result.errors.at(-1)!.at, now - 95);
   assert.doesNotMatch(JSON.stringify(result), /private/);
+});
+
+test('model and project totals reconcile across buckets, prices, sources and half-open periods', () => {
+  const responses = [
+    row({ at: date(14), project: 'A', origin: 'cli' }),
+    row({ at: date(15), project: 'B', model: 'gpt-6-luna', child: true }),
+    row({ project: 'B', writes: null, output: 0 }),
+    row({ project: 'A', input: 272001, cache: 272000, output: 1, compaction: true }),
+    row({ project: 'A', model: null }), row({ model: 'custom' }),
+    row({ project: 'free', input: 0, output: 0, cache: 0 }),
+    row({ project: 'excluded', guardian: true }), row({ project: 'excluded', at: now }),
+  ];
+  const { ranges, byOrigin } = summarizeLocal({ responses, turns: [], partial: false }, now, now + day, true);
+  const s = ranges.week!;
+  const astra = s.modelStats[0]!;
+  assert.deepEqual([astra.model, astra.requests, astra.input, astra.cache, astra.output, astra.priced, astra.cost],
+    ['gpt-6.3-astra', 4, 272201, 272120, 6, 3, .21822]);
+  const [a, b, missing, free] = s.projects;
+  assert.deepEqual(s.projects.map(p => p.project), ['A', 'B', null, 'free']);
+  assert.deepEqual([a!.requests, a!.tokens, a!.cost, a!.priced], [3, 272212, .21822, 2]);
+  assert.deepEqual([a!.buckets[0]!.requests, a!.buckets[1], a!.buckets[31]!.priced], [1, null, 1]);
+  assert.equal(b!.buckets.at(-1)!.cost, null);
+  assert.equal(missing!.cost, null);
+  assert.equal(free!.cost, 0);
+  assert.deepEqual(byOrigin!.cli.week!.projects.map(p => p.project), ['A']);
+  for (const range of Object.values(ranges)) {
+    for (const rows of [range.projects, range.modelStats]) {
+      for (const key of ['requests', 'tokens', 'priced'] as const) {
+        assert.equal(rows.reduce((n, item) => n + item[key], 0), range[key]);
+      }
+      assert.ok(Math.abs(rows.reduce((n, item) => n + (item.cost ?? 0), 0) - (range.cost ?? 0)) < 1e-10);
+    }
+    for (const project of range.projects) {
+      assert.equal(project.buckets.length, 32);
+      assert.equal(project.models.reduce((n, m) => n + m.tokens, 0), project.tokens);
+      assert.equal(project.buckets.reduce((n, b) => n + (b?.requests ?? 0), 0), project.requests);
+    }
+    for (const [i, point] of range.points.entries()) {
+      assert.equal(range.projects.reduce((n, p) => n + (p.buckets[i]?.tokens ?? 0), 0), point.tokens);
+    }
+  }
+});
+
+test('completed turn latency and duration-weighted reply rates never inflate request counts', () => {
+  const timed = { ...turn(now - 1, 'completed'), model: row().model, deliveryGroup: 0, firstTokenMs: 650, deliveries: [
+    { tokens: 20, durationMs: 500 }, { tokens: 19, durationMs: 501 }, { tokens: 58, durationMs: 1 },
+    { tokens: 2.5, durationMs: 3 }, { tokens: 0, durationMs: 2 }, { tokens: 3, durationMs: 0 },
+    { tokens: -1, durationMs: 3 }, { tokens: 42, durationMs: .5 },
+  ] };
+  const result = summary([row(), row({ model: 'gpt-6-luna' })], [
+    timed, { ...timed, firstTokenMs: 1050, deliveries: [{ tokens: 180, durationMs: 1500 }] },
+    { ...timed, status: 'failed' }, { ...timed, status: 'interrupted' }, { ...timed, model: null },
+    { ...timed, at: now }, { ...timed, at: date(14) - 1 },
+  ]);
+  const model = result.modelStats.find(m => m.model === timed.model)!;
+  assert.deepEqual([model.requests, model.firstTokenMs, model.firstTokenSamples, model.speedSamples,
+    model.avgSpeed, model.peakSpeed], [1, 850, 2, 4, 277000 / 2502, 120]);
+  const empty = result.modelStats.find(m => m.model !== timed.model)!;
+  assert.deepEqual([empty.firstTokenMs, empty.avgSpeed, empty.peakSpeed], [null, null, null]);
+  assert.doesNotMatch(JSON.stringify(result), /deliveryGroup|deliveries|durationMs":500/);
+});
+
+test('rolling peaks follow message time within a thread and never join separate sessions or models', () => {
+  const model = row().model;
+  function timed(deliveryGroup: number, tokens: number, start: number): LocalTurn {
+    return { ...turn(now - 1, 'completed'), model, deliveryGroup, origin: 'desktop',
+      deliveries: [{ tokens, durationMs: 1000, start }] };
+  }
+  // Index projections can share the same second and arrive in reverse order.
+  const turns = [100, 90, 10, 10, 10].map((n, i) => timed(0, n, now - 5000 + i * 1000)).reverse();
+  turns.push({ ...timed(0, 1200, now - 6500), model: 'gpt-6-luna' },
+    { ...timed(1, 5000, now - 6000), origin: 'cli' }, timed(2, 130, now - 5800), timed(2, 20, now - 5400));
+  const data = { responses: [row({ origin: 'desktop' }), row({ origin: 'cli' }),
+    row({ model: 'gpt-6-luna', origin: 'desktop' })], turns, partial: false };
+  const view = summarizeLocal(data, now, undefined, true);
+  const [all, other] = view.ranges.week!.modelStats;
+  assert.deepEqual([all!.speedSamples, all!.avgSpeed, all!.peakSpeed], [8, 5370 / 8, 90]);
+  assert.equal(other!.peakSpeed, 1200);
+  const desktop = view.byOrigin!.desktop.week!.modelStats.find(m => m.model === model)!;
+  assert.deepEqual([desktop.speedSamples, desktop.avgSpeed, desktop.peakSpeed], [7, 370 / 7, 90]);
+  assert.equal(view.byOrigin!.cli.week!.modelStats[0]!.peakSpeed, 5000);
+  assert.doesNotMatch(JSON.stringify(view), /deliveryGroup|deliveries/);
+});
+
+test('windows reset at range boundaries and never invent a peak from isolated turns', () => {
+  const one: LocalTurn = { ...turn(now - 1, 'completed'), model: row().model, firstTokenMs: 4814,
+    deliveries: [{ tokens: 50, durationMs: 1000 }] };
+  const other = { ...one, firstTokenMs: 4815, deliveries: [{ tokens: 40, durationMs: 1000 }] };
+  const isolated = summary([row()], [one, other]).modelStats[0]!;
+  assert.deepEqual([isolated.speedSamples, isolated.avgSpeed, isolated.peakSpeed, isolated.firstTokenMs],
+    [2, 45, null, 4814.5]);
+  const turns = [{ ...one, deliveryGroup: 0 }, { ...other, deliveryGroup: 1 },
+    { ...one, deliveryGroup: 0, at: now - day, deliveries: [{ tokens: 80, durationMs: 1000 }] }];
+  const { ranges } = summarizeLocal({ responses: [row()], turns, partial: false }, now);
+  assert.equal(ranges.today!.modelStats[0]?.peakSpeed, null);
+  assert.equal(ranges.week!.modelStats[0]?.peakSpeed, 50);
 });
 
 test('Malformed counts never contaminate totals, upstream partial evidence is preserved', () => {

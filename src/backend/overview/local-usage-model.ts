@@ -1,5 +1,7 @@
 import { isUsageCount } from '../../contracts/usage-count.ts';
-import type { LocalBucket, LocalDataset, LocalOrigin, LocalRanges, LocalResponse, LocalSummary, LocalTurn, LocalView } from '../../contracts/local-usage.ts';
+import { deliveryRate, deliverySummary, type Delivery } from '../metrics/delivery-speed.ts';
+import type { LocalBucket, LocalDataset, LocalOrigin, LocalRanges, LocalResponse, LocalSummary,
+  LocalTotals, LocalTurn, LocalView, ModelStats, ModelTotals, ProjectStats } from '../../contracts/local-usage.ts';
 
 const day = 86_400_000, slots = 32, heatSlots = 53 * 7;
 const priceDate = '2026-12-21';
@@ -36,17 +38,69 @@ function midnight(ms: number, offset = 0) {
   return new Date(local.getFullYear(), local.getMonth(), local.getDate() + offset).getTime();
 }
 
-function bucket(start: number, end: number): LocalBucket {
-  return { start, end, requests: 0, tokens: 0, cost: null, priced: 0 };
+function totals(): LocalTotals {
+  return { requests: 0, tokens: 0, cost: null, priced: 0 };
 }
 
-function add(target: LocalBucket, tokens: number, amount: number | null) {
+function bucket(start: number, end: number): LocalBucket {
+  return { start, end, ...totals() };
+}
+
+function add(target: LocalTotals, tokens: number, amount: number | null) {
   target.requests++;
   target.tokens += tokens;
   if (amount !== null) {
     target.priced++;
     target.cost = (target.cost ?? 0) + amount;
   }
+}
+
+function toDollars(target: LocalTotals) {
+  if (target.cost !== null) target.cost /= 100_000_000;
+}
+
+function byTokens(a: ModelTotals, b: ModelTotals) {
+  return b.tokens - a.tokens || a.model.localeCompare(b.model);
+}
+
+// Only a completed turn with one verified model can contribute latency or
+// delivery samples. A delivery is never counted as an additional request.
+function timing() {
+  const series = new Map<number | LocalTurn, (Delivery & { start: number })[]>();
+  return { firstMs: 0, firstCount: 0, series };
+}
+function observe(samples: ReturnType<typeof timing>, turn: LocalTurn) {
+  if (isUsageCount(turn.firstTokenMs)) {
+    samples.firstMs += turn.firstTokenMs;
+    samples.firstCount++;
+  }
+  if (!turn.deliveries?.length) return;
+  // Without a verified thread grouping, at most this turn can share a window.
+  const group = turn.deliveryGroup ?? turn;
+  let series = samples.series.get(group);
+  if (!series) samples.series.set(group, series = []);
+  for (const { tokens, durationMs, start } of turn.deliveries) {
+    series.push({ tokens, durationMs, start: start ?? turn.at });
+  }
+}
+
+function summarizeTiming(stats: ModelStats, samples: ReturnType<typeof timing>) {
+  stats.firstTokenSamples = samples.firstCount;
+  stats.firstTokenMs = samples.firstCount ? samples.firstMs / samples.firstCount : null;
+  let tokens = 0, ms = 0;
+  for (const series of samples.series.values()) {
+    // File and SQLite iteration order can differ from message chronology.
+    const summary = deliverySummary(series.sort((a, b) => a.start - b.start));
+    tokens += summary.tokens;
+    ms += summary.ms;
+    stats.speedSamples += summary.count;
+    if (summary.count > 1 && summary.peak !== null) {
+      stats.peakSpeed = Math.max(stats.peakSpeed ?? 0, summary.peak);
+    }
+  }
+  stats.avgSpeed = deliveryRate(tokens, ms);
+  // Isolated single-message estimates cannot set a multi-sample model peak.
+  if (stats.speedSamples === 1) stats.peakSpeed = stats.avgSpeed;
 }
 
 type PricedResponse = { row: LocalResponse; amount: number | null };
@@ -59,11 +113,12 @@ function summarizeRange(responses: PricedResponse[], turns: LocalTurn[], start: 
     return Array.from({ length: count }, (_, i) => bucket(boundary(i), boundary(i + 1)));
   }
   const points = intervals(slots), heat = intervals(heatSlots);
-  const models = new Map<string, LocalSummary['models'][number]>();
+  const models = new Map<string, { stats: ModelStats; buckets: number[]; samples: ReturnType<typeof timing> }>();
+  const projects = new Map<string | null, { stats: ProjectStats; models: Map<string, ModelTotals> }>();
   const result: LocalSummary = {
     ...bucket(start, end), points, heat, input: 0, cache: 0, output: 0,
     children: 0, compactions: 0, guardians: 0, completed: 0, failed: 0, interrupted: 0,
-    models: [], errors: [],
+    models: [], modelStats: [], projects: [], errors: [],
     turnBuckets: Array.from({ length: slots }, () => ({ completed: 0, failed: 0, interrupted: 0 })),
   };
   // The same filtered events drive cards, sparklines and model rows.
@@ -83,28 +138,60 @@ function summarizeRange(responses: PricedResponse[], turns: LocalTurn[], start: 
     const model = row.model || '未知模型';
     let entry = models.get(model);
     if (!entry) {
-      entry = { model, requests: 0, tokens: 0, buckets: Array<number>(slots).fill(0) };
+      entry = { stats: { ...totals(), model, input: 0, cache: 0, output: 0, firstTokenMs: null,
+        firstTokenSamples: 0, avgSpeed: null, peakSpeed: null, speedSamples: 0 },
+        buckets: Array<number>(slots).fill(0), samples: timing() };
       models.set(model, entry);
     }
-    entry.requests++;
-    entry.tokens += tokens;
+    add(entry.stats, tokens, amount);
+    entry.stats.input += row.input;
+    entry.stats.cache += row.cache;
+    entry.stats.output += row.output;
     entry.buckets[slot]!++;
+
+    const project = row.project || null;
+    let group = projects.get(project);
+    if (!group) {
+      group = { stats: { ...totals(), project, buckets: Array(slots).fill(null), models: [] }, models: new Map() };
+      projects.set(project, group);
+    }
+    add(group.stats, tokens, amount);
+    add(group.stats.buckets[slot] ??= totals(), tokens, amount);
+    let part = group.models.get(model);
+    if (!part) group.models.set(model, part = { ...totals(), model });
+    add(part, tokens, amount);
   }
   if (!Number.isSafeInteger(result.tokens) || !Number.isSafeInteger(result.cost ?? 0)) {
     throw new RangeError('Local usage exceeds integer precision');
   }
   // Keep exact fixed-point totals until all requests have been added. No priced rows
   // means unknown for that bucket, even when a neighbouring bucket has prices.
-  for (const b of [result, ...points, ...heat]) {
-    if (b.cost !== null) b.cost /= 100_000_000;
+  for (const b of [result, ...points, ...heat]) toDollars(b);
+  for (const { stats, models } of projects.values()) {
+    toDollars(stats);
+    for (const b of stats.buckets) if (b) toDollars(b);
+    stats.models = [...models.values()].sort(byTokens);
+    for (const m of stats.models) toDollars(m);
+    result.projects.push(stats);
   }
-  result.models = [...models.values()].sort((a, b) => b.tokens - a.tokens || a.model.localeCompare(b.model)).slice(0, 8);
-  for (const { at, status, durationMs, error, model } of turns) {
+  result.projects.sort((a, b) => b.tokens - a.tokens || (a.project ?? '').localeCompare(b.project ?? ''));
+  for (const turn of turns) {
+    const { at, status, durationMs, error, model } = turn;
     if (at < start || at >= end) continue;
     result[status]++;
     result.turnBuckets[index(at)]![status]++;
     if (status === 'failed') result.errors.push({ at, status, durationMs, error, model });
+    const entry = model && models.get(model);
+    if (entry && status === 'completed') observe(entry.samples, turn);
   }
+  for (const { stats, samples } of models.values()) {
+    toDollars(stats);
+    summarizeTiming(stats, samples);
+    result.modelStats.push(stats);
+  }
+  result.modelStats.sort(byTokens);
+  result.models = result.modelStats.slice(0, 8).map(({ model, requests, tokens }) =>
+    ({ model, requests, tokens, buckets: models.get(model)!.buckets }));
   result.errors.sort((a, b) => b.at - a.at);
   if (result.errors.length > 50) result.errors.length = 50;
   return result;
