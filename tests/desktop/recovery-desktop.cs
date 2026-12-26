@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -16,6 +17,27 @@ public static class RecoveryDesktop {
     }
     [StructLayout(LayoutKind.Sequential)]
     struct Info { public IntPtr process, thread; public int pid, tid; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct PerformanceInfo {
+        public uint cb;
+        public UIntPtr commit, limit, peak, physical, available, cache, kernel, paged, nonpaged, pageSize;
+        public uint handles, processes, threads;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct JobLimits {
+        public long processTime, jobTime;
+        public uint flags;
+        public UIntPtr min, max;
+        public uint processes;
+        public UIntPtr affinity;
+        public uint priority, scheduling;
+        public ulong readOps, writeOps, otherOps, readBytes, writeBytes, otherBytes;
+        public UIntPtr processMemory, jobMemory, peakProcess, peakJob;
+    }
+
+    [DllImport("psapi.dll", SetLastError=true)] static extern bool GetPerformanceInfo(out PerformanceInfo data, uint size);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool SetInformationJobObject(IntPtr job, int type, ref JobLimits data, uint size);
 
     [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern IntPtr CreateDesktop(string name, string device, IntPtr mode, uint flags, uint access, IntPtr attrs);
@@ -31,7 +53,25 @@ public static class RecoveryDesktop {
     [DllImport("kernel32.dll")] static extern bool TerminateJobObject(IntPtr h, uint code);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
 
+    public sealed class Headroom {
+        public ulong AvailableMiB, CommitFreeMiB;
+        // Leave 4 GiB of RAM and 6 GiB of commit capacity for other work.
+        // Reserve another 2 GiB before admitting one isolated desktop.
+        public bool Ready => AvailableMiB >= 6144 && CommitFreeMiB >= 8192;
+        public bool Low => AvailableMiB < 4096 || CommitFreeMiB < 6144;
+    }
+    public static Headroom ReadMemory() {
+        if (!GetPerformanceInfo(out var info, (uint)Marshal.SizeOf<PerformanceInfo>())) throw new Win32Exception();
+        ulong mib(UIntPtr pages) => pages.ToUInt64() * info.pageSize.ToUInt64() / 1048576;
+        return new Headroom {
+            AvailableMiB = mib(info.available),
+            CommitFreeMiB = info.limit.ToUInt64() > info.commit.ToUInt64() ?
+                (info.limit.ToUInt64() - info.commit.ToUInt64()) * info.pageSize.ToUInt64() / 1048576 : 0
+        };
+    }
+
     public static void Run(string node, string script, string cwd, string block) {
+        if (!ReadMemory().Ready) throw new InvalidOperationException("Insufficient resources before launch");
         string name = "PowertoolsFixture" + Guid.NewGuid().ToString("N");
         IntPtr desktop = CreateDesktop(name, null, IntPtr.Zero, 0, 0x1ff, IntPtr.Zero);
         if (desktop == IntPtr.Zero) throw new Win32Exception();
@@ -41,9 +81,13 @@ public static class RecoveryDesktop {
         var job = CreateJobObject(IntPtr.Zero, null);
         Info info = default;
         try {
+            // KILL_ON_JOB_CLOSE also covers an interrupted controller. Constrain
+            // only this new job and its descendants to BELOW_NORMAL priority.
+            var limits = new JobLimits { flags=0x2000 | 0x20, priority=0x4000 };
+            if (job == IntPtr.Zero || !SetInformationJobObject(job, 9, ref limits, (uint)Marshal.SizeOf<JobLimits>()))
+                throw new Win32Exception();
             // CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED
-            if (job == IntPtr.Zero ||
-                !CreateProcess(node, line, IntPtr.Zero, IntPtr.Zero, false, 0x08000404, env, cwd, ref si, out info))
+            if (!CreateProcess(node, line, IntPtr.Zero, IntPtr.Zero, false, 0x08000404, env, cwd, ref si, out info))
                 throw new Win32Exception();
             if (!AssignProcessToJobObject(job, info.process)) {
                 var error = new Win32Exception();
@@ -51,11 +95,21 @@ public static class RecoveryDesktop {
                 throw error;
             }
             if (ResumeThread(info.thread) == uint.MaxValue) throw new Win32Exception();
-            if (WaitForSingleObject(info.process, 120000) != 0) throw new TimeoutException("Test controller timeout");
+            var timer = Stopwatch.StartNew();
+            while (true) {
+                uint result = WaitForSingleObject(info.process, 500);
+                if (result == 0) break;
+                if (result != 258) throw new Win32Exception();
+                if (ReadMemory().Low) throw new InvalidOperationException("Fixture stopped to preserve memory");
+                if (timer.ElapsedMilliseconds >= 120000) throw new TimeoutException("Test controller timeout");
+            }
         } finally {
             if (job != IntPtr.Zero) { TerminateJobObject(job, 1); CloseHandle(job); }
             if (info.thread != IntPtr.Zero) CloseHandle(info.thread);
-            if (info.process != IntPtr.Zero) CloseHandle(info.process);
+            if (info.process != IntPtr.Zero) {
+                WaitForSingleObject(info.process, 5000);
+                CloseHandle(info.process);
+            }
             Marshal.FreeHGlobal(env);
             CloseDesktop(desktop);
         }

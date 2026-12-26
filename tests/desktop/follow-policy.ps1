@@ -251,6 +251,8 @@ $signal | Add-Member -MemberType ScriptMethod -Name WaitOne -Value {
     return [bool]$case.lateCancel
 }
 $cases=@(
+    @{ list='protected'; expected='managed' },
+    @{ list='stopped'; expected='managed' },
     @{ list='A'; expected='repaired'; otherWindow=$true; visible=1; delay=1; close=1; open=1 },
     @{ list='A'; expected='repaired'; otherWindow=$true; visible=1; failure=351; delay=2; close=2; open=1 },
     @{ list='A'; expected='input-active'; earlyInput=$true; visible=1; delay=1 },

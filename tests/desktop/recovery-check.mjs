@@ -336,6 +336,7 @@ async function test() {
   assert.equal(last.recovery.result, 'restored');
   assert.equal(await builds.skipAutomaticPublish(bad.slice(0,64)), true);
   result.quarantined = true;
+  result.restored = last.release;
   assert.equal(result.rollback, 'rolled-back');
   assert.equal(active.run, io.run);
   result.serviceRestarts = 0;
@@ -359,7 +360,7 @@ async function test() {
   assert(!client.stdio[3].destroyed && !client.stdio[4].destroyed);
   result.failures = readFileSync(join(dirname(io.state), 'failures.jsonl'), 'utf8')
     .trim().split('\n').map(row => JSON.parse(row).reason);
-  assert.deepEqual(result.failures.slice(-4), ['exit', 'exit', 'exit', 'suspended']);
+  assert.deepEqual(result.failures, ['worker-exit', 'worker-exit', 'worker-exit', 'rollback', 'exit', 'exit', 'exit', 'suspended']);
   assert(!existsSync(join(home, 'auth.json')));
   result.passed = true;
   result.stage = 'complete';
