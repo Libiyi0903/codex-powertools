@@ -188,7 +188,8 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
   assert.equal(await values.first().innerText(),'621');
   const initial = await values.allTextContents();
   assert.equal(await overview.locator('.activity').count(),0);
-  assert.equal(await controls.locator(':scope > button').count(),0);
+  assert.deepEqual(await controls.locator(':scope > button').evaluateAll(buttons =>
+    buttons.map(button => button.getAttribute('aria-label'))), ['打开右侧栏']);
   assert.equal(await filters.locator('button').count(),0);
   assert.ok(await refresh.isVisible());
   assert.match(await overview.locator('.cycle .sync-time').innerText(),/19:45 更新/);
@@ -518,6 +519,11 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
     await newCycle({responses:[],...coverage});
     assert.ok(await notice.isHidden());
     assert.match(await scope.innerText(),/暂无可核验的本机会话|缺少账号标记/);
+    if (coverage.noFiles) {
+      assert.match(await scope.innerText(), /在这台电脑.*Codex.*刷新/);
+      assert.doesNotMatch(await overview.innerText(), /本机会话或数据库不可用/);
+      assert.deepEqual(await values.allTextContents(), ['—','—','—']);
+    }
   }
   await newCycle({responses:[]});
   assert.ok(await notice.isVisible());

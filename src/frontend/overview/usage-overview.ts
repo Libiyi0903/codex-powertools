@@ -402,9 +402,12 @@ export function mountOverview(root: HTMLElement, controls: ReturnType<typeof das
     }
     scope.hidden = false;
     if (s.missingUsage) scope.append(span('部分用量记录未能计入，仅显示已读取小计。', 'warning'));
-    if (view.noFiles) scope.append(span('当前成员暂无可核验的本机会话。'));
-    else if (view.unscoped) scope.append(span('已排除缺少账号标记的文件。'));
-    scope.append(span('按 ' + view.priceDate + ' API 标准价估算，实付金额以账单为准。'));
+    if (view.noFiles) {
+      scope.append(span('当前成员暂无可核验的本机会话。请在这台电脑上完成一次 Codex 对话后刷新。'));
+    } else {
+      if (view.unscoped) scope.append(span('已排除缺少账号标记的文件。'));
+      scope.append(span('按 ' + view.priceDate + ' API 标准价估算，实付金额以账单为准。'));
+    }
     if (s.requests) {
       spark(requests.card, s.points.map(p => p.requests));
       spark(tokens.card, s.points.map(p => p.tokens));
