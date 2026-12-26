@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util';
 import { localPath } from '../../src/backend/session/session-activity.ts';
 import type { LocalPeriod, OriginFilter } from '../../src/contracts/local-usage.ts';
 import { accounts, resolveCli } from './accounts.ts';
+import { linuxPrivateHome } from './linux-paths.ts';
 import { dashboard } from './dashboard.ts';
 import { printResult, problem } from './output.ts';
 import type { Source } from './output.ts';
@@ -66,8 +67,11 @@ export async function runCli(args: string[], root: string, updateHint?: () => Pr
     }
     if (command === 'dashboard' && (json || !process.stdin.isTTY || !process.stdout.isTTY))
       return printResult(problem('environment', '面板需要交互终端，请用 codex-pt usage --period 7d --json 或 codex-pt quota。'), json);
-    const home = localPath(process.env.CODEX_HOME ?? join(homedir(), '.codex'));
-    if (!home) return printResult(problem('environment', '请将 CODEX_HOME 指向本机绝对路径。'), json);
+    const raw = process.env.CODEX_HOME ?? join(homedir(), '.codex');
+    const home = process.platform === 'linux' ? linuxPrivateHome(raw) : localPath(raw);
+    if (!home) return printResult(problem('environment', process.platform === 'linux'
+      ? '无法确认 CODEX_HOME 为本机私有目录。请检查绝对路径、共享挂载、链接、目录归属及组和其他用户的写权限。'
+      : '请将 CODEX_HOME 指向本机绝对路径。'), json);
     const ctx = { home, accounts: accounts(home, resolveCli()) };
     if (command === 'dashboard') return await dashboard(ctx, options, updateHint?.());
     source = command === 'quota' ? 'cli' : options.workspace ? 'workspace' : 'local';

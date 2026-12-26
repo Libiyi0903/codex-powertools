@@ -3,6 +3,7 @@ import { setImmediate } from 'node:timers/promises';
 import type { LocalPeriod, LocalView, OriginFilter } from '../../src/contracts/local-usage.ts';
 import type { QuotaOwner } from '../../src/contracts/quota.ts';
 import type { Accounts } from './accounts.ts';
+import { linuxPrivateHome } from './linux-paths.ts';
 import { count, originNames, problem, ready, time } from './output.ts';
 import type { Result, Source } from './output.ts';
 
@@ -49,6 +50,7 @@ export async function quota(ctx: UsageContext, details: boolean, signal: AbortSi
 async function scan(ctx: UsageContext, owner: Member, reset: number | undefined, signal: AbortSignal) {
   const { localSource } = await import('../../src/backend/overview/local-usage-controller.ts');
   signal.throwIfAborted();
+  if (process.platform === 'linux' && linuxPrivateHome(ctx.home) !== ctx.home) throw new Error('Unverified local data root');
   const reader = localSource(ctx.home, ctx.accounts.salt, { splitByOrigin: true })(owner);
   const close = () => reader.close();
   const timeout = setTimeout(close, 60_000);
@@ -130,6 +132,8 @@ export async function session(ctx: UsageContext, id: string | undefined, signal:
     import('../../src/backend/metrics/metrics-reader.ts'),
   ]);
   const home = await realpath(ctx.home);
+  if (process.platform === 'linux' && (home !== ctx.home || linuxPrivateHome(home) !== home))
+    return accountIssue('local', 'identity');
   const found = await resolveThread(id, home);
   if (found.state !== 'bound') return problem('local', '未找到可核验的本机活动会话。');
   const w = found.workspace;

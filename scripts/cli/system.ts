@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
 import { inspectStatusline } from '../statusline/configure.ts';
 import { currentRepository, inspect } from '../../src/adapters/git/git-command.ts';
 import { ResetSources } from '../../src/adapters/reset-radar/radar-sources.ts';
 import { localPath } from '../../src/backend/session/session-activity.ts';
 import type { Installation } from './accounts.ts';
+import { gitCapability, gitDescription, legacyBranch, localWorktree } from './git.ts';
 import { count, plain, problem, ready, time } from './output.ts';
 
 const desktopEntry = (root: string) => join(root, 'scripts', 'control-desktop-plugin.ps1');
@@ -14,31 +15,43 @@ const labels = { 'desktop-bundled': '桌面随附版', standalone: '独立版', 
 export async function doctor(root: string, installation?: Installation) {
   const registered = await inspectStatusline(root);
   const windows = process.platform === 'win32';
-  const git = (process.env.PATH ?? '').split(delimiter).some(entry => {
-    const path = localPath(entry.replace(/^"|"$/g, ''));
-    return path && existsSync(join(path, windows ? 'git.exe' : 'git'));
-  });
-  const desktop = windows && existsSync(desktopEntry(root));
+  const mode = await gitCapability();
+  const git = windows && mode === 'full' ? 'unverified' : mode;
+  const registration = process.platform === 'linux' ? (await import('./linux-desktop.ts')).desktopRegistration() : undefined;
+  const desktop = windows ? existsSync(desktopEntry(root)) : registration === 'installed';
   const data = {
     platform: process.platform, arch: process.arch, node: process.versions.node,
     runtime: Number(process.versions.node.split('.')[0]) >= 24 ? 'verified' : 'unsupported',
     cli: { state: installation ? 'unverified' : 'missing', kind: installation?.kind ?? null },
-    desktop: desktop ? 'unverified' : windows ? 'missing' : 'unsupported',
-    git: git ? 'unverified' : 'missing', statusline: registered.state,
+    desktop: desktop || registration === 'unknown' ? 'unverified' : windows || registration ? 'missing' : 'unsupported',
+    git, statusline: registered.state,
   };
   return ready('environment', data, [
     '环境  ' + data.platform + ' ' + data.arch + '  Node.js ' + data.node + (data.runtime === 'verified' ? '（版本已验证）' : '（需 24 以上）'),
     'Codex CLI  ' + (installation ? labels[installation.kind] + '，协议未验证' : '未找到，请检查 PATH 或 POWERTOOLS_CLI_PATH'),
     '底栏  ' + registered.reason,
-    '桌面  ' + (desktop ? '管理入口存在，客户端与挂载未验证' : windows ? '未找到管理入口' : '当前平台暂不支持管理'),
-    'Git  ' + (git ? '已发现，仓库未验证' : '未找到'),
+    '桌面  ' + (desktop ? '管理入口存在，客户端与挂载未验证' : windows ? '未找到管理入口' :
+      registration === 'unknown' ? '无法确认用户菜单，请用 desktop status 复核' :
+      registration ? '未登记原图标挂载入口，可用 desktop status 核对' : '当前平台暂不支持管理'),
+    'Git  ' + (git === 'unverified' ? '已发现，仓库未验证' : gitDescription(git)),
   ]);
 }
 
 export async function gitStatus(signal: AbortSignal, cwd = process.cwd()) {
   try {
-    const repo = await currentRepository(cwd, signal).catch(() => undefined);
-    if (!repo) return problem('git', '当前目录不在可读取的工作树中，请检查 Git 和工作目录。');
+    signal.throwIfAborted();
+    const mode = await gitCapability();
+    if (mode === 'missing' || mode === 'unavailable') return problem('git', gitDescription(mode));
+    if (mode === 'branch-only') {
+      const info = await legacyBranch(cwd, signal).catch(() => undefined);
+      if (!info) return problem('git', '当前 Git 功能受限，无法确认本地分支。');
+      const head = plain(info.name), blocked = gitDescription(mode);
+      return ready('git', { head, branches: null, blocked }, ['当前分支  ' + head + '（只读）'], blocked);
+    }
+    const tree = process.platform === 'linux' ? await localWorktree(cwd, signal) : undefined;
+    const repo = tree !== null && await currentRepository(tree?.root ?? cwd, signal).catch(() => undefined);
+    if (!repo || tree && (tree.root !== repo.root || tree.dir !== repo.dir || tree.common !== repo.common))
+      return problem('git', '当前目录不在可读取的工作树中，请检查 Git 和工作目录。');
     const { head, branches, blocked } = await inspect(repo, signal);
     const rows = branches.map(b => ({ name: plain(b.name), occupied: !!b.occupied }));
     return ready('git', { head: plain(head), branches: rows, blocked: blocked ?? null },
@@ -100,6 +113,13 @@ const actions = { status: 'Status', start: 'Start', pause: 'Pause', resume: 'Res
 export function isAction(action: string): action is keyof typeof actions { return Object.hasOwn(actions, action); }
 
 export async function desktop(root: string, action: keyof typeof actions) {
+  if (process.platform === 'linux') {
+    const linux = await import('./linux-desktop.ts');
+    if (action === 'status') return linux.linuxDesktopStatus();
+    return problem('desktop', linux.desktopRegistration() === 'not-installed'
+      ? '未安装 Powertools 桌面组件，可使用 desktop status 只读检查。'
+      : '请从 ChatGPT 原图标启动。此 Linux CLI 仅提供 desktop status 只读检查。');
+  }
   const system = localPath(process.env.SystemRoot);
   const script = desktopEntry(root);
   if (process.platform !== 'win32' || !system || !existsSync(script))

@@ -1,16 +1,45 @@
 import { randomUUID } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
-import { statSync, watch } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { lstatSync, statSync, watch } from 'node:fs';
+import type { BigIntStats } from 'node:fs';
+import { isAbsolute, join, posix } from 'node:path';
 import { createInterface } from 'node:readline';
 import { quotaProtocol, usageProtocol } from './account-protocol.ts';
 import type { QuotaRead, QuotaSource } from '../../backend/quota/quota-controller.ts';
 import type { UsageReader, UsageView } from '../../contracts/account-usage.ts';
 
-// Use the CLI shipped with this desktop package. The fallback supports an
-// older launcher that does not supply POWERTOOLS_CODEX_CLI.
+const linuxBundle = '/usr/lib/chatgpt/resources/codex';
+type FileInfo = Pick<BigIntStats, 'uid' | 'mode' | 'dev' | 'ino' | 'size' | 'mtimeNs' | 'ctimeNs' | 'isFile' | 'isDirectory'>;
+
+// linux-daily.py passes the identity of the exact package file it hashed.
+// Never follow a package upgrade or fall back to a CLI on the user's PATH.
+function trustedFile(info: FileInfo, stamp: string) {
+  return info.isFile() && info.uid === 0n && !(info.mode & 0o6022n) && !!(info.mode & 0o001n) &&
+    [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':') === stamp;
+}
+
+export function linuxDesktopCli(env: NodeJS.ProcessEnv, uid: number,
+    inspect: (path: string) => FileInfo = path => lstatSync(path, { bigint: true })) {
+  const state = env.POWERTOOLS_LINUX_STATE;
+  const stamp = env.POWERTOOLS_LINUX_CLI_STAMP;
+  if (uid <= 0 || env.POWERTOOLS_CODEX_CLI !== linuxBundle || !stamp ||
+      !state || !posix.isAbsolute(state) || posix.normalize(state) !== state || state.endsWith('/')) return;
+  try {
+    const root = inspect(state);
+    if (!root.isDirectory() || root.uid !== BigInt(uid) || root.mode & 0o077n) return;
+    for (const path of ['/', '/usr', '/usr/lib', '/usr/lib/chatgpt', '/usr/lib/chatgpt/resources']) {
+      const info = inspect(path);
+      if (!info.isDirectory() || info.uid !== 0n || info.mode & 0o022n) return;
+    }
+    if (trustedFile(inspect(linuxBundle), stamp)) return linuxBundle;
+  } catch { /* Missing, unreadable or replaced package. */ }
+}
+
+// The Windows fallback supports older launchers without POWERTOOLS_CODEX_CLI.
 async function installedCli(signal: AbortSignal): Promise<string | undefined> {
-  if (process.platform !== 'win32' || signal.aborted) return;
+  if (signal.aborted) return;
+  if (process.platform === 'linux') return linuxDesktopCli(process.env, process.getuid!());
+  if (process.platform !== 'win32') return;
   const configured = process.env.POWERTOOLS_CODEX_CLI;
   if (configured && isAbsolute(configured) && /[\\/]app[\\/]resources[\\/]codex\.exe$/i.test(configured)) return configured;
   const shell = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
