@@ -1,3 +1,4 @@
+import { extensionTasksBridge } from './extension-tasks-bridge.ts';
 import { createDom } from '../../frontend/shell/dom.ts';
 import { dashboardControls } from '../../frontend/shell/dashboard-controls.ts';
 import { segmentedControl } from '../../frontend/shell/segmented-control.ts';
@@ -16,6 +17,10 @@ import { describeQuota } from '../../frontend/quota/quota-display.ts';
 import { mountGit } from '../../frontend/git/branch-menu.ts';
 import { mountNavigation } from '../../frontend/shell/sidebar-navigation.ts';
 import { attachPanelWorkspace } from './panel-workspace.ts';
+import { mountChatPort } from '../../frontend/shell/chat-port.ts';
+import { mountSessionHandoff } from '../../frontend/session-handoff/panel.ts';
+import { sessionHandoffFactorySource } from '../../backend/session-handoff/session.ts';
+import { mountTaskCenter } from '../../frontend/task-center/index.ts';
 import { mountDashboard } from '../../frontend/shell/dashboard.ts';
 import { mountSettings } from '../../frontend/shell/settings.ts';
 import { mountOverview } from '../../frontend/overview/usage-overview.ts';
@@ -39,8 +44,9 @@ export function bridgeScript(leaseMs: number, bindingSalt?: string, publicRadar?
   const args = [leaseMs, mountMetrics, positionMetrics, metricsStyle, createQuotaUI, describeQuota,
     mountGit, gitStyle, overlapsNative, watchDesktopQuota, bindingSalt, mountNavigation, mountDashboard,
     dashboardStyle, publicRadar, mountOverview, watchDesktopTask, metricsTemplate, settingsOnly];
-  const helpers = [createDom, dashboardControls, segmentedControl, createRadarLinks, mountRadar, mountSettings, createUsageBreakdown]
-    .map(fn => fn.toString()).join('\n');
+  const helpers = [createDom, dashboardControls, segmentedControl, createRadarLinks, mountRadar, mountSettings, createUsageBreakdown,
+    mountTaskCenter, mountChatPort, mountSessionHandoff]
+    .map(fn => fn.toString()).join('\n') + '\nconst createSessionHandoff = ' + sessionHandoffFactorySource() + ';';
   return '(() => {\n' + helpers + '\nreturn (' + installBridge.toString() + ')(' + args.map(value =>
     typeof value === 'function' ? value.toString() : JSON.stringify(value) ?? 'undefined').join(',') + '); })();true';
 }
@@ -48,7 +54,7 @@ export function bridgeScript(leaseMs: number, bindingSalt?: string, publicRadar?
 // The isolated world disappears on document navigation. The supervisor
 // discards that page binding and rechecks the new document before attaching.
 export function desktop(rpc: Rpc, leaseMs = 8000, changed?: () => void, bindingSalt?: string,
-    initialRadar?: () => RadarView | undefined): Desktop & {
+    initialRadar?: () => RadarView | undefined, tasksEnabled?: () => boolean): Desktop & {
       verifyMounts<T>(poll: () => Promise<T>): Promise<{ summary: T; mounted: string[] }>;
     } {
   // Reuse the worker's page samples. Do not attach another session or collect
@@ -89,6 +95,7 @@ export function desktop(rpc: Rpc, leaseMs = 8000, changed?: () => void, bindingS
             returnByValue: true, silent: true }, sessionId).catch(() => {});
         }
         const bridge = BRIDGE_HANDLE;
+        const tasks = extensionTasksBridge(rpc, sessionId, bindingSalt, leaseMs);
         // The app owns this QueryClient. Keep its read-only subscription
         // scoped to the current document and separate from the UI world.
         let handle: string | undefined;
@@ -139,6 +146,7 @@ export function desktop(rpc: Rpc, leaseMs = 8000, changed?: () => void, bindingS
             receipts?.delete(targetId);
             if (only) {
               settingsOnly = true;
+              await tasks.stop();
               await stopUsage();
             }
             const receipt = await evaluate<SettingsReceipt>(
@@ -156,11 +164,18 @@ export function desktop(rpc: Rpc, leaseMs = 8000, changed?: () => void, bindingS
             if (settingsOnly) throw new Error('Desktop enhancements disabled');
             if (changed && !listening && !disposed) void listen();
             const expression = bridge + (receipts ? '.sample(true)' : '.sample()');
-            const [reading, cache] = await Promise.all([
+            const [reading, cache, batch] = await Promise.all([
               evaluate<Reading & { settingsAvailable?: boolean }>(expression), usage(),
+              tasks.read(!!tasksEnabled?.()),
             ]);
+            if (!disposed && batch && tasksEnabled?.()) reading.extensionTasks = batch;
             if (!disposed && reading.settingsAvailable === true) receipts?.add(targetId);
             return cache && !disposed ? { ...reading, ...cache } : reading;
+          },
+          focusTask: async (...args) => {
+            const focused = await evaluate<boolean>(bridge + '.focusTask(...' + JSON.stringify(args) + ')');
+            if (!focused) return false;
+            return rpc('Page.bringToFront', {}, sessionId).then(() => true, () => false);
           },
           taskStatus: (...args) => evaluate<TaskReading | null>(bridge + '.taskStatus(...' + JSON.stringify(args) + ')'),
           validGit(threadId, revision, seq, taskEpoch, historyVerified) {
@@ -174,6 +189,7 @@ export function desktop(rpc: Rpc, leaseMs = 8000, changed?: () => void, bindingS
           async dispose() {
             disposed = true;
             mounted?.delete(targetId);
+            await tasks.dispose();
             await stopUsage().catch(() => {});
             try { await evaluate(bridge + '?.dispose();true'); }
             catch { /* Gone or reloaded. The lease handles a lost connection. */ }

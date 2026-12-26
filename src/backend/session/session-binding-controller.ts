@@ -16,6 +16,9 @@ import type { LocalSource } from '../overview/local-usage-controller.ts';
 import { GitController, inside } from '../git/git-controller.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { ExtensionRuntime, type ExtensionOptions } from '../enhancements/runtime.ts';
+import { ChatRead } from '../enhancements/chat.ts';
+import { extensionTaskKey } from './extension-tasks.ts';
 type Resolver = (id: string) => Promise<Resolution>;
 type TrackerRadar = Pick<ResetRadar, 'tick' | 'view' | 'refresh' | 'stop'>;
 type WindowStatus = Exclude<Reading['state'], 'identified'> | Resolution['state'] |
@@ -24,7 +27,7 @@ type Cached = { id: string; revision: number; result: Resolution; until: number;
 type Pane = {
   page: Page; cached?: Cached; reader?: MetricsReader; turns?: number; git?: GitController;
   suspended?: { cwd: string; root?: string };
-  resolving?: boolean;
+  resolving?: boolean; chat?: ChatRead;
 };
 type PaneView = {
   state: WindowStatus; quota?: boolean; completed?: boolean;
@@ -34,7 +37,7 @@ type Slot = {
   page: Page; panes: Map<number, Pane>;
   resumeView?: MaintenanceView;
   paneStates?: WindowStatus[];
-  quotaEpoch?: number; owner?: QuotaOwner; checking?: boolean; quotaEligible?: boolean; mirrored?: boolean;
+  ownerRevision?: number; quotaEpoch?: number; owner?: QuotaOwner; checking?: boolean; quotaEligible?: boolean; mirrored?: boolean;
   trackerSerial?: number; radarEligible?: boolean; desktopOwner?: 'account' | 'subscription';
   showingNotice?: boolean;
   coldUsage?: ReturnType<typeof cacheReading>; cacheShown?: boolean; cacheSubscribed?: boolean; cacheReceived?: boolean;
@@ -68,6 +71,8 @@ export class Companion {
   readonly #usage?: UsageSession;
   readonly #local?: LocalSession;
   readonly #maintenance?: MaintenanceBridge;
+  readonly #extensions?: ExtensionOptions;
+  readonly #runtime?: ExtensionRuntime;
   #activeQuota = false;
   // A retired first lookup can only be replaced with fresh subscription evidence.
   #initial?: { id: string; workspace?: string; member?: string; pending?: boolean; subscribed?: boolean } | null;
@@ -86,7 +91,9 @@ export class Companion {
       radar?: TrackerRadar, usage?: UsageReader, local?: LocalSource,
       verifyWorkspace?: (workspace: MetricsReader['workspace']) => Promise<boolean>,
       verifyTurn?: (workspace: MetricsReader['workspace'], turn: string, bytes: number) => Promise<boolean>,
-      maintenance?: MaintenanceBridge) {
+      maintenance?: MaintenanceBridge, extensions?: ExtensionOptions) {
+    if (extensions) this.#runtime = new ExtensionRuntime(extensions);
+    this.#extensions = extensions;
     this.#desktop = desktop;
     this.#maintenance = maintenance;
     this.#resolve = resolve;
@@ -100,6 +107,28 @@ export class Companion {
 
   #allowed(slot: Slot) {
     return !slot.checking && (this.#quota?.permits?.(slot.owner) ?? true);
+  }
+
+  #verifiedOwner(slot: Slot) {
+    if (!slot.quotaEligible || !slot.desktopOwner || !slot.owner?.member || !slot.owner.binding ||
+        slot.checking || !this.#quota?.permits?.(slot.owner)) return;
+    return slot.owner;
+  }
+
+  async #focus(owner: QuotaOwner, target: string) {
+    const route = this.#runtime?.locate(owner,target);
+    if (!route) return false;
+    const dest = this.#slots.get(route.windowKey);
+    const member = dest && this.#verifiedOwner(dest);
+    if (!dest || !member || member.binding !== owner.binding || member.member !== owner.member ||
+        dest.quotaEpoch === undefined || dest.ownerRevision === undefined) return false;
+    const pane = dest.panes.get(route.paneId);
+    if (pane?.cached?.revision !== route.revision || pane.reader?.workspace.threadId !== route.threadId ||
+        pane.resolving || !this.#extensions || !pane.reader.ownerMatches(this.#extensions.salt,member)) return false;
+    const turn = pane.reader.latestTurnId();
+    if (!turn || route.turn !== extensionTaskKey(this.#extensions.salt,'local',route.threadId,turn)) return false;
+    return await dest.page.focusTask?.(route.threadId, route.revision, dest.quotaEpoch, dest.ownerRevision)
+      .catch(() => false) ?? false;
   }
 
   #retireInitial() {
@@ -119,6 +148,10 @@ export class Companion {
         (settings ? action === `pt:pref:enabled:0:${prefs.revision}` : pause === prefs.revision)) {
       this.#pauseSent = true;
       this.#maintenance?.dispatch(`pt:pref:enabled:0:${prefs.revision}`);
+    } else if (typeof action === 'string' && action.startsWith('pt:ext:')) {
+      if (settings && prefs?.enabled && this.#extensions) {
+        void this.#extensions.preferences.change(action, prefs.revision).then(() => this.requestTick());
+      }
     } else if (settings && typeof action === 'string' && action.startsWith('pt:') &&
         !action.startsWith('pt:pref:enabled:')) {
       this.#maintenance?.dispatch(action as MaintenanceAction);
@@ -213,7 +246,8 @@ export class Companion {
         serial: tracker.serial, ...workspace, ...local,
         overviewRefreshing: !!(overview && allowed && slot.desktopOwner &&
           (this.#local?.refreshing ?? this.#usage?.refreshing)),
-        ...(tracker.page === 'settings' ? { settings: maintenance } : {}),
+        ...(tracker.page === 'settings' ? { settings: maintenance && this.#extensions
+          ? { ...maintenance, extensions: this.#extensions.preferences.state } : maintenance } : {}),
         radar: radar?.revision === tracker.radarRevision ? undefined : radar, quota, personal,
       } : undefined,
     };
@@ -238,6 +272,7 @@ export class Companion {
   async #drop(id: string) {
     const slot = this.#slots.get(id);
     this.#slots.delete(id);
+    this.#runtime?.remove(id);
     if (slot) {
       if (id === this.#initial?.id) this.#retireInitial();
       // Losing the last trusted document can hide a logout, even when a
@@ -257,6 +292,8 @@ export class Companion {
     const { reader, git } = pane;
     if (!protectWorkspace) pane.suspended = undefined;
     else if (reader) pane.suspended = { cwd: reader.activity().cwd, root: git?.root };
+    pane.chat?.cancel();
+    pane.chat = undefined;
     pane.reader = undefined;
     pane.turns = undefined;
     pane.git = undefined;
@@ -397,6 +434,7 @@ export class Companion {
         slot.desktopOwner = undefined;
         slot.mirrored = false;
       }
+      slot.ownerRevision = ownerRevision;
       slot.checking = checkingOwner;
       slot.quotaEpoch = quotaEpoch;
       if (quotaOwner && !checkingOwner) {
@@ -534,6 +572,37 @@ export class Companion {
       }));
       if (!current()) return 'switching';
 
+      const owner = this.#verifiedOwner(slot);
+      const enhanced = this.#runtime?.sample(id,owner,page.reading,
+        inputs.map((input,i) => ({input,reader:panes[i]!.reader})));
+      if (enhanced && owner && tracker?.open && tracker.page === 'tasks' && page.reading.taskTarget) {
+        enhanced[0]!.locateFailed = !await this.#focus(owner, page.reading.taskTarget);
+        if (!current() || this.#verifiedOwner(slot) !== owner) return 'switching';
+      }
+      if (enhanced && this.#extensions) for (const [index,input] of inputs.entries()) {
+        const pane = panes[index]!, reader = pane.reader, ext = enhanced[index]!;
+        if (!reader || !owner || input.state !== 'identified' || !ext.verified ||
+            !input.threadId || reader.workspace.threadId !== input.threadId) {
+          pane.chat?.cancel();
+          pane.chat = undefined;
+          continue;
+        }
+        if (!input.chatRequest) { pane.chat?.cancel(); continue; }
+        if (input.chatRequest.kind === 'facts' && reader.activity().cwd !== reader.workspace.cwd) {
+          ext.chat = {seq: input.chatRequest.seq, facts:{}};
+          continue;
+        }
+        const {preferences,home,salt} = this.#extensions;
+        const snapshot = preferences.state;
+        pane.chat ??= new ChatRead();
+        const same = () => current() && this.#verifiedOwner(slot)?.member === owner.member &&
+          this.#verifiedOwner(slot)?.binding === owner.binding && preferences.state === snapshot &&
+          slot.ownerRevision === ownerRevision && slot.quotaEpoch === quotaEpoch &&
+          pane.reader === reader && pane.cached?.revision === input.revision;
+        ext.chat = pane.chat.request(input.chatRequest,reader.workspace,owner,salt,home,
+          snapshot.flags,same,() => this.requestTick());
+      }
+
       // Fold all completed turns and manual clicks into one account sample.
       // Both replies carry the same owner check and quota generation.
       const publicRadar = slot.radarEligible || radarRevision !== undefined ?
@@ -556,6 +625,7 @@ export class Companion {
         const rendered = await slot.page.present({
           revision, threadId, quotaEpoch, ownerRevision, publicRadar: index === 0 ? publicRadar : undefined,
           updateNotice: index === 0 ? notice : undefined,
+          ...(enhanced ? { enhancements: enhanced[index] } : {}),
           ...account, quota: view.quota ? account.quota : undefined, ...(view.frame ?? { label: null }),
         }).catch(() => undefined);
         if (rendered) responded = true;
@@ -630,6 +700,8 @@ export class Companion {
       if (!current()) return { state: 'switching' };
       pane.reader = new MetricsReader(result.workspace);
     }
+    const features = this.#extensions?.preferences.state.flags;
+    if (features) pane.reader?.enableTaskEvidence(features.tasks);
     const metrics = await pane.reader?.readBurst(current);
     if (!current()) return { state: 'switching' };
     if (metrics === 'loading') this.requestTick(30);
@@ -681,6 +753,7 @@ export class Companion {
 
   async #tick(): Promise<Summary> {
     this.#pauseSent = false;
+    this.#runtime?.begin(this.#quota?.generation ?? 0);
     const ids = new Set(await this.#desktop.list());
     if (this.#closed) return { windows: 0, counts: {} };
     await Promise.all([...this.#slots.keys()].filter(id => !ids.has(id)).map(id => this.#drop(id)));
@@ -784,6 +857,7 @@ export class Companion {
 
   async stop(keepPages?: Map<string, Page>) {
     this.#closed = true;
+    this.#runtime?.clear();
     this.#usage?.clear();
     this.#local?.clear();
     clearTimeout(this.#wake);

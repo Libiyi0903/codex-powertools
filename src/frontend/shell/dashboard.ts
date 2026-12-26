@@ -1,3 +1,5 @@
+import { mountTaskCenter } from '../task-center/index.ts';
+import type { EnhancementView } from '../../contracts/enhancement-view.ts';
 import { createDom } from './dom.ts';
 import { dashboardControls } from './dashboard-controls.ts';
 import { segmentedControl } from './segmented-control.ts';
@@ -22,7 +24,7 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
   let radar = settingsOnly ? undefined : mountRadar(describe, dispatch, controls);
   let timer: number | undefined;
   let quota: QuotaView = { state: 'loading' };
-  const navigation = segmentedControl('Powertools 视图', { overview:'概览', radar:'重置雷达', settings:'设置' },
+  const navigation = segmentedControl('Powertools 视图', { overview:'概览', radar:'重置雷达', tasks:'任务分析', settings:'设置' },
     key => switchPage(key), 'tablist');
   const { node:tabs, keys:pages } = navigation;
   let page: typeof pages[number] = 'overview';
@@ -38,8 +40,61 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
   const overviewPane = box('overview');
   const radarPane = radar?.pane ?? box('radar');
   const settings = mountSettings(dispatch, controls);
-  const scroll = box('scroll', box('content', overviewPane, radarPane, settings.pane));
-  const views = { overview: overviewPane, radar: radarPane, settings: settings.pane };
+  const taskList = box('pt-task-list'), waitSummary = el('p','pt-waits');
+  const tasks = box('pt-tasks',taskList,waitSummary);
+  const scroll = box('scroll', box('content', overviewPane, radarPane, tasks, settings.pane));
+  const views = { overview: overviewPane, radar: radarPane, tasks, settings: settings.pane };
+  const taskTab = navigation.buttons[pages.indexOf('tasks')]!;
+  taskTab.hidden = tasks.hidden = true;
+  let center: ReturnType<typeof mountTaskCenter> | undefined;
+  let pending: { key?: string; resolve: (ok: boolean) => void } | undefined;
+  let pendingAttention = false;
+  function clearTasks() {
+    pendingAttention = false;
+    pending?.resolve(false);
+    pending = undefined;
+    center?.dispose();
+    center = undefined;
+    taskList.replaceChildren();
+    waitSummary.textContent = '';
+  }
+  function enhancements(value?: EnhancementView) {
+    const enabled = !!(value?.version === 1 && value.flags.tasks && !settingsOnly);
+    if (taskTab.hidden === enabled) {
+      taskTab.hidden = !enabled;
+      tabs.classList.toggle('with-tasks',enabled);
+      if (!enabled && page === 'tasks') switchPage('overview');
+      else navigation.set(page);
+    }
+    if (!enabled || page !== 'tasks' || timer === undefined) return;
+    if (!value?.verified) {
+      clearTasks();
+      taskList.textContent = '身份待核实';
+      return;
+    }
+    if (!value.tasks) return;
+    if (value.locateFailed !== undefined) {
+      pending?.resolve(!value.locateFailed);
+      pending = undefined;
+    }
+    if (!center) {
+      taskList.replaceChildren();
+      center = mountTaskCenter(taskList,{locate(key) {
+        if (pending || page !== 'tasks' || !timer) return false;
+        return new Promise<boolean>(resolve => { pending = {key,resolve}; changed(); });
+      }});
+    }
+    center.update(value.tasks);
+    if (pendingAttention) {
+      pendingAttention = false;
+      center.showAttention();
+      scroll.scrollTop = 0;
+    }
+    const stats = value.waits;
+    waitSummary.textContent = stats?.count
+      ? '最近 30 天已记录等待 ' + stats.count.toLocaleString() + ' 次 · 共 ' + Math.round(stats.durationMs / 60_000) + ' 分钟'
+      : '';
+  }
   const positions = new Map<typeof pages[number], number>();
   let pendingTop: number | undefined;
   let revoked = false;
@@ -66,14 +121,18 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
     if (settingsOnly || !event.isTrusted || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     const offset = event.key === 'ArrowLeft' ? -1 : 1;
+    const visible = pages.filter((_,i)=>!navigation.buttons[i]!.hidden);
     switchPage(event.key === 'Home' ? 'overview' : event.key === 'End' ? 'settings' :
-      pages[(pages.indexOf(page)+offset+pages.length)%pages.length]!);
+      visible[(visible.indexOf(page)+offset+visible.length)%visible.length]!);
     tabs.querySelector<HTMLElement>('[aria-selected=true]')?.focus();
   };
   function switchPage(next: typeof page, opening = false) {
     if ((settingsOnly && next !== 'settings') || (!opening && page === next)) return;
     if (!opening) positions.set(page, pendingTop ?? scroll.scrollTop);
+    if (next === 'tasks' && taskTab.hidden) return;
+    if (next !== 'tasks') clearTasks();
     page = next;
+    tasks.hidden = page !== 'tasks';
     root.dataset.page = page;
     overviewPane.hidden = page !== 'overview';
     views.radar.hidden = page !== 'radar';
@@ -115,6 +174,7 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
       revoked = true;
       resetPreferences();
     } else if (page === 'overview') pendingTop ??= scroll.scrollTop;
+    clearTasks();
     radar?.clearAccount(timer != null);
     quota = { state: 'loading' };
     usageRevision = localRevision = undefined;
@@ -131,6 +191,7 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
       requestedVersion = undefined;
       if (!keepSettings && !settingsOnly) settings.clear();
       else if (!keepSettings) settings.forgetNotes();
+      clearTasks();
       overview = undefined;
       overviewPane.replaceChildren();
       usageRevision = localRevision = undefined;
@@ -210,7 +271,23 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
     restorePosition(page === 'settings' ? !!view.settings : page === 'radar' ? radar?.revision() != null :
       !!data && data.state !== 'loading' && data.state !== 'idle');
   }
-  return { update, toggle, setMode, clearAccount, remember: (next?: PersonalPreview) => radar?.remember(next),
+  return { update, toggle, setMode, clearAccount, enhancements,
+    openTasks() {
+      if (timer === undefined || taskTab.hidden) return;
+      if (center && page === 'tasks') {
+        center.showAttention();
+        scroll.scrollTop = 0;
+      } else {
+        pendingAttention = true;
+        switchPage('tasks');
+      }
+    },
+    takeTaskTarget() {
+      const key = pending?.key;
+      if (pending) pending.key = undefined;
+      return key;
+    },
+    remember: (next?: PersonalPreview) => radar?.remember(next),
     preload, revision: () => radar?.revision(),
     showUpdate(version: string) {
       pendingTop = undefined;
@@ -219,5 +296,5 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
     },
     page: () => page,
     usageRevision: () => usageRevision, localRevision: () => localRevision,
-    dispose() { window.clearInterval(timer); radar?.close(); root.replaceChildren(); } };
+    dispose() { clearTasks(); window.clearInterval(timer); radar?.close(); root.replaceChildren(); } };
 }

@@ -1,3 +1,5 @@
+import { mountChatPort } from '../shell/chat-port.ts';
+import type { EnhancementView } from '../../contracts/enhancement-view.ts';
 import { createDom } from '../shell/dom.ts';
 import type { Metrics, MetricsView, Portions, Trend } from '../../contracts/metrics.ts';
 import type { QuotaView } from '../../contracts/quota.ts';
@@ -7,7 +9,7 @@ import type { createQuotaUI } from '../quota/quota-panel.ts';
 // Serialized for an isolated world. Dependencies are explicitly supplied.
 // Render text through DOM APIs, never interpret rollout data as markup.
 export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof createQuotaUI,
-    describe: typeof describeQuota, refreshQuota: () => void, template: string) {
+    describe: typeof describeQuota, refreshQuota: () => void, template: string, notify?: () => void) {
   host.dataset.place = 'inline';
   host.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;z-index:2;visibility:hidden;display:block;width:max-content;margin:0;user-select:none';
   const shadow = host.attachShadow({ mode: 'closed' });
@@ -92,6 +94,7 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
   let value: MetricsView = 'loading';
   let last = '';
   let expanded = false;
+  const chat = notify && typeof mountChatPort === 'function' ? mountChatPort(bar,notify,hide) : undefined;
   function details(body: string) {
     const how = html('details');
     how.open = expanded;
@@ -475,8 +478,9 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
     const name = dark ? 'dark' : 'light';
     if (host.dataset.theme !== name) host.dataset.theme = name;
   }
-  function update(view: MetricsView | undefined, quotaView: QuotaView) {
+  function update(view: MetricsView | undefined, quotaView: QuotaView, extensions?: EnhancementView) {
     theme();
+    chat?.update(extensions);
     const changed = quota.update(quotaView);
     if (changed && active === quota.chip) render();
     const signature = JSON.stringify(view ?? null);
@@ -520,8 +524,8 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
     });
   }
   return {
-    update, locate, clickable, hide,
+    update, locate, clickable, hide, chatRequest:()=>chat?.request(),
     readings: () => ({ context: !context.hidden, speed: !speed.hidden }),
-    dispose() { controller.abort(); watch.disconnect(); hide(); },
+    dispose() { chat?.dispose(); controller.abort(); watch.disconnect(); hide(); },
   };
 }

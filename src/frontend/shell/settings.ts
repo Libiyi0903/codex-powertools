@@ -289,6 +289,37 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
       general.querySelector('.pt-copy')!.append(error);
     }
     sections.push(header('通用',general));
+    const ext = data.extensions;
+    if (ext && enabled && prefs) {
+      const flags = ext.flags;
+      const choice = (key: keyof typeof flags, label: string, detail: string, parent = true) => {
+        const b = button('', 'pt-switch', () => {
+          if (!b.disabled && b.isConnected) send(`pt:ext:${key}:${flags[key] ? 0 : 1}:${ext.revision}:${prefs.revision}`);
+        });
+        b.id = 'pt-ext-' + key;
+        b.disabled = !parent || ext.revision < 0;
+        b.setAttribute('role','switch');
+        b.setAttribute('aria-label', label);
+        b.setAttribute('aria-checked', String(flags[key]));
+        b.setAttribute('aria-describedby', b.id + '-hint');
+        const item = row(label, parent ? detail : '上级功能已关闭，保留原有选择。', b);
+        item.classList.add('pt-toggle');
+        item.querySelector('p')!.id = b.id + '-hint';
+        return item;
+      };
+      const features = header('任务与对话',
+        choice('tasks', '多任务分析', '比较可核实的任务进度、等待时间和用量。'),
+        choice('waiting', '长时间等待提醒', '等待操作超过 5 分钟，或多次复核仍无进展时提示。', flags.tasks),
+        choice('sidebar', '侧栏异常提示', '仅在任务需要关注时显示。', flags.tasks),
+        choice('exportChat', '对话导出', '预览并复制或保存脱敏的 Markdown。'),
+        choice('handoff', 'AI 任务交接', '主动生成可能消耗额度。交接稿仅在本次操作中保留。'));
+      if (ext.error) {
+        const message = el('p','pt-error',ext.error);
+        message.setAttribute('role','alert');
+        features.prepend(message);
+      }
+      sections.push(features);
+    }
     if(enabled&&data.local) {
       const alt=data.alternate;
       const actions:HTMLButtonElement[]=[];

@@ -1,5 +1,8 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { workerProject } from '../backend/maintenance/local-release-store.ts';
+import { ExtensionPreferences } from '../backend/enhancements/preferences.ts';
 import { Companion } from '../backend/session/session-binding-controller.ts';
 import { DesktopSession } from '../backend/session/desktop-session.ts';
 import { desktop } from '../adapters/desktop/desktop-page-bridge.ts';
@@ -24,9 +27,15 @@ const link = workerData.channel ? pipeClient(workerData.channel) : await connect
 let radar: ResetRadar | undefined;
 const changed = () => running.requestTick();
 const bindingSalt = randomUUID();
-const pages = desktop(link.rpc, 8000, changed, bindingSalt, () => radar?.initialView());
+// The Ubuntu launcher installs immutable releases. Keep preferences and the
+// public cache in its private state directory, separate from the login profile.
+const linuxState = process.platform === 'linux' && workerData.channel && !workerData.home
+  ? process.env.POWERTOOLS_LINUX_STATE : undefined;
+const extensionRoot = workerData.home ?? linuxState ?? workerProject(import.meta.url);
+const preferences = new ExtensionPreferences(extensionRoot);
+const pages = desktop(link.rpc, 8000, changed, bindingSalt, () => radar?.initialView(), () => preferences.state.flags.tasks);
 // Isolated test homes have neither a public cache nor a network radar.
-const publicCache = new URL('../../public-radar.json', import.meta.url);
+const publicCache = linuxState ? join(linuxState, 'public-radar.json') : new URL('../../public-radar.json', import.meta.url);
 link.signal.addEventListener('abort', () => parent.postMessage({ disconnected: true }));
 
 const maintenance = workerMaintenance(import.meta.url, workerData.home,
@@ -41,7 +50,7 @@ const running = new DesktopSession(pages, maintenance, () => {
     radar, createUsageReader(home, !!workerData.home, bindingSalt), localSource(home, bindingSalt),
     workerData.home ? undefined : workspace => verifyWorkspaceIndex(workspace, home),
     workerData.home ? undefined : (workspace, turn, bytes) => verifyCompletedTurn(workspace, turn, bytes, home),
-    maintenance);
+    maintenance, { salt: bindingSalt, preferences, home, root: extensionRoot });
 });
 parent.on('message', async ({ id, op, settings, verifyMounts }) => {
   try {
