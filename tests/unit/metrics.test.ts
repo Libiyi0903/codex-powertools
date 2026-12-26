@@ -13,8 +13,8 @@ const count = (input: number, cached: number, output: number) => ({
 });
 const live = count(80, 60, 10);
 const cumulative = count(800, 200, 100);
-const sample = (last = live, window = 200) => event('token_count', {
-  info: { last_token_usage: last, total_token_usage: cumulative, model_context_window: window },
+const sample = (last = live, window = 200, total = cumulative) => event('token_count', {
+  info: { last_token_usage: last, total_token_usage: total, model_context_window: window },
   rate_limits: { name: 'never-forward' },
 });
 const line = (data: unknown) => JSON.stringify(data) + '\n';
@@ -280,14 +280,15 @@ test('speed is duration-weighted on the same message, independent of pauses, too
   assert.equal(out.turns, 1);
   assert.equal(out.speed, 40);
   assert.equal(out.peak, 40);
-  assert.equal(out.mean, 40);
+  assert.equal(out.mean, 30);
+  assert.deepEqual([out.speedTokens, out.speedSamples, out.speedDurationMs], [90, 2, 3000]);
   assert.equal(out.firstTextMs, 500);
   assert.equal(out.firstTokenMs, 123);
   assert.equal(out.replyMs, 3000);
   assert.equal(out.commandMs, 16500);
   assert.equal(out.responses, null);
   assert.equal(out.steps, 5);
-  assert.equal(out.recentMean, 40);
+  assert.equal(out.recentMean, 30);
   assert.deepEqual(out.trend, [
     { speed: null, cache: 75, output: 80, durationMs: 2000, turnFirstTokenMs: 123 },
     { speed: 40, cache: null, output: 10, durationMs: 1000, turnFirstTokenMs: 123 },
@@ -347,9 +348,9 @@ test('a provisional first estimate cannot seed a permanent 5000 tok/s peak or ch
   stats.add(event('task_complete', { turn_id: 't', time_to_first_token_ms: 450 }));
   const m = stats.snapshot();
   assert.equal(m.speed, 50);
-  assert.equal(m.mean, 50);
+  assert.equal(m.mean, 2909 * 1000 / 2825);
   assert.equal(m.peak, 50);
-  assert.equal(m.recentMean, 50);
+  assert.equal(m.recentMean, 2909 * 1000 / 2825);
   assert.equal(m.replyMs, 2825);
   assert.equal(m.steps, 6);
   assert.equal(m.firstTextMs, 500);
@@ -382,8 +383,8 @@ test('five-fragment speed reacts to sustained changes while the session and char
     assert.equal(stats.snapshot().speed, i < 2 ? 40 : 80);
   }
   const m = stats.snapshot();
-  assert.equal(m.mean, 40);
-  assert.equal(m.recentMean, 80);
+  assert.equal(m.mean, (20 * 40 + 8 * 80) / 28);
+  assert.equal(m.recentMean, (6 * 40 + 8 * 80) / 14);
   assert.equal(m.peak, 80);
   assert.equal(m.trend.length, 14);
   assert.deepEqual(m.trend.map(p => p.speed), [...Array(8).fill(40), ...Array(6).fill(80)]);
@@ -410,6 +411,8 @@ test('speed windows follow the recorded model, including late usage and switchin
   assert.equal(stats.snapshot().peak, 50);
   assert.equal(stats.snapshot().trend.length, 2);
   assert.equal(stats.snapshot().replyMs, 4000);
+  assert.equal(stats.snapshot().speedDurationMs, 2000);
+  assert.equal(stats.snapshot().speedTokens, 100);
 });
 
 test('the recent window keeps 14 timed fragments and weights by duration independently of session totals', () => {
@@ -422,8 +425,8 @@ test('the recent window keeps 14 timed fragments and weights by duration indepen
   stats.add(msg('empty', 0, 16000, 4000));
   const m = stats.snapshot();
   assert.equal(m.trend.length, 14);
-  assert.equal(m.recentMean, 20);
-  assert.equal(m.mean, 20);
+  assert.equal(m.recentMean, 270 / 15);
+  assert.equal(m.mean, 1270 / 16);
   assert.equal(m.speed, 20);
   assert.equal(m.peak, 20);
   assert.equal(m.firstTokenSamples, 0);
@@ -535,6 +538,71 @@ test('cache follows a usage batch independently of desktop mirrors, gaps and tur
   stats.add(sample(count(100, 98, 1)));
   assert.deepEqual(stats.snapshot().trend.map(p => p.cache), [15, 15, 0, null, null]);
   assert.equal(stats.snapshot().responses, 3);
+});
+
+test('pending totals survive stale mirrors, clear on the matching cumulative record and reset at a compaction or revision', () => {
+  const stats = new MetricAccumulator(threadA);
+  stats.add(start);
+  stats.add(sample());
+  const next = count(100, 30, 10);
+  const raw = (id: string) => ({ type: 'token_usage_record', payload: { turn_id: 't', response_id: id,
+    usage: next, thread_token_usage: count(5000, 999, 501) } });
+  stats.add(raw('new'));
+  const pending = stats.snapshot();
+  assert.equal(pending.usagePending, true);
+  assert.equal(pending.total?.total, 900);
+  stats.add(event('token_count', { info: null }));
+  stats.add(sample());
+  stats.add(event('token_count', { info: { last_token_usage: next } }));
+  assert.equal(stats.snapshot().usagePending, true);
+  stats.add(sample(next, 200, count(900, 230, 110)));
+  assert.equal(stats.snapshot().usagePending, false);
+  assert.equal(stats.snapshot().total?.total, 1010);
+  stats.add(raw('compressed'));
+  stats.add({ type: 'compacted', payload: { window_id: 'new' } });
+  assert.equal(stats.snapshot().usagePending, false);
+  assert.equal(stats.snapshot().total?.total, 1010);
+  stats.add(raw('last'));
+  assert.equal(stats.snapshot().usagePending, true);
+  stats.beginRevision();
+  assert.equal(stats.snapshot().usagePending, false);
+  assert.equal(stats.snapshot().total, null);
+});
+
+test('step categories are allowlisted, stable across snapshots, and timed turns do not reuse previous durations', () => {
+  const stats = new MetricAccumulator(threadA);
+  const timestamp = '2026-01-02T02:12:55.500Z';
+  stats.add({ ...start, timestamp });
+  stats.add(item('UserMessage', 'u'));
+  stats.add(item('UserMessage', 'u'));
+  stats.add(item('private-kind', 'id'));
+  stats.add(item('__proto__', 'rogue'));
+  const m = stats.snapshot();
+  assert.deepEqual(m.stepCounts, { UserMessage: 1, Other: 2 });
+  assert.equal(m.steps, 3);
+  assert.equal(m.turnStartedAtMs, Date.parse(timestamp));
+  assert.equal(m.turnRunning, true);
+  stats.add(msg('last', 15, 1, 600));
+  assert.deepEqual(m.stepCounts, { UserMessage: 1, Other: 2 });
+  stats.add(event('task_complete', { turn_id: 't', duration_ms: 6000, time_to_first_token_ms: 4814 }));
+  const completed = stats.snapshot();
+  assert.deepEqual([completed.turnRunning, completed.turnStartedAtMs, completed.turnDurationMs], [false, null, 6000]);
+  stats.add(event('task_started', { turn_id: 'b' }));
+  assert.deepEqual([stats.snapshot().turnRunning, stats.snapshot().turnDurationMs], [true, null]);
+  stats.add(event('task_complete', { turn_id: 'b', duration_ms: 6000, time_to_first_token_ms: 4815 }));
+  assert.equal(stats.snapshot().meanFirstTokenMs, 4814.5);
+  stats.add(event('task_started', { turn_id: 'c' }));
+  stats.add(event('task_complete', { turn_id: 'c', duration_ms: 100, time_to_first_token_ms: 500 }));
+  assert.equal(stats.snapshot().firstTokenMs, null);
+  stats.add(event('task_started', { turn_id: 'd' }));
+  stats.add(event('task_complete', { turn_id: 'd', error: {}, time_to_first_token_ms: 20 }));
+  assert.equal(stats.snapshot().turns, 3);
+  assert.equal(stats.snapshot().firstTokenSamples, 2);
+  stats.add(event('task_started', { turn_id: 'e' }));
+  stats.add(event('turn_aborted', { turn_id: 'e' }));
+  assert.equal(stats.snapshot().turnRunning, false);
+  assert.equal(stats.snapshot().turnDurationMs, null);
+  assert.doesNotMatch(JSON.stringify(stats.snapshot()), /private-kind|__proto__|rogue/);
 });
 
 test('late records and repeated desktop snapshots cannot take the new turn’s input or cache', () => {

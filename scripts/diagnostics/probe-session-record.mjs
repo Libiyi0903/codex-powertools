@@ -86,7 +86,7 @@ export async function summarize(lines, threadId, workspace = process.cwd()) {
       if (row.type === 'token_usage_record') batch = timings.length;
     }
     if (row?.type !== 'event_msg' || !p) continue;
-    if (p.type === 'task_started') {
+    if (p.type === 'task_started' || p.type === 'turn_started') {
       turn = turnId;
       batch = timings.length;
       windowTokens = count(p.model_context_window) || windowTokens;
@@ -103,8 +103,10 @@ export async function summarize(lines, threadId, workspace = process.cwd()) {
       if (turnId && completed.has(turnId)) continue;
       if (turnId) completed.add(turnId);
       if (!otherTurn) batch = timings.length;
+      if (p.error != null) continue;
       finishedTurns++;
-      latestTtftMs = count(p.time_to_first_token_ms);
+      const first = count(p.time_to_first_token_ms), duration = count(p.duration_ms);
+      latestTtftMs = duration !== null && first !== null && first > duration ? null : first;
     }
     if (otherTurn || p.type !== 'item_completed') continue;
     if (p.item?.type === 'ContextCompaction') {

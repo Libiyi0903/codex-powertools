@@ -1,6 +1,7 @@
 import { usageCount } from '../../contracts/usage-count.ts';
 import { portions } from './metrics-view.ts';
-import type { Metrics, Portions, Trend, Usage } from '../../contracts/metrics.ts';
+import type { Metrics, Portions, Usage } from '../../contracts/metrics.ts';
+import { chartWindow, deliverySummary, type Delivery } from './delivery-speed.ts';
 // All input is untrusted JSONL. Keep only counters and the few identifiers
 // needed to pair events. Never retain messages, tool results or raw records.
 type Row = Record<string, unknown>;
@@ -25,6 +26,9 @@ function usage(raw: unknown): Usage | null {
   const total = usageCount(value.total_tokens);
   if (input === null && output === null && total === null) return null;
   return { input, cached: input !== null && cached !== null && cached <= input ? cached : null, output, total };
+}
+function sameUsage(a: Usage, b: Usage | null) {
+  return b !== null && a.input === b.input && a.output === b.output && a.cached === b.cached && a.total === b.total;
 }
 function cachePercent(stats: Usage | null) {
   return stats?.input && stats.cached !== null ? stats.cached / stats.input * 100 : null;
@@ -115,40 +119,14 @@ function addItem(weights: Portions, item: Row) {
   }
 }
 const historyLimit = 32768;
-const recentWindow = 5;
-const chartWindow = 14;
-type Timing = Omit<Trend, 'speed' | 'turnFirstTokenMs'> & { turn: string | null; model: string | null; rate: number };
-
-// Only multi-sample windows contribute to the rolling peak and curve.
-function weightedMedian(samples: Timing[]) {
-  if (samples.length < 2) return null;
-  let remaining = samples.reduce((sum, p) => sum + p.durationMs, 0) / 2;
-  for (const p of samples.toSorted((a, b) => a.rate - b.rate)) {
-    remaining -= p.durationMs;
-    if (remaining <= 0) return p.rate; // lower median on an exact tie
-  }
-  return null;
-}
+const stepKinds = new Set(['UserMessage', 'AgentMessage', 'CommandExecution', 'Reasoning', 'SubAgentActivity',
+  'Extension', 'McpToolCall', 'FileChange', 'ContextCompaction', 'ImageView']);
+type Timing = Delivery & { turn: string | null; model: string | null; cache: number | null };
 
 function speedSummary(samples: Timing[]) {
-  // Until a second observation arrives, show the single delivery interval
-  // explicitly as provisional. Never carry its standalone peak forward.
-  if (samples.length === 1) {
-    const sample = samples[0]!;
-    const speed = sample.rate;
-    return { mean: speed, peak: speed, speed, recentMean: speed, points: [{ sample, speed }] };
-  }
-  let peak: NumberOrNull = null;
-  const points = [];
-  for (let i = 0; i < samples.length; i++) {
-    const speed = weightedMedian(samples.slice(Math.max(0, i + 1 - recentWindow), i + 1));
-    if (speed !== null) peak = Math.max(peak ?? 0, speed);
-    if (i >= samples.length - chartWindow) points.push({ sample: samples[i]!, speed });
-  }
-  return {
-    mean: weightedMedian(samples), peak, speed: points.at(-1)?.speed ?? null,
-    recentMean: weightedMedian(samples.slice(-chartWindow)), points,
-  };
+  const { rolling, ...summary } = deliverySummary(samples);
+  const start = Math.max(0, samples.length - chartWindow);
+  return { ...summary, points: samples.slice(start).map((sample, i) => ({ sample, speed: rolling[start + i]! })) };
 }
 
 export class MetricAccumulator {
@@ -165,6 +143,10 @@ export class MetricAccumulator {
   #modelSource: Metrics['modelSource'] = null;
   #turns = 0;
   #steps = 0;
+  readonly #stepCounts: Record<string, number> = {};
+  #turnRunning = false;
+  #turnStartedAtMs: NumberOrNull = null;
+  #turnDurationMs: NumberOrNull = null;
   #responses = 0;
   #toolCalls: NumberOrNull = 0;
   #commandRanges: [number, number][] = [];
@@ -181,6 +163,7 @@ export class MetricAccumulator {
   #historyCount = 0;
   #completedCount = 0;
   #nativeUsage = false;
+  #awaitingTotal: Usage | null = null;
   #record: UsageRecord | null = null;
   #usageKey = '';
   #duration = 0;
@@ -199,6 +182,9 @@ export class MetricAccumulator {
     // Never pair a missing completion (or history) with a later version.
     this.#historyCount = this.#completedCount = Math.max(this.#historyCount, this.#completedCount);
     this.#turnId = null;
+    this.#turnRunning = false;
+    this.#turnStartedAtMs = this.#turnDurationMs = null;
+    this.#awaitingTotal = null;
     this.#userMs = this.#turnFirstMs = null;
     this.#hasText = this.#nativeUsage = false;
     this.#pending = 0;
@@ -287,6 +273,8 @@ export class MetricAccumulator {
   }
 
   #compact(history?: unknown) {
+    // The compaction request itself has no matching desktop increment.
+    this.#awaitingTotal = null;
     this.#last = null;
     this.#record = null;
     this.#usageKey = '';
@@ -315,8 +303,8 @@ export class MetricAccumulator {
         this.#partial = true;
         this.#timings.shift();
       }
-      this.#timings.push({ model: this.#model, rate: count * 1000 / duration,
-        cache: null, output: count, durationMs: duration,
+      this.#timings.push({ model: this.#model,
+        cache: null, tokens: count, durationMs: duration,
         turn: identifier(p.turn_id) ?? this.#turnId });
       this.#summary = undefined;
       this.#pending = Math.min(this.#pending + 1, this.#timings.length);
@@ -365,12 +353,17 @@ export class MetricAccumulator {
       this.#record = { usage: latest, weights: this.#takeInput(), identified: !!id };
       // The raw thread total includes the compaction request in this build.
       // The desktop token_count does not. Don't alternate between totals.
-      if (!this.#nativeUsage) this.#sample(latest, usage(p.thread_token_usage), this.#record);
+      const fallback = this.#nativeUsage ? null : usage(p.thread_token_usage);
+      if (!this.#nativeUsage) this.#sample(latest, fallback, this.#record);
+      this.#awaitingTotal = fallback ? null : latest;
       // The graph can use this batch even if its desktop mirror is delayed.
       this.#pairCache(latest, turn);
     } else if (r.type === 'event_msg') {
-      if (p.type === 'task_started') {
+      if (p.type === 'task_started' || p.type === 'turn_started') {
         this.#turnId = turn;
+        this.#turnRunning = true;
+        this.#turnDurationMs = null;
+        this.#turnStartedAtMs = typeof r.timestamp === 'string' ? usageCount(Date.parse(r.timestamp)) : null;
         this.#beforeOutput = null;
         this.#record = null;
         this.#window = usageCount(p.model_context_window) || this.#window;
@@ -385,17 +378,32 @@ export class MetricAccumulator {
         this.#window = usageCount(info.model_context_window) || this.#window;
         const latest = usage(info.last_token_usage);
         const total = usage(info.total_token_usage);
+        // Limits-only events, repeated snapshots and delayed mirrors of older
+        // responses do not verify the latest cumulative reading.
+        if (this.#awaitingTotal && total && !sameUsage(total, this.#total) &&
+            (!latest || sameUsage(latest, this.#awaitingTotal))) this.#awaitingTotal = null;
+        if (latest || total) this.#nativeUsage = true;
         if (latest) {
-          const match = this.#record && JSON.stringify(this.#record.usage) === JSON.stringify(latest);
-          this.#nativeUsage = true;
+          const match = this.#record && sameUsage(this.#record.usage, latest);
           const fresh = this.#sample(latest, total, match ? this.#record : null);
           if (!match && fresh) this.#pairCache(latest, turn);
           this.#record = null;
         } else if (total) this.#total = total;
       } else if (p.type === 'task_complete') {
         if (turn && !this.#remember('done:' + turn)) return;
+        const duration = usageCount(p.duration_ms);
+        if (!otherTurn) {
+          this.#turnRunning = false;
+          this.#turnStartedAtMs = null;
+          this.#turnDurationMs = duration;
+        }
+        if (p.error != null) {
+          if (!otherTurn) this.#pending = 0;
+          return;
+        }
         this.#turns++;
-        this.#firstTokenMs = usageCount(p.time_to_first_token_ms);
+        const latency = usageCount(p.time_to_first_token_ms);
+        this.#firstTokenMs = latency !== null && (duration === null || latency <= duration) ? latency : null;
         if (this.#firstTokenMs !== null) {
           this.#firstTokenSum += this.#firstTokenMs;
           this.#firstTokenSamples++;
@@ -416,6 +424,9 @@ export class MetricAccumulator {
         this.#pending = 0;
       } else if (p.type === 'turn_aborted') {
         if (otherTurn) return;
+        this.#turnRunning = false;
+        this.#turnStartedAtMs = null;
+        this.#turnDurationMs = usageCount(p.duration_ms);
         this.#pending = 0;
       } else if (p.type === 'item_completed') {
         const item = object(p.item);
@@ -424,6 +435,8 @@ export class MetricAccumulator {
         if (id && kind) {
           if (!this.#remember('item:' + kind + ':' + id)) return;
           this.#steps++;
+          const name = stepKinds.has(kind) ? kind : 'Other';
+          this.#stepCounts[name] = (this.#stepCounts[name] ?? 0) + 1;
         }
         if (item.type === 'UserMessage' && this.#userMs === null && !this.#hasText) {
           this.#userMs = usageCount(p.completed_at_ms) ?? usageCount(p.started_at_ms);
@@ -448,6 +461,8 @@ export class MetricAccumulator {
     const summary = this.#summary ??= speedSummary(this.#timings.filter(p => p.model === this.#model));
     return {
       model: this.#model, modelSource: this.#modelSource, turns: this.#turns,
+      stepCounts: { ...this.#stepCounts }, usagePending: this.#awaitingTotal !== null,
+      turnRunning: this.#turnRunning, turnDurationMs: this.#turnDurationMs, turnStartedAtMs: this.#turnStartedAtMs,
       steps: this.#steps || null, responses: this.#responses || null, toolCalls: this.#toolCalls,
       commandMs: this.#commandRanges.length ? this.#commandMs : null, replyMs: this.#duration || null,
       compactions: Math.max(this.#historyCount, this.#completedCount),
@@ -455,10 +470,11 @@ export class MetricAccumulator {
       last: this.#last, total: this.#total,
       firstTokenMs: this.#firstTokenMs, firstTextMs: this.#firstTextMs,
       firstTokenSamples: this.#firstTokenSamples,
-      meanFirstTokenMs: this.#firstTokenSamples ? Math.round(this.#firstTokenSum / this.#firstTokenSamples) : null,
+      meanFirstTokenMs: this.#firstTokenSamples ? this.#firstTokenSum / this.#firstTokenSamples : null,
+      speedTokens: summary.tokens, speedDurationMs: summary.ms, speedSamples: summary.count,
       speed: summary.speed, mean: summary.mean, recentMean: summary.recentMean, peak: summary.peak,
       trend: summary.points.map(({ sample, speed }) => ({
-        speed, cache: sample.cache, durationMs: sample.durationMs, output: sample.output,
+        speed, cache: sample.cache, durationMs: sample.durationMs, output: sample.tokens,
         turnFirstTokenMs: sample.turn ? this.#firstTokenByTurn.get(sample.turn) ?? null : null,
       })),
       partial: this.#partial,

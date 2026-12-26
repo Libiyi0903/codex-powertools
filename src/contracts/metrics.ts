@@ -14,6 +14,11 @@ export type Metrics = {
   modelSource: 'usage' | 'context' | null;
   turns: number;
   steps: NumberOrNull;
+  stepCounts?: Record<string, number>;
+  turnRunning?: boolean;
+  turnStartedAtMs?: NumberOrNull;
+  turnDurationMs?: NumberOrNull;
+  usagePending?: boolean;
   responses: NumberOrNull;
   toolCalls: NumberOrNull;
   commandMs: NumberOrNull;
@@ -30,6 +35,9 @@ export type Metrics = {
   firstTextMs: NumberOrNull;
   speed: NumberOrNull;
   mean: NumberOrNull;
+  speedTokens?: number;
+  speedDurationMs?: number;
+  speedSamples?: number;
   recentMean: NumberOrNull;
   peak: NumberOrNull;
   trend: Trend[];

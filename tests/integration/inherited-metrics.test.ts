@@ -79,7 +79,8 @@ test('replays only retained ancestor prefixes once, keeping Git state and offset
   assert.equal(m.partial, false);
   assert.deepEqual([m.turns, m.responses, m.toolCalls, m.steps, m.commandMs, m.replyMs], [4, 4, 4, 8, 1000, 4000]);
   assert.deepEqual(m.trend.map(p => p.output), [80, 100, 20, 40]);
-  assert.deepEqual([m.speed, m.mean, m.peak, m.meanFirstTokenMs], [40, 40, 80, 250]);
+  assert.deepEqual([m.speed, m.mean, m.peak, m.meanFirstTokenMs], [40, 60, 80, 250]);
+  assert.deepEqual([m.speedTokens, m.speedSamples, m.speedDurationMs], [240, 4, 4000]);
   assert.deepEqual(m.total, { input: 1000, cached: 500, output: 240, total: 1240 });
   assert.equal(m.used, 440);
   assert.equal(reader.activity().cwd, cwd);
