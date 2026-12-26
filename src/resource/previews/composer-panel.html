@@ -139,9 +139,9 @@ footer{color:var(--muted);font-size:12px;padding:16px clamp(16px,4vw,58px)}
 <footer><span id="hint" role="status">仅用模拟数据，不访问本机仓库、不执行 Git 命令。</span><span>按 Esc 或点击空白处关闭详情</span></footer>
 <script>
 const example = {"model":"gpt-6","modelSource":"usage","turns":16,"stepCounts":{"UserMessage":16,"AgentMessage":16,"ContextCompaction":1,"CommandExecution":2},"usagePending":false,"turnRunning":false,"turnDurationMs":null,"turnStartedAtMs":null,"steps":35,"responses":16,"toolCalls":2,"commandMs":3500,"replyMs":64000,"compactions":1,"window":258400,"used":138838,"breakdown":{"messages":93570,"prompt":18435,"tools":4120,"agents":1367,"skills":6423,"plugins":363,"mcp":686,"rules":314,"unknown":12966},"last":{"input":138244,"cached":121654,"output":594,"total":138838},"total":{"input":1152994,"cached":960908,"output":6300,"total":1159294},"firstTokenMs":831,"firstTextMs":1650,"firstTokenSamples":16,"meanFirstTokenMs":681,"speedTokens":2728,"speedDurationMs":64000,"speedSamples":16,"speed":48,"mean":42.625,"recentMean":43.857142857142854,"peak":48,"trend":[{"speed":34,"cache":86,"durationMs":4000,"output":136,"turnFirstTokenMs":571},{"speed":34,"cache":82,"durationMs":4000,"output":172,"turnFirstTokenMs":591},{"speed":37,"cache":80,"durationMs":4000,"output":188,"turnFirstTokenMs":611},{"speed":37,"cache":90,"durationMs":4000,"output":128,"turnFirstTokenMs":631},{"speed":39,"cache":87,"durationMs":4000,"output":156,"turnFirstTokenMs":651},{"speed":43,"cache":80,"durationMs":4000,"output":184,"turnFirstTokenMs":671},{"speed":46,"cache":68,"durationMs":4000,"output":196,"turnFirstTokenMs":691},{"speed":44,"cache":72.99941280093952,"durationMs":4000,"output":176,"turnFirstTokenMs":711},{"speed":44,"cache":82,"durationMs":4000,"output":156,"turnFirstTokenMs":731},{"speed":44,"cache":90.9995129079396,"durationMs":4000,"output":172,"turnFirstTokenMs":751},{"speed":44,"cache":79,"durationMs":4000,"output":216,"turnFirstTokenMs":771},{"speed":44,"cache":86,"durationMs":4000,"output":204,"turnFirstTokenMs":791},{"speed":45,"cache":91,"durationMs":4000,"output":180,"turnFirstTokenMs":811},{"speed":48,"cache":87.99947918173665,"durationMs":4000,"output":192,"turnFirstTokenMs":831}],"partial":false}, empty = {"model":null,"modelSource":null,"turns":0,"stepCounts":{},"usagePending":false,"turnRunning":false,"turnDurationMs":null,"turnStartedAtMs":null,"steps":null,"responses":null,"toolCalls":0,"commandMs":null,"replyMs":null,"compactions":0,"window":null,"used":null,"breakdown":null,"last":null,"total":null,"firstTokenMs":null,"firstTextMs":null,"firstTokenSamples":0,"meanFirstTokenMs":null,"speedTokens":0,"speedDurationMs":0,"speedSamples":0,"speed":null,"mean":null,"recentMean":null,"peak":null,"trend":[],"partial":false};
-const css = ":host {\n  --paper:#fff; --ink:#1e2126; --muted:#626971;\n  --line:#e5e7ea; --tint:#f5f6f8; --hover:#eceef1; --hoverInk:#181b20;\n  --blue:#5664d7; --mint:#11856c; --sky:#519bc5; --ochre:#d19334;\n  --low:#cf5461; --dim:#b0b7bf; --purple:#a483ca;\n  --neutral:#6b6b76; --healthy:#509335; --warning:#a86408; --critical:#bd3044;\n  --powertools-chip-gap:2px;\n  --shadow:0 12px 38px #1722381a,0 2px 7px #18263e0b;\n  color-scheme:light; font:400 12px/1.45 \"Segoe UI Variable\",\"Segoe UI\",\"Microsoft YaHei UI\",system-ui,sans-serif;\n  color:var(--ink); text-align:left; font-variant-numeric:tabular-nums; letter-spacing:0;\n  -webkit-app-region:no-drag; user-select:none; cursor:default;\n}\n:host([data-theme=dark]) {\n  color-scheme:dark; --paper:#262729; --ink:#f1f2f4; --muted:#b3b7c1;\n  --line:#414246; --tint:#313236; --hover:#3a3c41; --hoverInk:#fff;\n  --blue:#a2abff; --mint:#61d4b7; --sky:#73b5db; --ochre:#efb65f; --low:#ff8c95; --dim:#69727c; --purple:#cb9be8;\n  --neutral:#b3b7c1; --healthy:#95d96d; --warning:#efb65f; --critical:#ff9098;\n  --shadow:0 12px 38px #0004,0 2px 8px #0002;\n}\n* {box-sizing:border-box}\n[hidden]{display:none!important}\nbutton,summary {font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}\nbutton {border:none;background:none;margin:0;padding:0}\nbutton:focus-visible,summary:focus-visible,.chart:focus-visible {outline:2px solid var(--blue);outline-offset:1px}\nbutton:hover,button[aria-expanded=true]{background:var(--hover);color:var(--hoverInk)}\nbutton:active{opacity:.78}\nsvg{display:block;flex:none}\n.bar {display:flex;align-items:center;gap:var(--powertools-chip-gap);width:max-content;color:var(--neutral);height:26px}\n.chip {display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;\n  pointer-events:auto;-webkit-app-region:no-drag;\n  font:550 12px/16px Bahnschrift,\"Segoe UI Variable\",\"Segoe UI\",\"Microsoft YaHei UI\",sans-serif;\n  font-variant-numeric:tabular-nums;border-radius:7px;height:26px;padding:0 5px;min-width:26px}\n.chip[data-tone=healthy] {color:var(--healthy)}\n.chip[data-tone=warning] {color:var(--warning)}\n.chip[data-tone=critical] {color:var(--critical)}\n.quota-chip:has(.quota-chip-label:only-of-type) {gap:4px}\n.chip[data-metric=session] line {transform-origin:12px 12.2px}\n@media (prefers-reduced-motion:no-preference) {\n  .chip[data-metric=session] line {transition:transform 220ms ease-out}\n}\n.quota-chip-label {display:inline-flex;align-items:baseline;gap:3px}\n.quota-divider {margin:0 -2px;color:var(--neutral);opacity:.5;font-size:.85em}\n.quota-short {font-size:11px}\n.quota-panel {--quota-blue:light-dark(#2675c9,#71b6ff)}\n.quota-line,.quota-source,.quota-refresh,.quota-notice {display:flex;align-items:center}\n.quota-line {justify-content:space-between;gap:2px 6px;flex-wrap:wrap;overflow-wrap:anywhere}\n.quota-group {border-top:1px solid var(--line);padding-top:7px;font-size:11px}\n.quota-source {gap:6px;font-size:13px;font-weight:650}\n.quota-period {margin-top:8px}\n.quota-heading {font-weight:550}\n.quota-balance {font-size:11.5px;font-weight:400;color:var(--muted)}\n.quota-percent {font-size:14px;font-weight:650;color:var(--ink)}\n.quota-low .quota-percent,.quota-delta[data-status=depleted] {color:var(--critical)}\n.quota-reset {font-size:11.5px;color:var(--muted)}\n.quota-meter {height:6px;position:relative;border-radius:4px;margin:4px 0 5px;background:var(--line)}\n.quota-meter i {display:block;height:100%;min-width:1px;border-radius:inherit;background:var(--quota-blue)}\n.quota-low .quota-meter i {background:var(--critical)}\n.quota-mark {position:absolute;top:-2px;transform:translateX(-1px);overflow:visible;color:var(--muted)}\n.quota-pace {font-size:12px;line-height:1.65;margin-top:9px;background:var(--tint);border-radius:9px;padding:6px 9px}\n.quota-legend {font-size:11px;color:var(--muted);margin-bottom:2px}\n.quota-target svg {display:inline-block;vertical-align:-1px;margin-right:5px}\n.quota-delta {font-weight:550}\n.quota-delta[data-status=surplus] {color:var(--mint)}\n.quota-delta[data-status=fast] {color:var(--warning)}\n.quota-forecast {color:var(--muted)}\n.quota-notice {gap:12px;padding:12px 0;line-height:1.6}\n.quota-refresh {gap:5px;font-size:11.5px;padding:4px 6px;margin-left:auto;color:var(--muted);border-radius:7px}\n.quota-refresh:disabled {opacity:.65;cursor:default}\n:host([data-dense]) {--powertools-chip-gap:1px}\n:host([data-dense]) .chip {gap:4px;padding:0 4px;font-size:11px}\n:host([data-dense]) .quota-divider {margin:0 -1px}\n:host([data-compact]) .chip span {display:none}\n.panel {\n  position:fixed;inset:auto;margin:0;padding:0;border-radius:13px;border:1px solid var(--line);\n  width:min(304px, calc(100vw - 20px));overflow:auto;overscroll-behavior:contain;\n  color:var(--ink);background:var(--paper);box-shadow:var(--shadow);\n  font:inherit;font-size:12.5px;line-height:1.44;font-variant-numeric:tabular-nums;scrollbar-width:thin;scrollbar-color:var(--dim) transparent;\n  z-index:50;pointer-events:auto;container-type:inline-size\n}\n.panel::backdrop {background:none;pointer-events:none}\n.header,.row,.pair,.spark-line {display:flex;align-items:center}\n.header,.row,.spark-line {justify-content:space-between}\n.header {padding:7px 8px 6px 13px;gap:6px}\nh2 {font-size:13px;font-weight:650;line-height:19px;margin:0;white-space:nowrap;letter-spacing:.1px}\n.close {height:24px;width:24px;border-radius:7px;display:grid;place-items:center;color:var(--muted);flex:none}\n.tag {margin-left:auto;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.main {padding:0 12px 9px}\n.muted,.field,.spark,.note,.notice,.empty {color:var(--muted)}\nstrong,b {font-weight:600}\n.ctx-panel {\n  --ctx-messages:light-dark(#2763ef,#749dff);--ctx-prompt:light-dark(#df6019,#ff935c);\n  --ctx-tools:light-dark(#0d9488,#44bcae);--ctx-agents:light-dark(#6667dc,#9394ff);\n  --ctx-skills:light-dark(#807570,#c4b7af);--ctx-plugins:light-dark(#8a59e9,#b393fa);\n  --ctx-unknown:light-dark(#9ba2ae,#8d93a1);--ctx-mcp:light-dark(#647d9c,#92b1cb);\n  --ctx-rules:light-dark(#519666,#89c999);--ctx-output:light-dark(#bf5482,#f48bb9);\n  --ctx-free:light-dark(#ecedf0,#43464e);\n  --ctx-cached:light-dark(#2e75bd,#73b1ee);--ctx-fresh:var(--ctx-prompt);\n}\n.ctx-heading,.ctx-foot {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:5px;color:var(--muted)}\n.ctx-heading {margin-bottom:6px}\n.ctx-heading strong {font-size:13px;color:var(--ink)}\n.ctx-track {display:flex;height:6px;border-radius:4px;overflow:hidden;background:var(--ctx-free);margin-bottom:6px}\n.ctx-track:has(.highlight) i:not(.highlight) {opacity:.28}\n.ctx-row {display:grid;grid-template-columns:minmax(0,1fr) max-content 3.8em;align-items:center;\n  gap:4px;padding:2px;width:100%;text-align:right;border-radius:5px;font-variant-numeric:tabular-nums}\n.ctx-row.highlight {background:var(--tint);color:var(--ink)}\n.ctx-label {display:flex;align-items:center;gap:7px;text-align:left;overflow-wrap:anywhere}\n.ctx-amount {color:var(--muted)}\n.ctx-share {font-weight:600}\n.ctx-cache {border-top:1px solid var(--line);margin-top:7px;padding-top:9px}\n.ctx-foot {font-size:11px;margin-top:6px}\n:is(.ctx-panel,.session-panel) details {margin-top:4px;font-size:12px;overflow-wrap:anywhere}\n.ctx-panel details .row,.session-panel .row {white-space:normal;flex-wrap:wrap}\n.row {gap:8px;line-height:22px;margin-top:3px;white-space:nowrap}\n.row .field,.pair,.legend {gap:6px}\n.field {display:flex;align-items:center}\n.number {margin-left:auto;font-weight:550}\n.note {font-size:11px}\n.session-panel .row {line-height:21px;gap:0 6px;margin:0;overflow-wrap:anywhere}\n.session-panel .number {text-align:right}\n.session-panel .main > .row .number {font-size:13px}\n.session-times {border-top:1px solid var(--line);margin-top:5px;padding-top:5px}\n.session-panel details .note {font-size:11.5px;margin-block:6px}\n.spark {\n  --speed-line:light-dark(#2174ce,#70b6ff);--cache-line:light-dark(#4a952e,#96d970);\n  font-size:11.5px;margin:6px 0;padding:7px 9px 6px;background:var(--tint);\n  border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere\n}\n.spark-line {gap:2px 6px;flex-wrap:wrap}\n.chart {margin:3px 0;outline:none;cursor:crosshair;border-radius:5px}\n.chart svg {width:100%;height:54px;overflow:visible}\n.spark-foot {border-top:1px solid var(--line);margin-top:5px;padding-top:5px}\ndetails {margin-top:12px}\nsummary {display:flex;align-items:center;gap:4.65px;width:fit-content;font-size:11px;color:var(--muted)}\ndetails[open] summary svg {transform:rotate(90deg)}\n.note {margin-top:6px;line-height:1.65}\n.empty {padding:15px 0;text-align:center;font-size:12px}\n.notice {font-size:11.5px;background:var(--tint);padding:9px 10px;border-radius:8px;margin-top:10px}\n@container (max-width:300px) {\n  .main {padding-inline:9px}\n  .header {padding-left:10px}\n  .ctx-label {gap:5px}\n  .row {white-space:normal;flex-wrap:wrap}\n}\n@container (max-width:265px) {\n  .main {font-size:12px}\n  .quota-pace {padding-inline:6px;font-size:11.5px}\n  .quota-reset {font-size:11px}\n  .spark {padding-inline:6px;font-size:11px}\n  .legend .pair {gap:4px}\n}\n@container (max-width:236px) {\n  .quota-refresh span {display:none}\n  .ctx-row {grid-template-columns:minmax(0,1fr) 4em}\n  .ctx-label {grid-column:1/-1}\n}\n@media (forced-colors:active) {\n  .bar,.panel {border:1px solid CanvasText}\n  .chip {color:ButtonText}\n}\n";
-const metricsTemplate = "<div class=\"bar\" role=\"group\" aria-label=\"输入框指标\">\n  <button class=\"chip\" data-metric=\"context\"><span></span></button>\n  <button class=\"chip\" data-metric=\"speed\" data-tone=\"healthy\"><span></span></button>\n</div>\n<div class=\"panel\" id=\"powertools-metrics\" role=\"dialog\" aria-labelledby=\"metrics-title\" hidden>\n  <div class=\"header\">\n    <h2 id=\"metrics-title\"></h2>\n    <span class=\"tag\"></span>\n    <button class=\"close\" type=\"button\" aria-label=\"关闭详情\"></button>\n  </div>\n  <div class=\"main\"></div>\n</div>\n";
-const gitCSS = ".git-strip,.git-key,.git-heading,.git-row,.git-actions,.git-icon,.git-repo,.git-status {\n  display:flex;align-items:center;\n}\n.git-strip {gap:2px;width:max-content;max-width:100%;height:27px;padding:1px 3px;background:var(--paper);\n  border:1px solid var(--line);border-radius:10px;box-shadow:0 1px 4px #12172208}\n.git-key,.git-icon {color:var(--muted);height:23px;gap:6px;border-radius:7px}\n.git-key {min-width:25px;padding:0 7px;max-width:194px;white-space:nowrap;font-size:11.5px;font-weight:500}\n.git-key[data-git=branches] {max-width:236px}\n.git-key span {overflow:hidden;text-overflow:ellipsis}\n.git-key svg,.git-icon svg,.git-row svg,.git-status svg,.git-repo svg {flex:none;width:14px;height:14px}\n.git-key:hover,.git-key[aria-expanded=true],.git-icon:hover,.git-actions button:hover,.git-repo:is(button):hover {\n  background:var(--hover);color:var(--hoverInk)\n}\n.git-divider {height:12px;flex:none;width:1px;background:var(--line)}\n.git-key[data-git=branches] svg:last-child {width:10px;height:10px;margin-left:-1px}\n:host([data-mini]) .git-key[data-git=folder] span,:host([data-tiny]) .git-key span {display:none}\n:host([data-mini]) .git-key[data-git=folder] {padding:0 5px}\n.git-menu {position:fixed;inset:auto;margin:0;padding:10px;overflow:auto;overscroll-behavior:contain;outline:none;\n  font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:16px;\n  width:min(352px,calc(100vw - 16px));box-shadow:var(--shadow);z-index:4;box-sizing:border-box}\n.git-menu:not([hidden]) {display:flex;flex-direction:column;gap:8px}\n.git-menu>* {flex-shrink:0}\n.git-heading {gap:4px;padding:0 1px 0 5px}\n.git-heading strong {font-weight:630;font-size:13px;flex:1}\n.git-icon {width:25px;height:25px;justify-content:center}\n.git-icon svg {width:15px;height:15px}\n.git-repo {text-align:left;max-width:100%;gap:6px;color:var(--muted);font-size:11.5px;line-height:1.45;\n padding:2px 5px;overflow-wrap:anywhere;border-radius:6px}\n.git-repo span {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:ltr}\n.git-list {min-height:40px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;flex:1 1 auto;max-height:302px}\n.git-row {text-align:left;gap:10px;width:100%;padding:9px 8px;border-radius:9px;min-height:37px}\n.git-row:not(:disabled):hover,.git-row:focus-visible {background:var(--tint)}\n.git-row:disabled {cursor:default}\n.git-row svg {color:var(--muted)}\n.git-row>span {flex:1;min-width:0;overflow-wrap:anywhere;unicode-bidi:isolate}\n.git-row small {font:inherit;font-size:10.5px;color:var(--muted);display:block;margin-top:2px}\n.git-row i {flex:none;font:inherit;font-size:10.5px;color:var(--muted);background:var(--tint);padding:2px 6px;border-radius:6px}\n.git-row[data-current] {background:color-mix(in srgb,var(--mint) 8%,transparent)}\n.git-row[data-current] svg,.git-row[data-current] i {color:var(--mint)}\n.git-row[data-current] i {background:none}\n.git-row[data-occupied] {color:var(--muted)}\n.git-status {gap:6px;line-height:1.55;overflow-wrap:anywhere;color:var(--muted);font-size:11.5px;padding:6px}\n.git-status[data-tone=blocked] {background:color-mix(in srgb,var(--ochre) 10%,transparent);color:var(--ink);border-radius:8px}\n.git-status[data-tone=blocked] svg {color:var(--ochre)}\n.git-status[data-tone=ok] {color:var(--mint)}\n.git-summary {border-radius:10px;background:var(--tint);padding:6px 11px}\n.git-summary div {display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:baseline;padding:6px 0}\n.git-summary small {color:var(--muted);font:inherit}\n.git-summary b {font-weight:550;overflow-wrap:anywhere;unicode-bidi:isolate}\n.git-summary div:last-child b {color:var(--mint)}\n.git-note {padding:2px 5px;color:var(--muted);font-size:11.5px;line-height:1.6}\n.git-actions {justify-content:flex-end;gap:6px;padding:4px 2px 1px}\n.git-actions button {border-radius:9px;min-height:31px;padding:5px 13px;font-weight:550}\n.git-actions [data-git=confirm] {background:var(--ink);color:var(--paper)}\n.git-actions [data-git=confirm]:hover {background:var(--hoverInk);color:var(--paper)}\n.git-menu button:focus-visible,.git-strip button:focus-visible {outline:2px solid var(--blue);outline-offset:-2px}\n";
+const css = ":host {\n  --paper:#fff; --ink:#1e2126; --muted:#626971;\n  --line:#e5e7ea; --tint:#f5f6f8; --hover:#eceef1; --hoverInk:#181b20;\n  --blue:#245daa; --mint:#106c59; --sky:#519bc5; --ochre:#945400;\n  --low:#cf5461; --dim:#b0b7bf; --purple:#a483ca;\n  --neutral:#5e636e; --healthy:#387825; --warning:#945400; --critical:#b42b41;\n  --powertools-chip-gap:2px;\n  --shadow:0 12px 38px #1722381a,0 2px 7px #18263e0b;\n  color-scheme:light; font:400 12px/1.45 \"Segoe UI Variable\",\"Segoe UI\",\"Microsoft YaHei UI\",system-ui,sans-serif;\n  color:var(--ink); text-align:left; font-variant-numeric:tabular-nums; letter-spacing:0;\n  -webkit-app-region:no-drag; user-select:none; cursor:default;\n}\n:host([data-theme=dark]) {\n  color-scheme:dark; --paper:#262729; --ink:#f1f2f4; --muted:#b3b7c1;\n  --line:#414246; --tint:#313236; --hover:#3a3c41; --hoverInk:#fff;\n  --blue:#88beff; --mint:#61d4b7; --sky:#73b5db; --ochre:#efb65f; --low:#ff8c95; --dim:#69727c; --purple:#cb9be8;\n  --neutral:#b3b7c1; --healthy:#95d96d; --warning:#efb65f; --critical:#ff9098;\n  --shadow:0 12px 38px #0004,0 2px 8px #0002;\n}\n* {box-sizing:border-box}\n[hidden]{display:none!important}\nbutton,summary {font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}\nbutton {border:none;background:none;margin:0;padding:0}\nbutton:focus-visible,summary:focus-visible,.chart:focus-visible {outline:2px solid var(--blue);outline-offset:1px}\nbutton:hover,button[aria-expanded=true]{background:var(--hover);color:var(--hoverInk)}\nbutton:active{background:var(--hover)}\nsvg{display:block;flex:none}\n.bar {display:flex;align-items:center;gap:var(--powertools-chip-gap);width:max-content;color:var(--neutral);height:26px}\n.chip {display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;\n  pointer-events:auto;-webkit-app-region:no-drag;\n  font:550 12px/16px Bahnschrift,\"Segoe UI Variable\",\"Segoe UI\",\"Microsoft YaHei UI\",sans-serif;\n  font-variant-numeric:tabular-nums;border-radius:7px;height:26px;padding:0 5px;min-width:26px}\n.chip[data-tone=neutral],.chip.quota-chip,.quota-notice .quota-rings {color:var(--neutral)}\n.chip[data-tone=speed] {color:var(--healthy)}\n.chip[data-tone=warning] {color:var(--warning)}\n.chip[data-tone=critical],[data-failed] .quota-rings {color:var(--critical)}\n.quota-chip:has(.quota-chip-label:only-of-type) {gap:4px}\n.chip[data-metric=session] line {transform-origin:12px 12.2px}\n@media (prefers-reduced-motion:no-preference) {\n  .chip[data-metric=session] line {transition:transform 220ms ease-out}\n}\n.quota-chip-label {display:inline-flex;align-items:baseline;gap:3px}\n.quota-divider {margin:0 -2px;color:var(--neutral);font-size:.85em}\n.quota-short {font-size:11px}\n.quota-panel {--quota-blue:var(--blue)}\n.quota-line,.quota-source,.quota-refresh,.quota-notice {display:flex;align-items:center}\n.quota-line {justify-content:space-between;gap:2px 6px;flex-wrap:wrap;overflow-wrap:anywhere}\n.quota-group {border-top:1px solid var(--line);padding-top:7px;font-size:11px}\n.quota-source {gap:6px;font-size:13px;font-weight:650}\n.quota-period {margin-top:8px}\n.quota-heading {font-weight:550}\n.quota-balance {font-size:11.5px;font-weight:400;color:var(--muted)}\n.quota-percent {font-size:14px;font-weight:600;color:var(--quota-tone)}\n.quota-delta[data-status=depleted] {color:var(--critical)}\n.quota-reset {font-size:11.5px;color:var(--muted)}\n.quota-meter {height:6px;position:relative;border-radius:4px;margin:4px 0 5px;background:var(--line)}\n.quota-meter i {display:block;height:100%;min-width:1px;border-radius:inherit;background:var(--quota-tone)}\n.quota-mark {position:absolute;top:-2px;transform:translateX(-1px);overflow:visible;color:var(--muted)}\n.quota-pace {font-size:12px;line-height:1.65;margin-top:9px;background:var(--tint);border-radius:9px;padding:6px 9px}\n.quota-legend {font-size:11px;color:var(--muted);margin-bottom:2px}\n.quota-target svg {display:inline-block;vertical-align:-1px;margin-right:5px}\n.quota-delta {font-weight:550}\n.quota-delta[data-status=surplus] {color:var(--mint)}\n.quota-delta[data-status=fast] {color:var(--warning)}\n.quota-forecast {color:var(--muted)}\n.quota-notice {gap:12px;padding:12px 0;line-height:1.6}\n.quota-refresh {gap:5px;font-size:11.5px;padding:4px 6px;margin-left:auto;color:var(--muted);border-radius:7px}\n.quota-refresh:disabled {cursor:default;color:var(--muted);background:none}\n:host([data-dense]) {--powertools-chip-gap:1px}\n:host([data-dense]) .chip {gap:4px;padding:0 4px;font-size:11px}\n:host([data-dense]) .quota-chip-label {gap:1px}\n:host([data-dense]) .quota-divider {margin:0 -1px}\n:host([data-compact]) .chip span {display:none}\n.panel {\n  position:fixed;inset:auto;margin:0;padding:0;border-radius:18px;border:1px solid var(--line);\n  width:min(304px, calc(100vw - 20px));overflow:auto;overscroll-behavior:contain;\n  color:var(--ink);background:var(--paper);box-shadow:var(--shadow);\n  font:inherit;font-size:12.5px;line-height:1.44;font-variant-numeric:tabular-nums;scrollbar-width:thin;scrollbar-color:var(--dim) transparent;\n  z-index:50;pointer-events:auto;container-type:inline-size\n}\n.panel::backdrop {background:none;pointer-events:none}\n.header,.row,.pair,.spark-line {display:flex;align-items:center}\n.header,.row,.spark-line {justify-content:space-between}\n.header {padding:7px 8px 6px 13px;gap:6px}\nh2 {font:inherit;font-size:14px;font-weight:600;line-height:20px;margin:0;white-space:nowrap}\n.close {height:24px;width:24px;border-radius:7px;display:grid;place-items:center;color:var(--muted);flex:none}\n.tag {margin-left:auto;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.main {padding:0 12px 9px}\n.muted,.field,.spark,.note,.notice,.empty {color:var(--muted)}\nstrong,b {font-weight:600}\n.ctx-panel {\n  --ctx-messages:light-dark(#2763ef,#749dff);--ctx-prompt:light-dark(#df6019,#ff935c);\n  --ctx-tools:light-dark(#0d9488,#44bcae);--ctx-agents:light-dark(#6667dc,#9394ff);\n  --ctx-skills:light-dark(#807570,#c4b7af);--ctx-plugins:light-dark(#8a59e9,#b393fa);\n  --ctx-unknown:light-dark(#9ba2ae,#8d93a1);--ctx-mcp:light-dark(#647d9c,#92b1cb);\n  --ctx-rules:light-dark(#519666,#89c999);--ctx-output:light-dark(#bf5482,#f48bb9);\n  --ctx-free:light-dark(#ecedf0,#43464e);\n  --ctx-cached:light-dark(#2e75bd,#73b1ee);--ctx-fresh:var(--ctx-prompt);\n}\n.ctx-heading,.ctx-foot {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:5px;color:var(--muted)}\n.ctx-heading {margin-bottom:6px}\n.ctx-heading strong {font-size:13px;color:var(--ink)}\n.ctx-track {display:flex;height:6px;border-radius:4px;overflow:hidden;background:var(--ctx-free);margin-bottom:6px}\n.ctx-track:has(.highlight) i:not(.highlight) {opacity:.28}\n.ctx-row {display:grid;grid-template-columns:minmax(0,1fr) max-content 3.8em;align-items:center;\n  gap:4px;padding:2px;width:100%;text-align:right;border-radius:5px;font-variant-numeric:tabular-nums}\n.ctx-row.highlight {background:var(--tint);color:var(--ink)}\n.ctx-label {display:flex;align-items:center;gap:7px;text-align:left;overflow-wrap:anywhere}\n.ctx-amount {color:var(--muted)}\n.ctx-share {font-weight:600}\n.ctx-cache {border-top:1px solid var(--line);margin-top:7px;padding-top:9px}\n.ctx-foot {font-size:11px;margin-top:6px}\n:is(.ctx-panel,.session-panel) details {margin-top:4px;font-size:12px;overflow-wrap:anywhere}\n.ctx-panel details .row,.session-panel .row {white-space:normal;flex-wrap:wrap}\n.row {gap:8px;line-height:22px;margin-top:3px;white-space:nowrap}\n.row .field,.pair,.legend {gap:6px}\n.field {display:flex;align-items:center}\n.number {margin-left:auto;font-weight:550}\n.note {font-size:11px}\n.session-panel .row {line-height:21px;gap:0 6px;margin:0;overflow-wrap:anywhere}\n.session-panel .number {text-align:right}\n.session-panel .main > .row .number {font-size:13px}\n.session-times {border-top:1px solid var(--line);margin-top:5px;padding-top:5px}\n.session-panel details .note {font-size:11.5px;margin-block:6px}\n.step-counts {display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));column-gap:16px;\n  padding:5px 8px;margin-bottom:6px;background:var(--tint);border-radius:7px}\n.step-counts .row {font-size:11.5px}\n.usage-pending {font-size:11.5px;line-height:1.5;color:var(--warning);margin-block:3px}\n.spark {\n  --speed-line:light-dark(#2174ce,#70b6ff);--cache-line:light-dark(#4a952e,#96d970);--sample-dot:light-dark(#8758ba,#d4a9fa);\n  font-size:11.5px;margin:6px 0;padding:7px 9px 6px;background:var(--tint);\n  border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere\n}\n.spark-line {gap:2px 6px;flex-wrap:wrap}\n.spark .legend {line-height:1.65}\n.scale-note {font-size:11px;color:var(--muted)}\n.chart {margin:3px 0;outline:none;cursor:crosshair;border-radius:5px}\n.chart svg {width:100%;height:54px;overflow:visible}\n.spark-foot {border-top:1px solid var(--line);margin-top:5px;padding-top:5px}\ndetails {margin-top:12px}\nsummary {display:flex;align-items:center;gap:4.65px;width:fit-content;font-size:11px;color:var(--muted)}\ndetails[open] summary svg {transform:rotate(90deg)}\n.note {margin-top:6px;line-height:1.65}\n.empty {padding:15px 0;text-align:center;font-size:12px}\n.notice {font-size:11.5px;background:var(--tint);padding:9px 10px;border-radius:8px;margin-top:10px}\n@container (max-width:300px) {\n  .main {padding-inline:9px}\n  .header {padding-left:10px}\n  .ctx-label {gap:5px}\n  .row {white-space:normal;flex-wrap:wrap}\n}\n@container (max-width:265px) {\n  .main {font-size:12px}\n  .quota-pace {padding-inline:6px;font-size:11.5px}\n  .quota-reset {font-size:11px}\n  .spark {padding-inline:6px;font-size:11px}\n  .legend .pair {gap:4px}\n}\n@container (max-width:236px) {\n  .quota-refresh span {display:none}\n  .ctx-row {grid-template-columns:minmax(0,1fr) 4em}\n  .ctx-label {grid-column:1/-1}\n}\n@media (forced-colors:active) {\n  .bar,.panel {border:1px solid CanvasText}\n  .chip {color:ButtonText}\n}\n";
+const metricsTemplate = "<div class=\"bar\" role=\"group\" aria-label=\"输入框指标\">\n  <button class=\"chip\" data-metric=\"context\"><span class=\"context-value\"></span></button>\n  <button class=\"chip\" data-metric=\"speed\"><span></span></button>\n</div>\n<div class=\"panel\" id=\"powertools-metrics\" role=\"dialog\" aria-labelledby=\"metrics-title\" hidden>\n  <div class=\"header\">\n    <h2 id=\"metrics-title\"></h2>\n    <span class=\"tag\"></span>\n    <button class=\"close\" type=\"button\" aria-label=\"关闭详情\"></button>\n  </div>\n  <div class=\"main\"></div>\n</div>\n";
+const gitCSS = ".git-strip,.git-key,.git-heading,.git-row,.git-actions,.git-icon,.git-repo,.git-status {\n  display:flex;align-items:center;\n}\n.git-strip {gap:2px;width:max-content;max-width:100%;height:27px;padding:1px 3px;background:var(--paper);\n  border:1px solid var(--line);border-radius:10px;box-shadow:0 1px 4px #12172208}\n.git-key,.git-icon {color:var(--muted);height:23px;gap:6px;border-radius:7px}\n.git-key {min-width:25px;padding:0 7px;max-width:194px;white-space:nowrap;font-size:11.5px;font-weight:500}\n.git-key[data-git=branches] {max-width:236px}\n.git-key span {overflow:hidden;text-overflow:ellipsis}\n.git-key svg,.git-icon svg,.git-row svg,.git-status svg,.git-repo svg {flex:none;width:14px;height:14px}\n.git-key:hover,.git-key[aria-expanded=true],.git-icon:hover,.git-actions button:hover,.git-repo:is(button):hover {\n  background:var(--hover);color:var(--hoverInk)\n}\n.git-divider {height:12px;flex:none;width:1px;background:var(--line)}\n.git-key[data-git=branches] svg:last-child {width:10px;height:10px;margin-left:-1px}\n:host([data-mini]) .git-key[data-git=folder] span,:host([data-tiny]) .git-key span {display:none}\n:host([data-mini]) .git-key[data-git=folder] {padding:0 5px}\n.git-menu {position:fixed;inset:auto;margin:0;padding:10px;overflow:auto;overscroll-behavior:contain;outline:none;\n  font:inherit;font-size:13px;font-variant-numeric:tabular-nums;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:18px;\n  width:min(352px,calc(100vw - 16px));box-shadow:var(--shadow);z-index:4;box-sizing:border-box}\n.git-menu:not([hidden]) {display:flex;flex-direction:column;gap:8px}\n.git-menu>* {flex-shrink:0}\n.git-heading {gap:4px;padding:0 1px 0 5px}\n.git-heading strong {font-weight:600;font-size:14px;flex:1}\n.git-icon {width:25px;height:25px;justify-content:center}\n.git-icon svg {width:15px;height:15px}\n.git-repo {text-align:left;max-width:100%;gap:6px;color:var(--muted);font-size:11.5px;line-height:1.45;\n padding:2px 5px;overflow-wrap:anywhere;border-radius:6px}\n.git-repo span {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:ltr}\n.git-list {min-height:40px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;flex:1 1 auto;max-height:302px}\n.git-row {text-align:left;gap:10px;width:100%;padding:9px 8px;border-radius:9px;min-height:37px}\n.git-row:not(:disabled):hover,.git-row:focus-visible {background:var(--tint)}\n.git-row:disabled {cursor:default}\n.git-row svg {color:var(--muted)}\n.git-row>span {flex:1;min-width:0;overflow-wrap:anywhere;unicode-bidi:isolate}\n.git-row small {font:inherit;font-size:12px;color:var(--muted);display:block;margin-top:2px}\n.git-row i {flex:none;font:inherit;font-size:12px;color:var(--muted);background:var(--tint);padding:2px 6px;border-radius:6px}\n.git-row[data-current] {background:color-mix(in srgb,var(--blue) 8%,transparent)}\n.git-row[data-current] svg,.git-row[data-current] i {color:var(--blue)}\n.git-row[data-current] i {background:none}\n.git-row[data-occupied] {color:var(--muted)}\n.git-status {gap:6px;line-height:1.55;overflow-wrap:anywhere;color:var(--muted);font-size:11.5px;padding:6px}\n.git-status[data-tone=blocked] {background:color-mix(in srgb,var(--ochre) 10%,transparent);color:var(--ink);border-radius:8px}\n.git-status[data-tone=blocked] svg {color:var(--ochre)}\n.git-status[data-tone=ok] {color:var(--mint)}\n.git-summary {border-radius:12px;background:var(--tint);padding:6px 11px}\n.git-summary div {display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:baseline;padding:6px 0}\n.git-summary small {color:var(--muted);font:inherit}\n.git-summary b {font-weight:550;overflow-wrap:anywhere;unicode-bidi:isolate}\n.git-summary div:last-child b {color:var(--mint)}\n.git-note {padding:2px 5px;color:var(--muted);font-size:11.5px;line-height:1.6}\n.git-actions {justify-content:flex-end;gap:6px;padding:4px 2px 1px}\n.git-actions button {border-radius:10px;min-height:31px;padding:5px 13px;font-weight:500}\n.git-actions [data-git=confirm] {background:var(--blue);color:var(--paper)}\n.git-actions [data-git=confirm]:hover {background:color-mix(in srgb,var(--blue) 85%,var(--ink));color:var(--paper)}\n.git-menu button:focus-visible,.git-strip button:focus-visible {outline:2px solid var(--blue);outline-offset:-2px}\n";
 function createDom() {
   function el                                       (tag   , cls = '', ...children                   ) {
     const node = document.createElement(tag);
@@ -508,7 +508,8 @@ function mountMetrics(host             , css        , createQuota               
   const speedValue = (n        ) => n < 0.1 ? '<0.1' : n.toFixed(1);
   const rate = (n                ) => n == null ? '—' : '≈' + speedValue(n);
   const tps = (n               ) => n === null ? '—' : rate(n) + ' tok/s';
-  const ms = (n               ) => n === null ? '—' : n < 1000 ? n + ' ms' : (n / 1000).toFixed(2) + ' 秒';
+  const ms = (n               ) => n === null ? '—' : n < 1000 ? Math.round(n) + ' ms' :
+    (Math.round(n / 10) / 100).toFixed(2) + ' 秒';
   function duration(n               ) {
     if (n === null || n < 60000) return ms(n);
     const seconds = Math.round(n / 1000);
@@ -536,7 +537,7 @@ function mountMetrics(host             , css        , createQuota               
   const panel = fragment.querySelector                ('.panel') ;
   const context = bar.querySelector                   ('[data-metric="context"]') ;
   const speed = bar.querySelector                   ('[data-metric="speed"]') ;
-  const contextText = context.querySelector('span') ;
+  const contextText = context.querySelector('.context-value') ;
   const speedText = speed.querySelector('span') ;
   context.prepend(ring);
   speed.prepend(gauge);
@@ -573,14 +574,19 @@ function mountMetrics(host             , css        , createQuota               
     const caption = html('span');
     const block = box('spark', box('spark-line', caption, html('span', '', '均值 ' + tps(average))));
     if (!points.length) return box('empty', '暂无有效计时片段');
-    const speeds = points.flatMap(p => p.speed === null ? [] : [p.speed]);
+    const raw = points.map(p => p.output * 1000 / p.durationMs);
+    const speeds = [...raw, ...points.flatMap(p => p.speed === null ? [] : [p.speed])];
     if (average !== null) speeds.push(average);
-    const top = speeds.length ? Math.max(...speeds) * 1.08 : 1;
-    const base = speeds.length ? Math.min(...speeds) * .72 : 0;
+    // A buffered fragment can arrive in milliseconds. Show its actual value
+    // without flattening the rest of the chart or clipping the point.
+    const top = Math.max(...speeds) * 1.08, base = Math.min(...speeds) * .72;
+    const logarithmic = top / base > 12;
+    if (logarithmic) block.append(box('scale-note', '速度使用对数刻度'));
     const area = box('chart');
     const plot = svg('svg', { viewBox: '0 0 256 60', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
     const x = (i        ) => points.length === 1 ? 128 : 5 + i * 246 / (points.length - 1);
-    const speedY = (v        ) => 55 - 50 * (v - base) / (top - base);
+    const speedY = (v        ) => 55 - 50 * (logarithmic ?
+      Math.log(v / base) / Math.log(top / base) : (v - base) / (top - base));
     const gradient = svg('linearGradient', { id: 'speed-fill', x2: 0, y2: 1 });
     for (const offset of [0, 1]) gradient.append(svg('stop', {
       offset, 'stop-color': 'var(--speed-line)', 'stop-opacity': offset ? 0 : .19,
@@ -616,9 +622,15 @@ function mountMetrics(host             , css        , createQuota               
       plot.append(svg('path', { d: data, stroke: color, 'stroke-width': key === 'speed' ? 2 : 1.6,
         'stroke-linecap': 'round', fill: 'none', 'vector-effect': 'non-scaling-stroke' }));
     }
-    plot.append(...marks);
+    // Hollow markers keep the rolling curve visible at equal readings.
+    const dots = raw.map((v, i) => svg('circle', { cx: x(i), cy: speedY(v), fill: 'none',
+      stroke: 'var(--sample-dot)', 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke',
+      'data-sample': i }));
+    plot.append(...marks, ...dots);
     const speedLabel = html('span'), hitLabel = html('span'), count = html('span'), latency = html('span');
+    const sampleLabel = html('span'), elapsed = html('span');
     const output = box('chart-value',
+      box('spark-line legend', box('pair', dot('sample-dot', 7, 7, 3.5), sampleLabel), elapsed),
       box('spark-line legend', box('pair', dot('speed-line', 10, 3, 1.5), speedLabel),
         box('pair', dot('cache-line', 10, 3, 1.5), hitLabel)),
       box('spark-line spark-foot', count, latency));
@@ -636,14 +648,19 @@ function mountMetrics(host             , css        , createQuota               
       guide.setAttribute('x2', String(x(i)));
       guide.setAttribute('visibility', i === points.length - 1 ? 'hidden' : 'visible');
       marks.forEach(p => p.setAttribute('r', Number(p.dataset.idx) === i ? '3.2' : p.hasAttribute('data-isolated') ? '2' : '0'));
+      dots.forEach((dot, index) => dot.setAttribute('r', index === i ? '4.7' : '2.4'));
       const p = points[i] ;
-      caption.textContent = i === points.length - 1 ? '近 ' + points.length + ' 段' : '第 ' + (i + 1) + ' 段';
-      speedLabel.textContent = '速度 ' + tps(p.speed);
+      caption.textContent = i === points.length - 1 ? '近 ' + points.length + ' 段' : '第 ' + (i + 1) + ' / ' + points.length + ' 段';
+      sampleLabel.textContent = '本段 ' + tps(raw[i] );
+      elapsed.textContent = '用时 ' + ms(p.durationMs);
+      elapsed.title = fmt(p.durationMs) + ' ms';
+      speedLabel.textContent = '滚动 ' + tps(p.speed);
       hitLabel.textContent = '缓存 ' + pct(p.cache);
       count.textContent = '输出 ' + fmt(p.output);
       latency.textContent = '本轮首 Token ' + ms(p.turnFirstTokenMs);
       area.setAttribute('aria-valuenow', String(i + 1));
-      area.setAttribute('aria-valuetext', [speedLabel, hitLabel, count, latency].map(el => el.textContent).join('，'));
+      area.setAttribute('aria-valuetext', [sampleLabel, elapsed, speedLabel, hitLabel, count, latency]
+        .map(el => el.textContent).join('，'));
     }
     area.addEventListener('pointermove', event => {
       const b = plot.getBoundingClientRect();
@@ -731,31 +748,79 @@ function mountMetrics(host             , css        , createQuota               
       html('span', '', '已压缩 ' + fmt(m.compactions) + ' 次')), how);
   }
 
+  let turnTimer                    ;
+  function stopTurnClock() {
+    if (turnTimer !== undefined) window.clearInterval(turnTimer);
+    turnTimer = undefined;
+  }
+  function turnTime(m         ) {
+    if (!m.turnRunning) return row('最近一轮用时', duration(m.turnDurationMs ?? null));
+    const value = html('b', 'number', '进行中');
+    const start = m.turnStartedAtMs;
+    if (start != null && Number.isSafeInteger(start) && start > 0 && start <= Date.now()) {
+      const tick = () => {
+        const elapsed = Date.now() - start;
+        value.textContent = elapsed < 0 ? '进行中' : elapsed < 1000 ? '<1 秒' : '≈' +
+          (elapsed < 60000 ? Math.floor(elapsed / 1000) + ' 秒' : duration(elapsed));
+      };
+      tick();
+      turnTimer = window.setInterval(tick, 1000);
+    }
+    return box('row', field('本轮已用时'), value);
+  }
+
+  const stepLabels = {
+    UserMessage: '用户消息', AgentMessage: '回复', Reasoning: '推理', CommandExecution: '命令执行',
+    SubAgentActivity: '子智能体', Extension: '扩展', McpToolCall: 'MCP 工具', FileChange: '文件变更',
+    ContextCompaction: '上下文压缩', ImageView: '查看图片', Other: '其他',
+  };
   function showSession(m         ) {
-    const how = details('轮次只计已完成任务。本地步数按已完成条目的类型和 ID 去重，含用户消息、回复、工具和压缩等。响应数按用量记录中的响应 ID 去重。工具调用按函数和自定义工具的调用 ID 去重。');
+    const how = details('轮次只计已完成任务。本地步数按已完成条目的类型和 ID 去重。响应数按用量记录中的响应 ID 去重。工具调用按函数和自定义工具的调用 ID 去重。');
+    const totals = row('完成轮次 / 本地步数', fmt(m.turns) + ' / ' + fmt(m.steps));
+    const steps = box('step-counts');
+    const breakdown           = [];
+    for (const [key, label] of Object.entries(stepLabels)) {
+      const count = m.stepCounts?.[key];
+      if (!count) continue;
+      steps.append(row(label, fmt(count)));
+      breakdown.push(label + ' ' + fmt(count));
+    }
+    if (breakdown.length) {
+      totals.title = breakdown.join(' · ');
+      how.append(steps);
+    }
+    const { input, cached } = m.total ?? {};
+    const uncached = input != null && cached != null ? input - cached : null;
     how.append(row('模型来源', m.modelSource === 'usage' ? '用量记录' : m.modelSource === 'context' ? '轮次配置' : '—'),
       tokenPair('累计输入 / 输出', ['session-input', m.total?.input], ['session-output', m.total?.output]),
-      box('row', field('累计缓存输入'), tokenAmount('b', 'number session-cached', m.total?.cached)),
-      box('note', '首段按正文 Token 数除以客户端记录的片段时长估速，两者都须为正。第 2 段起按速度从低到高排列，累计时长首次达到一半时取该段速度，即时间加权中位数。首段参与加权，单段估值不单独计入后续峰值或曲线。'),
-      box('note', '平均速度取本会话该模型全部片段的加权中位数，最近速度取近 5 段，峰值速度取历次最近速度的最高值。蓝线显示每段结束时的最近速度，图中均值和虚线取所示近 14 段的加权中位数。'),
-      box('note', '绿线范围为 0–100%。缓存命中率为缓存输入占总输入的比例。图中按同轮随后的用量记录配对，多个片段可能共用一条记录。缺值处断线。'),
+      box('row', field('累计缓存输入'), tokenAmount('b', 'number session-cached', cached)),
+      box('row', field('累计未缓存输入'), tokenAmount('b', 'number session-uncached', uncached)),
+      box('note', '累计缓存命中率为累计缓存输入占累计输入的比例。悬停缩写数字可查看原值。绿线按同轮后续用量记录配对，范围为 0–100%。多个片段可能共用一条记录，缺值处断线。'),
+      row('本模型有效片段', fmt(m.speedSamples)),
+      row('本模型有效正文 Token', fmt(m.speedTokens)),
+      row('本模型有效片段用时', m.speedDurationMs == null ? '—' : fmt(m.speedDurationMs) + ' ms'),
+      box('note', '平均速度为本会话该模型的有效正文 Token 总数除以对应片段总秒数，含本轮已结束的片段。正文量和时长都须为正。虚线和图中均值按相同算法取最近最多 14 段。'),
+      box('note', '紫点表示单段速度，短时集中写入可能使估值偏高。蓝线表示最近速度，取截至该段的最近 5 段，按速度从低到高累加时长，取首次达到总时长一半时的速度。'),
+      box('note', '滚动峰值取这些时间加权中位数的最大值。只有一段时暂用本段速度，从第二段起计算滚动值，首段仍参与加权。'),
       row('最近完成轮首字等待', m.firstTextMs == null ? '—' : '≈' + ms(m.firstTextMs)),
       row('最近完成轮首 Token', ms(m.firstTokenMs)),
       box('note', '首字等待从用户消息记录到首段回复开始。首 Token 延迟取已完成轮次的客户端记录，按有值的 ' +
         fmt(m.firstTokenSamples) + ' 轮求平均。图中显示片段所属轮次的延迟。命令用时只合并有起止时间的命令执行区间，并行部分只计一次。'),
       row('模型总用时', '—'), row('流式状态', '—'), row('API 参考费用', '—'),
-      box('note', '记录模型未核实实际路由。回复片段用时只累计有效片段时长。缺少可靠依据时显示 —，费用未知不代表免费。'));
-    main.append(row('完成轮次 / 本地步数', fmt(m.turns) + ' / ' + fmt(m.steps)),
-      row('记录模型', m.model ?? '—'),
+      box('note', '进行中的用时从本轮开始估算，结束后取客户端记录。回复片段用时累计本会话各模型的有效片段时长。记录模型未核实实际路由。缺少可靠依据时显示 —，费用未知不代表免费。'));
+    main.append(totals, row('记录模型', m.model ?? '—'),
       box('row', field('累计 Token'), tokenAmount('b', 'number session-total', m.total?.total)),
-      row('平均速度', tps(m.mean)), row('峰值速度', tps(m.peak)), row('最近速度', tps(m.speed)),
-      chart(m.trend, m.recentMean), row('累计缓存命中率', pct(ratio(m.total))),
-      box('session-times', row('响应数 / 工具调用', fmt(m.responses) + ' / ' + fmt(m.toolCalls)), row('回复片段用时', duration(m.replyMs)),
-        row('命令用时', duration(m.commandMs)), row('平均首 Token 延迟', ms(m.meanFirstTokenMs))), how);
+      row('平均速度', tps(m.mean)), row('滚动峰值', tps(m.peak)), row('最近速度', tps(m.speed)),
+      chart(m.trend, m.recentMean), row('累计缓存命中率', pct(ratio(m.total))));
+    if (m.usagePending) main.append(box('usage-pending', '响应已记录，累计 Token 和缓存命中率待同步。'));
+    main.append(box('session-times', row('响应数 / 工具调用', fmt(m.responses) + ' / ' + fmt(m.toolCalls)),
+      turnTime(m), row('回复片段用时', duration(m.replyMs)), row('命令用时', duration(m.commandMs)),
+      row('平均首 Token 延迟', ms(m.meanFirstTokenMs))), how);
   }
 
   function render() {
     if (!active) return;
+    stopTurnClock();
     const scroll = panel.scrollTop;
     const focus = shadow.activeElement;
     const restore = focus?.matches('.chart') ? '.chart' : focus?.matches('summary') ? 'summary' : '';
@@ -807,6 +872,7 @@ function mountMetrics(host             , css        , createQuota               
   }
   function hide() {
     if (!active) return;
+    stopTurnClock();
     active.setAttribute('aria-expanded', 'false');
     active = null;
     quota.detach();
@@ -889,6 +955,7 @@ function mountMetrics(host             , css        , createQuota               
     // independently, and close its details if the reading disappears.
     context.hidden = p === null;
     speed.hidden = !m?.trend.length;
+    speed.dataset.tone = m?.speed == null ? 'neutral' : 'speed';
     if (active?.hidden) hide();
     if (!m) return;
     if (p !== null) {
@@ -932,22 +999,21 @@ function createQuotaUI(describe                      , request            ) {
   const span = (cls        , text = '') => el('span', cls, text);
 
 
-  const isLow = (item      ) => item.remaining < 20;
-  const chipColor = (item      ) => isLow(item) ? 'var(--critical)' :
-    item.remaining < 50 ? 'var(--warning)' : 'var(--healthy)';
+  const chipColor = (item      ) => 'var(--' + item.tone + ')';
   function rings(items        , size        ) {
     const single = items.length === 1 ? items[0] : undefined;
     const center = items.length ? 9 : 24;
     const s = svg('svg', { viewBox: `0 0 ${center * 2} ${center * 2}`, width: size, height: size,
       fill: 'none', 'aria-hidden': 'true', class: 'quota-rings' });
     if (!items.length) {
-      s.append(svg('circle', { cx: 24, cy: 24, r: 19, stroke: 'var(--dim)',
+      s.append(svg('circle', { cx: 24, cy: 24, r: 19, stroke: 'currentColor',
         'stroke-width': 4, 'stroke-dasharray': '4 5', 'stroke-linecap': 'round' }));
     }
     items.forEach((item, i) => {
       const attrs = { cx: center, cy: center, r: single ? 6.5 : i ? 4.1 : 7.4,
         'stroke-width': single ? 1.9 : 2, stroke: chipColor(item) };
-      s.append(svg('circle', { ...attrs, opacity: i ? .22 : .2 }));
+      s.append(svg('circle', { ...attrs, opacity: item.remaining === 0 ? 1 : .2,
+        'stroke-dasharray': item.remaining === 0 ? '1.5 2' : 'none' }));
       if (item.remaining > 0) s.append(svg('circle', { ...attrs, pathLength: 100,
         transform: `rotate(-90 ${center} ${center})`, 'stroke-linecap': item.remaining < 3 ? 'butt' : 'round',
         'stroke-dasharray': item.remaining + ' 100', 'data-minutes': item.minutes }));
@@ -971,6 +1037,7 @@ function createQuotaUI(describe                      , request            ) {
   function drawChip(model       ) {
     chip.replaceChildren(rings(model.items, model.items.length > 1 ? 17 : 16));
     chip.dataset.state = model.state;
+    chip.toggleAttribute('data-failed', ['network', 'timeout', 'failed', 'unavailable'].includes(model.state));
     if (model.items.length) {
       model.items.forEach((item, i) => {
         if (i) chip.append(span('quota-divider', '/'));
@@ -1106,7 +1173,7 @@ function createQuotaUI(describe                      , request            ) {
       for (const item of items) {
         const block = html('quota-period');
         block.dataset.minutes = String(item.minutes);
-        if (isLow(item)) block.classList.add('quota-low');
+        block.style.setProperty('--quota-tone', chipColor(item));
         const heading = html('quota-line quota-heading');
         const remaining = span('quota-balance', '剩余 ');
         const percent = span('quota-percent', item.percent);
@@ -1131,6 +1198,7 @@ function createQuotaUI(describe                      , request            ) {
       for (const refreshClock of updateClocks) refreshClock(model);
     } else {
       const notice = html('quota-notice');
+      notice.toggleAttribute('data-failed', chip.hasAttribute('data-failed'));
       notice.setAttribute('role', 'status');
       notice.append(rings([], 32), html('muted', model.message));
       main.append(notice);
@@ -1190,12 +1258,16 @@ function describeQuota(view           , now        ) {
     if (minutes < 60) return Math.floor(minutes) + ' 分钟';
     return Number((days * 24).toFixed(1)) + ' 小时';
   }
+  // The footer, quota popover and radar share the unrounded balance.
+  function tone(remaining        )                                     {
+    return remaining === 0 ? 'critical' : remaining < 50 ? 'warning' : 'healthy';
+  }
   const items = (view.state === 'ready' ? view.windows : [])
     .filter(w => w.resetsAt === null || w.resetsAt * 1000 > now)
     .map(w => {
       const until = w.resetsAt === null ? null : w.resetsAt * 1000 - now;
       return {
-        ...w, ...label(w.minutes), percent: pct(w.remaining, true),
+        ...w, ...label(w.minutes), percent: pct(w.remaining, true), tone: tone(w.remaining),
         reset: w.resetsAt === null ? '未提供重置时间' : dateTime(w.resetsAt),
         countdown: until === null ? null : duration(Math.ceil(until / 1000)),
       };
