@@ -14,6 +14,7 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
   let status:HTMLElement|undefined;
   let closePicker:(()=>void)|undefined;
   let install:((token:string)=>boolean)|undefined;
+  let notes:{key:string;details?:HTMLDetailsElement}|undefined;
   const header=(title:string,...rows:HTMLElement[])=>el('section','',el('h2','',title),box('card',...rows));
   const copy=(title:string|HTMLElement,description:string)=>box('pt-copy',el('strong','',title),el('p','',description));
   const row=(title:string|HTMLElement,description:string,...items:HTMLElement[])=>box('pt-option',copy(title,description),box('pt-choices',...items));
@@ -115,8 +116,16 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
   function requestInstall(token:string):boolean {
     return install?.(token)??false;
   }
-  function clear(){
+  function forgetNotes(){
+    if(notes?.details)notes.details.open=false;
+    else notes=undefined;
+  }
+  function clear(keepNotes=false){
     closePicker?.();
+    // Between tabs keep only the identity of open notes, never the DOM,
+    // handlers or pending confirmation from the previous settings render.
+    if(!keepNotes||notes?.details?.open===false)notes=undefined;
+    else if(notes)delete notes.details;
     previous='';install=undefined;status=undefined;updateActivity=undefined;
     pane.onkeydown=null;
     pane.replaceChildren(copy('设置','正在读取本机安装状态…'));
@@ -178,6 +187,7 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
       return;
     }
     previous=key;
+    if(!offer)notes=undefined;
     updateActivity=undefined;
     closePicker?.();
     // Changing the offer, installation or channel revokes both entry points.
@@ -196,51 +206,58 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
     const legacy='当前宿主不支持此设置，下次完整启动后可用。';
     const source=data.source==='source';
     const current=source?'本地源码 · '+(data.eligible?'biyi · ':'')+'基础版本 v'+data.activeVersion:'发行包 v'+data.activeVersion;
-    const components=data.components.map(c=>c==='desktop'?'桌面插件':'CLI').join(' 和 ');
     const sections:HTMLElement[]=[];
     const version=(choice:Choice)=>choice.version==='biyi'?'本地源码 biyi':
       (choice.channel==='dev'?'测试版':'正式版')+' v'+choice.version;
     const confirm=box('pt-confirm');
-    confirm.hidden=true;
+    confirm.id='pt-confirm';
     confirm.setAttribute('role','group');
     let returnTo:HTMLElement|undefined;
-    function dismiss(){
-      confirm.hidden=true;
+    function dismiss(restoreFocus=true){
+      confirm.remove();
       confirm.replaceChildren();
-      returnTo?.focus();
+      returnTo?.removeAttribute('aria-controls');
+      if(restoreFocus)returnTo?.focus();
       returnTo=undefined;
     }
     function send(action:MaintenanceAction){
-      if(!confirm.hidden){returnTo=undefined;dismiss();}
+      if(returnTo)dismiss(false);
       dispatch(action);
     }
     pane.onkeydown=e=>{
-      if(e.isTrusted&&e.key==='Escape'&&!e.isComposing&&!confirm.hidden){
+      if(e.isTrusted&&e.key==='Escape'&&!e.isComposing&&returnTo){
         e.preventDefault();
         dismiss();
       }
     };
     function ask(title:string,text:string,label:string,action:MaintenanceAction,origin:HTMLElement){
+      const option=origin.closest('.pt-option');
+      if(!option||!pane.contains(option)||!origin.isConnected)return;
+      // Only the active row owns a confirmation, including notification entry.
+      if(returnTo)dismiss(false);
       const cancel=button('取消','border',dismiss);
       const accept=button(label,'pt-accent',()=>{
-        if(confirm.hidden||!confirm.contains(accept)||!confirm.isConnected)return;
+        if(!confirm.contains(accept)||!confirm.isConnected||returnTo!==origin)return;
         dismiss();
         dispatch(action);
       });
       returnTo=origin;
-      confirm.setAttribute('aria-label',action.startsWith('pt:pref:')?'确认自动热更新':'确认版本切换');
+      origin.setAttribute('aria-controls',confirm.id);
+      confirm.setAttribute('aria-label',action.startsWith('pt:pref:')?'确认自动热更新':
+        option.classList.contains('pt-offer')?'确认版本更新':'确认版本切换');
       confirm.replaceChildren(copy(title,text),box('pt-choices',cancel,accept));
-      confirm.hidden=false;
+      option.after(confirm);
       cancel.focus({preventScroll:true});
       confirm.scrollIntoView({block:'nearest'});
+      cancel.scrollIntoView({block:'nearest'});
     }
     const askInstall=(item:Choice,download:boolean,origin:HTMLElement)=>{
-      const size=download&&item.size?'，下载 '+(item.size/1024/1024).toFixed(2)+' MB':'';
+      const size=download&&item.size?'下载 '+(item.size/1024/1024).toFixed(2)+' MB。':'';
       const startup=data.components.includes('cli')?'CLI 与启动器':'启动器';
       const impact=source?'切换到发行包后会暂停 biyi 源码热更新，保留 Git 分支和本地修改。':
         item.version==='biyi'?'将按原有设置恢复 biyi 源码监听。':'';
-      ask('切换至'+version(item)+'？',
-        '影响 '+components+size+'。'+impact+'保留当前窗口，桌面验证通过后切换。'+startup+'在下次启动时生效。',
+      ask((item===offer?'更新到':'切换到')+version(item)+'？',
+        size+impact+'桌面插件验证通过后生效，保留当前窗口。'+startup+'下次启动时生效。',
         download?'确认下载并更新':'确认切换',`pt:confirm:${item.token}`,origin);
     };
     const toggle=(name:'enabled'|'autoCheckUpdates'|'autoInstallUpdates',title:string,hint:string,checked:boolean,disabled=false)=>{
@@ -249,8 +266,8 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
         const target=checked?0:1;
         if(name==='autoInstallUpdates'){
           const action=`pt:pref:autoInstallUpdates:${target}:${prefs.revision}:${data.channel}` as const;
-          if(target)ask('启用空闲时自动热更新？','允许在'+channels[data.channel]+'自动下载并安装兼容的同大版本更新，无需逐次确认。所有会话连续空闲 30 秒后才会切换。桌面验证通过后生效。'+
-            (data.components.includes('cli')?'新开的 CLI 将使用新版本。':'')+'可随时关闭。','确认启用',action,b);
+          if(target)ask('启用空闲时自动热更新？','允许在'+channels[data.channel]+'渠道自动下载并安装兼容的同大版本更新，无需逐次确认。所有会话连续空闲 30 秒且桌面验证通过后生效。'+
+            (data.components.includes('cli')?'CLI 下次启动时生效。':''),'确认启用',action,b);
           else send(action);
         } else send(`pt:pref:${name}:${target}:${prefs.revision}`);
       });
@@ -274,7 +291,6 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
     sections.push(header('通用',general));
     if(enabled&&data.local) {
       const alt=data.alternate;
-      const title=el('span','pt-source','运行来源',el('span','pt-mode',source?'开发模式运行中':'发行包运行中'));
       const actions:HTMLButtonElement[]=[];
       if(alt) {
         const switcher=button('切换到'+version(alt),'border',()=>askInstall(alt,false,switcher));
@@ -287,7 +303,7 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
         download.disabled=!!data.manualInstallBlocked;
         actions.push(download);
       }
-      const origin=row(title,current,...actions);
+      const origin=row('运行来源',current,...actions);
       if(alt&&data.alternateBlocked)origin.querySelector('.pt-copy')!.append(el('p','pt-error',data.alternateBlocked));
       sections.push(header('系统与维护',
         origin,
@@ -295,7 +311,7 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
           '已暂停。请在 biyi 分支开启本地监听。'):alt?'已暂停。切回本地源码后可恢复热更新。':
           '已暂停。请先回到 biyi 分支，再切换到本地源码。')));
     }
-    const check=button(data.phase==='checking'?'正在检查…':'检查更新','border pt-check',()=>send('pt:check'),'refresh');
+    const check=button('检查更新','border pt-check',()=>send('pt:check'),'refresh');
     check.id='pt-check';
     check.disabled=busy||limited;
     check.setAttribute('aria-busy',String(data.phase==='checking'));
@@ -313,8 +329,11 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
     const about=[box('pt-option',summary,box('pt-choices',check))];
     if(offer){
       const actions=box('pt-choices');
-      const body=box('pt-copy',el('strong','','发现'+version(offer)),
-        el('details','',el('summary','','查看更新说明'),el('p','',offer.notes||'此版本未附加说明。')));
+      const details=el('details','',el('summary','','查看更新说明'),el('p','',offer.notes||'此版本未附加说明。'));
+      const key=JSON.stringify([data.channel,offer.channel,offer.version,offer.token]);
+      details.open=notes?.key===key&&notes.details?.open!==false;
+      notes={key,details};
+      const body=box('pt-copy',el('strong','','发现'+version(offer)),details);
       if(enabled){
         if(!data.deferred)actions.append(button('稍后','border',()=>send(
           data.updaterVersion ? `pt:later:${offer.version}` : 'pt:later')));
@@ -345,12 +364,12 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
       }
       about.push(idle);
     }
-    sections.push(header('关于',...about,confirm));
+    sections.push(header('关于',...about));
     const focused=(pane.getRootNode() as ShadowRoot).activeElement;
     const keep=focused&&pane.contains(focused)?focused.id:'';
     pane.replaceChildren(...sections);
     if(keep)pane.querySelector<HTMLElement>('#'+CSS.escape(keep))?.focus({preventScroll:true});
   }
   clear();
-  return {pane,clear,update,requestInstall};
+  return {pane,clear,forgetNotes,update,requestInstall};
 }

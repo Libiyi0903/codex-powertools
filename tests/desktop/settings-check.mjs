@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { bridgeScript } from '../../src/adapters/desktop/desktop-page-bridge.ts';
+import { checkContrast } from './text-contrast.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = (() => {
@@ -58,12 +59,37 @@ try {
   const menu = pane.getByRole('listbox', { name: '更新渠道' });
   const stable = menu.getByRole('option', { name: '稳定版 (Stable)' });
   const beta = menu.getByRole('option', { name: '测试版 (Beta)' });
-  const confirm = pane.getByRole('group', { name: '确认版本切换' });
+  const confirm = pane.getByRole('group', { name: /^确认版本(更新|切换)$/ });
   const shot = async name => {
     await page.mouse.move(0, 0);
     await page.screenshot({ path: join(output, name + '.png') });
   };
   const focused = locator => locator.evaluate(el => el.getRootNode().activeElement === el);
+  const checkInline = async trigger => {
+    assert.equal(await pane.locator('.pt-confirm').count(),1,'Only one request may be pending');
+    const state = await trigger.evaluate(el => {
+      const option=el.closest('.pt-option'), group=option.nextElementSibling;
+      if(!group?.matches('.pt-confirm[role=group]'))return null;
+      const panel=group.getBoundingClientRect(), row=option.getBoundingClientRect();
+      const viewport=el.closest('.scroll').getBoundingClientRect();
+      const cancel=group.querySelector('button').getBoundingClientRect();
+      return {
+        linked:el.getAttribute('aria-controls')===group.id,
+        below:Math.abs(panel.top-row.bottom)<=1,
+        visible:panel.top>=viewport.top-1&&panel.bottom<=viewport.bottom+1,
+        actionable:cancel.top>=viewport.top&&cancel.bottom<=viewport.bottom,
+      };
+    });
+    assert.deepEqual(state,{linked:true,below:true,visible:true,actionable:true},'Confirmation must follow its own row and scroll into view');
+    assert.equal(await focused(button('取消')),true);
+  };
+  const contrast = [];
+  const checkConfirmationContrast = async () => {
+    contrast.push(await checkContrast(pane.locator('.pt-confirm :is(strong,p,button)')));
+    const primary = pane.locator('.pt-confirm .pt-accent');
+    await primary.hover();
+    contrast.push(await checkContrast(primary));
+  };
   const action = async expected => {
     const actual = await page.evaluate(() => globalThis.__codexPowertoolsBridge.sample().tracker?.action);
     assert.equal(actual, expected, 'Unexpected maintenance action');
@@ -260,15 +286,19 @@ try {
   await present(ready);
   assert.equal(await confirm.isVisible(),false,'Stale notice must not confirm another version');
   await tab('概览').click();
+  await page.setViewportSize({width:505,height:650});
   await announce(offer.version);
   await checkNotice();
   await review.click();
   await present(ready);
   assert.equal(await confirm.isVisible(),true);
+  await checkInline(button('现在更新'));
   assert.equal(await notice.count(),0);
   assert.equal(await focused(button('取消')),true);
   await action(undefined);
   await button('取消').click();
+  assert.equal(await focused(button('现在更新')),true);
+  await page.setViewportSize({width:1280,height:960});
   await nav.click();
   await nav.click();
   assert.deepEqual(await panel.getByRole('tab').allTextContents(), ['概览', '重置雷达', '设置']);
@@ -293,7 +323,8 @@ try {
   // Local install controls remain usable even during account revalidation.
   await present(local, true);
   assert.deepEqual(await pane.getByRole('heading').allTextContents(), ['通用','系统与维护','关于']);
-  assert.match(await pane.innerText(), /开发模式运行中/);
+  const sourceRow = pane.locator('.pt-option').filter({hasText:'运行来源'});
+  assert.match(await sourceRow.innerText(), /运行来源\s*本地源码 · biyi/);
   assert.match(await pane.innerText(), /本地源码 · biyi · 基础版本 v1\.2\.0/);
   assert.match(await pane.innerText(), /已启用.*自动加载本地修改/);
   assert.match(await pane.innerText(), /启动时自动检查.*12 小时/s);
@@ -321,6 +352,7 @@ try {
   assert.equal(await button('稍后').count(),0);
   assert.match(await pane.innerText(),/本地源码已包含正式版 v1\.2\.1/);
   await button('下载并切换到正式版 v1.2.1').click();
+  await checkInline(button('下载并切换到正式版 v1.2.1'));
   assert.match(await confirm.innerText(),/下载 2\.50 MB.*暂停 biyi/s);
   await action(undefined);
   await button('确认下载并更新').click();
@@ -432,7 +464,8 @@ try {
   await button('现在更新').click();
   await action(undefined);
   await present(cached);
-  assert.match(await confirm.innerText(), /桌面插件 和 CLI.*2\.50 MB/);
+  assert.equal(await confirm.getAttribute('aria-label'), '确认版本更新');
+  assert.match(await confirm.innerText(), /更新到测试版.*下载 2\.50 MB.*桌面插件验证通过后生效.*保留当前窗口.*CLI 与启动器下次启动时生效/s);
   assert.match(await confirm.innerText(), /暂停 biyi 源码热更新/);
   assert.equal(await focused(button('取消')), true);
   await shot('confirm-light');
@@ -441,12 +474,40 @@ try {
   assert.equal(await confirm.isVisible(), true, 'An idle status pulse must not discard a valid confirmation');
   assert.equal(await focused(button('取消')), true);
   assert.equal(await pane.locator('details p').isVisible(), true);
+  await page.setViewportSize({width:505,height:540});
+  const saved = await pane.evaluate(el => {
+    const scroll=el.closest('.scroll');
+    scroll.scrollTop=210;
+    return scroll.scrollTop;
+  });
+  assert.ok(saved>0);
+  await tab('重置雷达').click();
+  await tab('概览').click();
+  await tab('设置').click();
+  await present(cached);
+  assert.equal(await confirm.isVisible(),false,'Navigation must never restore pending actions');
+  assert.equal(await pane.locator('details p').isVisible(),true,'Restore the same offer notes');
+  const scrollY = () => pane.evaluate(async el => {
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    return el.closest('.scroll').scrollTop;
+  });
+  assert.equal(await scrollY(),saved,'Restore the settings position after the offer has rendered');
+  await nav.click();
+  await nav.click();
+  await tab('设置').click();
+  await present(cached);
+  assert.equal(await pane.locator('details p').isVisible(),false,'Closing clears open notes');
+  assert.equal(await scrollY(),0,'Reopening starts at the top');
+  await page.setViewportSize({width:1280,height:960});
+  await pane.locator('summary').click();
+  await button('现在更新').click();
   await button('取消').click();
   await action(undefined);
   assert.equal(await confirm.isVisible(), false);
   await button('现在更新').click();
   await present({ ...ready, available: { ...offer, token: '00000000-0000-4000-8000-000000000003' } });
   assert.equal(await confirm.isVisible(), false, 'New offer must revoke old confirmation');
+  assert.equal(await pane.locator('details p').isVisible(),false,'A new offer must not inherit open notes');
   await button('现在更新').click();
   await tab('概览').click();
   await tab('设置').click();
@@ -475,6 +536,9 @@ try {
   await action('pt:confirm:' + offer.token);
   assert.equal(await confirm.isVisible(), false);
   await button('切换到正式版 v1.2.0').click();
+  await checkInline(button('切换到正式版 v1.2.0'));
+  assert.equal(await confirm.getAttribute('aria-label'), '确认版本切换');
+  assert.match(await confirm.innerText(),/切换到正式版 v1\.2\.0？/);
   await action(undefined);
   await button('确认切换').click();
   await action('pt:confirm:' + ready.alternate.token);
@@ -486,11 +550,12 @@ try {
   const source = { token: '00000000-0000-4000-8000-000000000004', version: 'biyi', notes: '' };
   await present({ ...packageView, channel: 'dev', local: true, eligible: true, alternate: source });
   await button('切换到本地源码 biyi').click();
+  await checkInline(button('切换到本地源码 biyi'));
   await action(undefined);
   await button('确认切换').click();
   await action('pt:confirm:' + source.token);
   await present({ ...packageView, channel: 'dev', local: true });
-  assert.match(await pane.innerText(), /发行包运行中/);
+  assert.match(await sourceRow.innerText(), /运行来源\s*发行包 v/);
   assert.match(await pane.innerText(), /请先回到 biyi 分支/);
   assert.equal(await button('切换到本地源码 biyi').count(), 0);
   await channel.click();
@@ -561,7 +626,8 @@ try {
   await hot.click();
   await action(undefined);
   const permission=pane.getByRole('group',{name:'确认自动热更新'});
-  assert.match(await permission.innerText(),/稳定版.*同大版本.*CLI/);
+  await checkInline(hot);
+  assert.match(await permission.innerText(),/稳定版.*同大版本.*无需逐次确认.*连续空闲 30 秒.*验证通过.*CLI/);
   await page.keyboard.press('Escape');
   assert.equal(await permission.isVisible(),false);
   assert.equal(await focused(hot),true);
@@ -604,7 +670,10 @@ try {
     await present(released);
     await page.waitForFunction(mode => getComputedStyle(document.querySelector('[data-codex-powertools-page]')
       .shadowRoot.querySelector('[data-pt-root]')).colorScheme === mode, theme);
+    await button('检查更新').hover();
+    contrast.push(await checkContrast(pane.locator('.pt-check,.pt-copy p,.pt-version,summary')));
     await channel.click();
+    contrast.push(await checkContrast(menu.locator('[role=option]')));
     const bounds=await menu.boundingBox();
     const scroll=await panel.locator('.scroll').boundingBox();
     assert.ok(bounds && scroll && bounds.x>=scroll.x && bounds.x+bounds.width<=scroll.x+scroll.width+1 &&
@@ -615,9 +684,31 @@ try {
     await button('现在更新').click();
     await action(undefined);
     assert.equal(await confirm.isVisible(), true);
+    await checkInline(button('现在更新'));
+    await checkConfirmationContrast();
     await fits();
     await shot('confirm-narrow-' + theme);
-    await button('取消').click();
+    await hot.click();
+    await checkInline(hot);
+    await checkConfirmationContrast();
+    assert.equal(await button('现在更新').getAttribute('aria-controls'),null);
+    assert.equal(await confirm.isVisible(),false);
+    await fits();
+    await shot('permission-narrow-'+theme);
+    await page.keyboard.press('Escape');
+    assert.equal(await focused(hot),true);
+    assert.equal(await hot.getAttribute('aria-controls'),null);
+    await present(ready);
+    const switcher=button('切换到正式版 v1.2.0');
+    await switcher.click();
+    await checkInline(switcher);
+    await checkConfirmationContrast();
+    contrast.push(await checkContrast(sourceRow.locator('strong,p')));
+    await fits();
+    await shot('switch-narrow-'+theme);
+    await page.keyboard.press('Escape');
+    assert.equal(await focused(switcher),true);
+    await action(undefined);
     await page.setViewportSize({ width: 425, height: 750 });
     await present({...diagnostic,activityCheck:{state:'unknown',dot:'unknown',at,dotReason:'任务列表不完整或未同步'}});
     await detect.scrollIntoViewIfNeeded();
@@ -641,6 +732,7 @@ try {
   const demo = new URL('../../docs/powertools-settings-prototype.html',import.meta.url);
   if(existsSync(demo)) await checkPrototype(page,demo,shot,focused);
   assert.deepEqual(errors, [], 'Renderer must stay offline and error-free');
+  console.log('Settings minimum text contrast across light, dark and hover: '+Math.min(...contrast).toFixed(2)+':1');
   console.log('Offline settings interactions, confirmations, themes and narrow layouts passed. Screenshots in ' + output);
 } finally {
   await browser.close();

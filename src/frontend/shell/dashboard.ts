@@ -77,7 +77,7 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
     settings.pane.hidden = page !== 'settings';
     if (page !== 'settings') {
       requestedVersion = undefined;
-      settings.clear();
+      settings.clear(!opening);
     }
     navigation.set(page);
     if (page === 'radar') radar?.show();
@@ -99,6 +99,7 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
     positions.clear();
     scroll.scrollTop = 0;
     radar?.resetSelection();
+    settings.forgetNotes();
     if (overview) {
       overviewPane.replaceChildren();
       overview = overviewMount(overviewPane, controls, dispatch);
@@ -126,6 +127,7 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
       revoked = false;
       requestedVersion = undefined;
       if (!keepSettings && !settingsOnly) settings.clear();
+      else if (!keepSettings) settings.forgetNotes();
       overview = undefined;
       overviewPane.replaceChildren();
       usageRevision = localRevision = undefined;
