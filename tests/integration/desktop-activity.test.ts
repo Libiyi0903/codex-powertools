@@ -474,6 +474,159 @@ test('a collapsed preview cannot replace a thread check or hide a working task',
   assert.equal((await p.sample()).state,'unknown');
 });
 
+function backgroundDot(t:TestContext){
+  const p=collapsedDot(t);
+  p.document.querySelector=()=>null;
+  p.document.querySelectorAll=()=>[];
+  p.roomLive.group.members.clear();
+  p.document.hidden=true;
+  const network={onLine:true};
+  Object.assign(p.window,{navigator:network});
+  let reads=0;
+  const commit=()=>{
+    reads++;
+    p.attached.state.dataUpdatedAt=Date.now();
+    p.attached.state.dataUpdateCount++;
+  };
+  Object.assign(p.attached,{async fetch(){commit();}});
+  return {...p,network,commit,reads:()=>reads};
+}
+
+test('hidden ordinary window verifies unmounted Dot work, then accumulates a fresh quiet interval',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:1000000});
+  const p=backgroundDot(t);
+  const quiet=new DesktopQuietPeriod();
+  let active=true;
+  p.durable.responses.read=({threadId})=>({thread:{id:threadId,status:{type:active?'active':'idle'}}});
+  const busy=await p.sample();
+  assert.equal(busy.state,'busy',JSON.stringify(busy));
+  quiet.observe(busy,0);
+  active=false;
+  for(let at=1500;at<=31500;at+=1500){
+    t.mock.timers.setTime(1000000+at);
+    const s=await p.observer.sample(at>=27000);
+    assert.equal(s.state,'idle',JSON.stringify(s));
+    assert.ok(p.observer.stable(s.generation));
+    quiet.observe(s,at);
+    assert.equal(quiet.ready(at),at===31500);
+  }
+  assert.ok(p.durable.calls.length>=22);
+  assert.ok(p.durable.calls.every(c=>c.method==='thread/read'&&c.params.includeTurns===false));
+  assert.ok(p.reads()>2 && p.reads()<12);
+  p.pending.work=[{}];
+  quiet.observe(await p.sample(),33000);
+  assert.equal(quiet.elapsed,0);
+});
+
+test('a hidden background check requires online evidence and a fresh active attachment index',async t=>{
+  const p=backgroundDot(t);
+  p.network.onLine=false;
+  for(const hidden of [true,false]){
+    p.document.hidden=hidden;
+    const absent=await p.sample();
+    assert.equal(absent.state,'unknown');
+    assert.equal(absent.dotIssue,'offline');
+  }
+  p.network.onLine=true;
+  p.document.hidden=true;
+  p.attached.isActive=()=>false;
+  assert.equal((await p.sample()).state,'unknown');
+  assert.equal(p.reads(),0);
+  p.attached.isActive=()=>true;
+  Object.assign(p.attached,{async fetch(){}});
+  assert.equal((await p.sample()).state,'unknown','stale data cannot certify idle');
+  Object.assign(p.attached,{async fetch(){p.commit();}});
+  p.attached.state.data=[];
+  assert.equal((await p.sample()).state,'unknown','must cover the root');
+  p.attached.state.data=[{thread_id:threadA}];
+  p.topic.status='in_progress';
+  assert.equal((await p.sample()).state,'busy');
+  p.topic.status='complete';
+  p.state.elicitations.set('approval',{status:'pending'});
+  assert.equal((await p.sample()).state,'busy');
+  p.state.elicitations.clear();
+  const idle=await p.sample();
+  assert.equal(idle.state,'idle');
+  p.network.onLine=false;
+  assert.equal(p.observer.stable(idle.generation),false);
+});
+
+test('final hidden check refreshes the index and vetoes a new child even when the cache was fresh',async t=>{
+  const p=backgroundDot(t);
+  const first=await p.sample();
+  assert.equal(first.state,'idle');
+  Object.assign(p.attached,{async fetch(){
+    p.attached.state.data.push({thread_id:threadB});
+    p.commit();
+  }});
+  p.durable.responses.read=({threadId})=>({thread:{id:threadId,status:{type:threadId===threadB?'active':'idle'}}});
+  assert.equal((await p.observer.sample(true)).state,'busy');
+  assert.equal(p.observer.stable(first.generation),false);
+});
+
+test('an expired profile blocks background checks until the active query actually refreshes',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:1000000});
+  const p=backgroundDot(t);
+  assert.equal((await p.sample()).state,'idle');
+  t.mock.timers.setTime(1300001);
+  let reads=0;
+  Object.assign(p.profiles,{async fetch(){
+    reads++;
+    p.profiles.state.dataUpdatedAt=Date.now();
+    p.profiles.state.dataUpdateCount++;
+  }});
+  p.profiles.isActive=()=>false;
+  const stale=await p.sample();
+  assert.equal(stale.state,'unknown');
+  assert.equal(stale.dotIssue,'profiles');
+  assert.equal(reads,0);
+  p.profiles.isActive=()=>true;
+  assert.equal((await p.sample()).state,'idle');
+  assert.equal(reads,1);
+});
+
+test('a hidden background read cannot survive an owner change, freeze, or a failed refresh',async t=>{
+  const p=backgroundDot(t);
+  Object.assign(p.attached,{async fetch(){p.login.state.data.userId='other';p.commit();}});
+  assert.equal((await p.sample()).state,'unknown');
+  assert.equal(p.durable.calls.length,0);
+  p.login.state.data.userId=p.user;
+  Object.assign(p.attached,{async fetch(){throw new Error('offline');}});
+  assert.equal((await p.observer.sample(true)).state,'unknown');
+  p.document.dispatchEvent(new Event('freeze'));
+  assert.equal((await p.sample()).state,'unknown');
+});
+
+test('network changes and focus transitions invalidate a background proof even between two checks',async t=>{
+  const p=backgroundDot(t);
+  for(const event of ['offline','online','visibilitychange']){
+    const idle=await p.sample();
+    const n=p.reads();
+    assert.equal(idle.state,'idle');
+    p.window.dispatchEvent(new Event(event));
+    assert.equal(p.observer.stable(idle.generation),false);
+    const next=await p.sample();
+    assert.equal(next.state,'idle');
+    assert.notEqual(next.generation,idle.generation);
+    assert.equal(p.reads(),n+1);
+  }
+});
+
+test('a hidden Dot editor, active panel, or wrong owner must not trigger a background read',async t=>{
+  const p=backgroundDot(t);
+  p.document.querySelector=()=>({});
+  p.document.querySelectorAll=()=>[{}];
+  assert.equal((await p.sample()).dotIssue,'page');
+  p.document.querySelector=()=>null;
+  p.document.querySelectorAll=()=>[];
+  p.topics.isActive=()=>true;
+  assert.equal((await p.sample()).dotIssue,'page');
+  p.topics.isActive=()=>false;
+  p.attached.queryKey[2]='other';
+  assert.equal((await p.sample()).dotIssue,'account');
+  assert.equal(p.reads(),0);
+});
+
 test('unmounting both Dot surfaces cannot hide known work or an attached child',async t=>{
   const p=collapsedDot(t);
   p.document.querySelector=()=>null;

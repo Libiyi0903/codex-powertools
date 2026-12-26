@@ -47,7 +47,19 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[], verified?:W
     const indexes=unmounted?cache?.findAll({queryKey:['cloud-aeon-attached-threads']}).filter(q=>q.isActive())??[]:[];
     if(unmounted && !cached.length && !indexes.length)return {stamp};
     const nodes=Array.from(document.querySelectorAll(selector));
-    check(cache && (!composer || nodes.length) && !document.hidden && window.navigator?.onLine!==false);
+    check(cache && (!composer || nodes.length));
+    // Hiding a normal window does not detach its durable client. A mounted
+    // Dot, however, may have suspended streams and cannot be polled here.
+    const hidden=document.hidden;
+    check(!hidden || (unmounted && nodes.length===0));
+    issue='offline';
+    check(hidden ? window.navigator?.onLine===true : window.navigator?.onLine!==false);
+    if(hidden){
+      issue='child';
+      check(indexes.length>0);
+      stamp.push('background');
+    }
+    issue='page';
     const opened=new Set(nodes.map(node=>node.getAttribute('data-dot-composer')));
     check([...opened].every(id));
     stamp.push(...nodes,...opened);
@@ -133,7 +145,7 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[], verified?:W
     // Poll at ten seconds. Allow five more seconds for the enclosing sample
     // to finish its checks. A handover always forces a new read.
     const pollMs=10000;
-    const verifiedHome=(q:Query)=>verified?.get(q)===q.state.dataUpdateCount &&
+    const verifiedRead=(q:Query)=>verified?.get(q)===q.state.dataUpdateCount &&
       now-q.state.dataUpdatedAt<=pollMs+5000;
     // A full profile query has already exhausted the cursor. The short
     // first-page query is sufficient only with an explicit end of listing.
@@ -146,17 +158,28 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[], verified?:W
     // results, unobserved queries, or another account's keys.
     if(refresh){
       const reads=new Set<Query>();
-      const home=new Set<Query>();
+      const polled=new Set<Query>();
       function schedule(q:Query|undefined,limit=ttl){
         if(!q?.isActive()||!q.fetch)return;
         const s=q.state;
         if(s.status==='success' && s.isInvalidated===false && s.fetchStatus==='idle' &&
           counter(s.dataUpdatedAt) && s.dataUpdatedAt>0 && s.dataUpdatedAt<=now &&
-          (home.has(q) || now-s.dataUpdatedAt>limit))reads.add(q);
+          (polled.has(q) || now-s.dataUpdatedAt>limit))reads.add(q);
+      }
+      function poll(q:Query){
+        if(confirm || !verifiedRead(q) || now-q.state.dataUpdatedAt>=pollMs){
+          verified?.delete(q);
+          polled.add(q);
+          schedule(q);
+        }
       }
       if(all)schedule(all);
       else schedule(first,60000);
-      for(const dot of opened)schedule(exact('cloud-aeon-attached-threads',accountId,userId,dot));
+      for(const dot of opened){
+        const links=exact('cloud-aeon-attached-threads',accountId,userId,dot);
+        if(hidden && links)poll(links);
+        else schedule(links);
+      }
       for(const q of activity){
         const k=q.queryKey;
         if(k[4]==='topics' && id(k[3])){
@@ -164,11 +187,7 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[], verified?:W
           if(covers && (covers.progress || covers.attention) && !subscriptions(k[3]).length){
             // A preload has no push subscription. Demand a successful native
             // read in this observer before accepting even a recent empty page.
-            if(confirm || !verifiedHome(q) || now-q.state.dataUpdatedAt>=pollMs){
-              verified?.delete(q);
-              home.add(q);
-              schedule(q);
-            }
+            poll(q);
           }else if(covers)schedule(q);
         }
         if(k.length===8 && k[4]==='items' && k[6]==='automation' && id(k[5]) && id(k[7])){
@@ -179,7 +198,7 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[], verified?:W
       for(const q of reads){
         const before=q.state.dataUpdateCount;
         refresh.push(q.fetch!().then(()=>{
-          if(home.has(q) && q.state.dataUpdateCount===before+1 && q.state.dataUpdatedAt>=now)
+          if(polled.has(q) && q.state.dataUpdateCount===before+1 && q.state.dataUpdatedAt>=now)
             verified?.set(q,q.state.dataUpdateCount);
         }));
       }
@@ -307,8 +326,11 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[], verified?:W
     function background(dot:string,root:string,live:Set<string>,complete:boolean){
       issue='child';
       const index=exact('cloud-aeon-attached-threads',accountId,userId,dot);
-      check(index?.isActive());
-      const linked=current(index,ttl);
+      check(index && index.isActive());
+      // A hidden window needs independent, recent evidence from its active
+      // index. Compare membership, not fetch timestamps, over the quiet period.
+      if(hidden)check(verifiedRead(index));
+      const linked=current(index,ttl,hidden);
       check(Array.isArray(linked) && linked.some(item=>item?.thread_id===root));
       const ids=new Set<string>();
       for(const item of linked){
@@ -354,7 +376,7 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[], verified?:W
         const covers=coverage(key);
         // Polling a non-live query increments its update count even if no
         // work changed. Compare task identity and status across those reads.
-        const polled=!source.length && verifiedHome(q);
+        const polled=!source.length && verifiedRead(q);
         const {pages,pageParams}=record(current(q,ttl,polled));
         check(Array.isArray(pages) && pages.length && pages.length<=128 && Array.isArray(pageParams)
           && pages.length===pageParams.length);

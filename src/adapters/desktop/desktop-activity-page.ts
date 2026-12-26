@@ -295,6 +295,7 @@ export function observeDesktopActivity(leaseMs: number, readDot = dotProof) {
   }
 
   function input(event:Event) {
+    if (event.type==='offline' || event.type==='online' || event.type==='visibilitychange') verifiedLists=new WeakMap();
     if (event.type==='compositionstart' || (event as InputEvent).isComposing) composing=true;
     if (event.type==='compositionend') composing=false;
     if (event.type==='freeze' || event.type==='resume') {
@@ -304,7 +305,7 @@ export function observeDesktopActivity(leaseMs: number, readDot = dotProof) {
     bump();
   }
   const events=['beforeinput','input','compositionstart','compositionend','keydown','pointerdown','paste','drop','wheel',
-    'visibilitychange','popstate','hashchange'];
+    'visibilitychange','offline','online','popstate','hashchange'];
   // A programmatic trip through Dot between two polls also breaks quiet.
   const changes=typeof MutationObserver==='undefined'?undefined:new MutationObserver(records=>{
     const dot='[data-dot-composer]';

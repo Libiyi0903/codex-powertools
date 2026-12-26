@@ -1,7 +1,8 @@
 // Only a fixed diagnostic code can cross the page boundary. No native error,
 // account, room, thread or topic identifier is needed for the settings UI.
 export const dotIssues = {
-  page:'页面不可见、离线或未就绪',
+  page:'Dot 页面不可见或未就绪',
+  offline:'客户端离线或网络状态未确认',
   account:'账号状态不一致或未就绪',
   profiles:'Dot 列表不完整或已过期',
   messages:'消息或审批状态未同步',
