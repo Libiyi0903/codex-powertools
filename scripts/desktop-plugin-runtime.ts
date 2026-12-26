@@ -6,11 +6,12 @@ import { identify } from './installer/feed.ts';
 import { finish, locked, readState, transitionValid, verifiedRoot, type Transition } from './installer/state.ts';
 
 // Private pipe and isolated desktop checks use the same publication and handover path.
-export async function createAssistant(connection: Connection, root?: string, updates?: UpdateCenter) {
+export async function createAssistant(connection: Connection, root?: string, updates?: UpdateCenter,
+    failedSource?: string) {
   const state = updates ? readState(updates.root) : undefined;
   let active = state?.active ?? 'source';
   let builds = releases(updates && state ? await verifiedRoot(updates.root,state) : root);
-  const current = await builds.initial('pipe' in connection);
+  const current = await builds.initial('pipe' in connection, active === 'source' ? failedSource : undefined);
   if (active!=='source' && !current.request?.startsWith(await builds.fingerprint())) throw new Error('Invalid installed build');
   let cold = !!state?.previous;
   let pending = current.pending;
@@ -105,6 +106,7 @@ export async function createAssistant(connection: Connection, root?: string, upd
   }
   return {
     get release() { return last?.slice(0, 10); },
+    get sourceKey() { return active === 'source' && !pending ? last ?? undefined : undefined; },
     start: () => mount(true),
     async update() {
       check();

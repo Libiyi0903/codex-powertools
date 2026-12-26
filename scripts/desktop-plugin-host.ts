@@ -8,14 +8,21 @@ import { readState, verifiedRoot } from './installer/state.ts';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { desktopStateDir, project, releases } from './local-release-store.ts';
+import { desktopStateDir, project, releases, WatchInterrupted } from './local-release-store.ts';
 import { createAssistant } from './desktop-plugin-runtime.ts';
+import { RestoreFailure, WorkerFailure } from './worker-supervisor.ts';
 import { openDesktop, waitForDesktop } from './private-pipe-launcher.ts';
 import type { DesktopPipe } from './desktop-pipe.ts';
 import type { Summary } from '../src/backend/session/session-binding-controller.ts';
 
 type Phase = 'starting' | 'connected' | 'paused' | 'stopped' | 'client-closed' | 'failed' | 'publish-required';
-type State = { phase: Phase; release?: string; update?: string; summary?: Summary };
+type Stage = 'desktop' | 'selection' | 'start' | 'handover' | 'poll' | 'maintenance';
+type Reason = WorkerFailure['reason'] | 'selection-changed' | 'restore-failed' | 'unavailable';
+type Recovery = {
+  first: Reason; reason: Reason; stage: Stage; attempts: number; release?: string;
+  result: 'retrying' | 'restored'; time: number;
+};
+type State = { phase: Phase; release?: string; update?: string; summary?: Summary; recovery?: Recovery };
 type Control = 'pause' | 'resume' | 'stop';
 
 // The state file never contains a port, pipe handle, app arguments, directory,
@@ -30,6 +37,12 @@ export function controls(root = project) {
   return {
     run, state, command, root,
     async initialize() { await mkdir(folder, { recursive: true }); },
+    async saveRecovery(recovery: Recovery) {
+      // One bounded record survives the next launch overwriting state.json.
+      const tmp = join(folder, run + '.recovery.tmp');
+      await writeFile(tmp, JSON.stringify({ run, recovery }), 'utf8');
+      await rename(tmp, join(folder, 'recovery.json'));
+    },
     async record(value: State) {
       const text = JSON.stringify(value);
       if (previous === text && Date.now() - renewed < 7000) return;
@@ -55,60 +68,107 @@ export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>
   let app: Awaited<ReturnType<typeof createAssistant>> | undefined;
   let update: string | undefined;
   let release: string | undefined;
-  let paused = false, failures = 0;
-  let watcherStarted = false;
+  let paused = false, watcherStarted = false, ready = false;
+  let recovery: Recovery | undefined;
+  let lastSource: string | undefined, sourceFailures = 0, retryAt = 0;
   // A visible-pane task listener cannot attest to hidden threads. Only a
   // verified same-instance provider may enable unattended installation.
-  const updates = home === undefined ? new UpdateCenter(root, undefined, {
-    run:io.run,clientVersion,activity,signal:pipe.signal,probe:()=>desktopActivity(pipe),
-  }) : undefined;
+  let updates: UpdateCenter | undefined;
+  async function report(state: State) {
+    // A sharing violation in the mailbox cannot retire a healthy worker.
+    // A cold-start failure still needs a watcher to receive a repaired build.
+    try {
+      await io.record({ ...state, recovery });
+      if (updates && ready && !watcherStarted && !pipe.signal.aborted &&
+          (state.phase === 'connected' || state.phase === 'starting') && !readState(root).managed) {
+        watcherStarted = true;
+        void import('./watch-local-updates.ts').then(({ watchControl }) => watchControl(root).start(io.run))
+          .catch(() => { watcherStarted = false; });
+      }
+    } catch { /* Retry the next heartbeat without touching the session. */ }
+  }
   try {
-    await waitForDesktop(pipe);
-    if (updates) {
-      await recover(root, io.run);
-      void updates.pulse();
-    }
     while (!pipe.signal.aborted) {
-      const action = await io.next();
+      const action = await io.next().catch(() => undefined);
       if (action === 'stop') break;
       if (action === 'pause') { paused = true; updates?.paused(); }
-      if (action === 'resume') paused = false;
+      if (action === 'resume') { paused = false; retryAt = 0; }
       if (paused) {
-        if (app) { await app.stop(); app = undefined; }
-        await io.record({ phase: 'paused', release });
+        if (app) { await app.stop().catch(() => {}); app = undefined; }
+        await report({ phase: 'paused', release });
         // The normal update loop is suspended. Expired requests from the
         // CLI must still release the shared installation slot.
         if (updates) await recover(root,io.run).catch(()=>{});
+      } else if (Date.now() < retryAt) {
+        // Poll commands throughout backoff. A failed worker does not own the
+        // browser transport, and a retry must never require a desktop restart.
+        await report({ phase: 'starting' });
       } else {
+        let stage: Stage = 'desktop';
         try {
+          if (!ready) {
+            await waitForDesktop(pipe);
+            ready = true;
+          }
           if (!app) {
-            app = await createAssistant({ pipe, home }, root, updates);
+            stage = 'selection';
+            if (home === undefined && !updates) {
+              updates = new UpdateCenter(root, undefined, {
+                run: io.run, clientVersion, activity, signal: pipe.signal, probe: () => desktopActivity(pipe),
+              });
+            }
+            if (updates) await recover(root, io.run);
+            const skip = recovery?.result === 'retrying' && sourceFailures >= 3 ? lastSource : undefined;
+            app = await createAssistant({ pipe, home }, root, updates, skip);
+            stage = 'start';
             await app.start();
             release = app.release;
           }
+          stage = 'handover';
           const result = await app.update();
           if (result !== 'unchanged') {
             update = result;
             if (result === 'updated') release = app.release;
           }
+          stage = 'poll';
           const summary = await app.tick();
+          stage = 'maintenance';
           updates?.synced(summary.windows,summary.settingsOnly,
             summary.counts.reconnecting || summary.split?.reconnecting,
             summary.counts.switching || summary.split?.switching);
-          await io.record({ phase: 'connected', release, update, summary });
-          void updates?.pulse();
-          if (updates && !watcherStarted && !readState(root).managed) {
-            watcherStarted = true;
-            // Development mode must never block the client or break a healthy connection.
-            void import('./watch-local-updates.ts').then(({ watchControl }) => watchControl(root).start(io.run)).catch(() => {});
+          if (recovery?.result === 'retrying' && summary.windows && !summary.counts.reconnecting &&
+              !summary.counts.switching && !summary.split?.reconnecting && !summary.split?.switching &&
+              (summary.settingsOnly === undefined || summary.settingsOnly === summary.windows)) {
+            recovery = { ...recovery, result: 'restored' };
+            await io.saveRecovery(recovery).catch(() => {});
           }
-          failures = 0;
-        } catch {
+          await report({ phase: 'connected', release, update, summary });
+          void updates?.pulse();
+        } catch (error) {
           updates?.paused();
           if (pipe.signal.aborted) break;
+          const reason = error instanceof WorkerFailure ? error.reason :
+            error instanceof WatchInterrupted ? 'selection-changed' :
+            error instanceof RestoreFailure ? 'restore-failed' : 'unavailable';
+          // A build can pass the handover polls, then crash on every third
+          // tick. Brief successful polls must not reset its retry budget.
+          const key = error instanceof WorkerFailure ? app?.sourceKey : undefined;
+          const repeated = key && key === lastSource && recovery && Date.now() - recovery.time < 60_000;
+          sourceFailures = repeated ? sourceFailures + 1 : key ? 1 : 0;
+          lastSource = key;
+          const previous = repeated || recovery?.result === 'retrying' ? recovery : undefined;
+          recovery = { stage, reason, first: previous?.first ?? reason, attempts: (previous?.attempts ?? 0) + 1,
+            result: 'retrying', release: app?.release, time: Date.now() };
+          await report({ phase: 'starting' });
+          await io.saveRecovery(recovery).catch(() => {});
           await app?.stop().catch(() => {});
           app = undefined;
-          if (++failures >= 3) throw new Error('Assistant unavailable');
+          if (pipe.signal.aborted) break;
+          if (key && sourceFailures >= 3 && await releases(root).rollback(key).catch(() => false)) {
+            update = 'rolled-back';
+          } else if (recovery.attempts >= 3) {
+            retryAt = Date.now() + Math.min(30000, tickMs * 2 ** Math.min(recovery.attempts - 2, 10));
+          }
         }
       }
       await wait(tickMs, undefined, { signal: pipe.signal }).catch(() => {});
@@ -117,7 +177,7 @@ export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>
     await updates?.close();
     await app?.stop().catch(() => {});
   }
-  await io.record({ phase: pipe.signal.aborted ? 'client-closed' : 'stopped', release });
+  await report({ phase: pipe.signal.aborted ? 'client-closed' : 'stopped', release });
 }
 
 // The Store launcher, repair preflight and host must check the same slot.

@@ -15,6 +15,18 @@ type Runtime = {
 export type Connection = { port: number; expectedPath: string; home: string } |
   { pipe: DesktopPipe; home?: string };
 
+// Only host-owned codes cross the diagnostic boundary. Never persist an
+// exception, stack, message payload or a path from an untrusted worker.
+type Failure = 'worker-error' | 'worker-exit' | 'worker-timeout' | 'worker-disconnected' |
+  'worker-protocol' | 'worker-refused' | 'worker-unavailable';
+export class WorkerFailure extends Error {
+  readonly reason: Failure;
+  constructor(reason: Failure) {
+    super('Worker not ready');
+    this.reason = reason;
+  }
+}
+
 export function workerRuntime(entry: URL, connection: Connection, updates?: UpdateCenter): Runtime & { alive(): boolean } {
   const channel = 'pipe' in connection ? releaseChannel(connection.pipe) : undefined;
   let worker: Worker;
@@ -29,31 +41,33 @@ export function workerRuntime(entry: URL, connection: Connection, updates?: Upda
   worker.stderr.resume();
   let dead = false, sequence = 0, supportsSettingsOnly=false;
   let pending: { id: number; finish: (ok: boolean, summary?: Summary, mounted?: unknown) => void } | undefined;
-  const died = () => {
+  let failure: Failure | undefined;
+  const died = (reason: Failure = 'worker-unavailable') => {
+    failure ??= reason;
     dead = true;
     channel?.close();
     pending?.finish(false);
   };
-  worker.on('error', died);
-  worker.on('exit', died);
+  worker.on('error', () => died('worker-error'));
+  worker.on('exit', () => died('worker-exit'));
   worker.on('message', message => {
     if (dead) return;
-    if (!message || typeof message !== 'object') return died();
+    if (!message || typeof message !== 'object') return died('worker-protocol');
     if (updates && typeof message.maintenance === 'string') {
       void updates.act(message.maintenance);
       return;
     }
-    if (message.disconnected) return died();
+    if (message.disconnected) return died('worker-disconnected');
     if (pending && message.id === pending.id) {
       if (message.supportsSettingsOnly===true) supportsSettingsOnly=true;
       pending.finish(message.ok, message.summary, message.mounted);
     }
   });
   async function request(op: 'prepare' | 'tick' | 'pause', mounted?: Set<string>) {
-    if (dead || pending) throw new Error('Worker unavailable');
+    if (dead || pending) throw new WorkerFailure(failure ?? 'worker-unavailable');
     return new Promise<Summary | undefined>((resolve, reject) => {
       const id = ++sequence;
-      const timer = setTimeout(() => { died(); }, 9000);
+      const timer = setTimeout(() => { died('worker-timeout'); }, 9000);
       let settingsOnly: boolean | undefined;
       function finish(ok: boolean, summary?: Summary, receipts?: unknown) {
         clearTimeout(timer);
@@ -61,7 +75,7 @@ export function workerRuntime(entry: URL, connection: Connection, updates?: Upda
         // Capability alone is insufficient. A paused host must never accept
         // a worker still running the full desktop session (or vice versa).
         if (ok !== true || (settingsOnly !== undefined && settingsOnly !== (summary?.settingsOnly !== undefined))) {
-          reject(new Error('Worker not ready'));
+          reject(new WorkerFailure(failure ?? 'worker-refused'));
           return;
         }
         if (mounted && supportsSettingsOnly && Array.isArray(receipts) && receipts.length === summary?.windows &&
@@ -75,7 +89,13 @@ export function workerRuntime(entry: URL, connection: Connection, updates?: Upda
       try { settings = updates?.view(); }
       catch {
         // A new worker must not enable its business modules during a read failure.
-        if (updates?.desktop && op==='tick') return finish(false);
+        // An unavailable settings store is not evidence against the release.
+        if (updates?.desktop && op==='tick') {
+          clearTimeout(timer);
+          pending = undefined;
+          reject(new Error('Worker not ready'));
+          return;
+        }
       }
       if (op==='tick' && settings?.preferences) settingsOnly = !settings.preferences.enabled;
       if (settingsOnly && !supportsSettingsOnly) return finish(false);
@@ -91,7 +111,10 @@ export function workerRuntime(entry: URL, connection: Connection, updates?: Upda
     },
     async tick(mounted) {
       const result = await request('tick', mounted);
-      if (!result) throw new Error('Missing health check');
+      if (!result || !Number.isSafeInteger(result.windows) || result.windows < 0 ||
+          !result.counts || typeof result.counts !== 'object' || Array.isArray(result.counts)) {
+        throw new WorkerFailure('worker-protocol');
+      }
       return result;
     },
     async pause() { await request('pause'); },

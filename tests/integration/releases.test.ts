@@ -259,6 +259,66 @@ test('heartbeat collisions retry without false checks, leaking temp files or byp
   }
 });
 
+test('watch and manual publication isolate desktop probes; watched rejection waits for different bytes', async t => {
+  const { root, git, worker, first, builds, control, options } = await watchFixture(t);
+  git('switch', 'biyi');
+  await writeFile(join(root, '.runtime/desktop-host/state.json'),
+    JSON.stringify({ run: 'test', phase: 'connected', heartbeat: Date.now(), summary: bound }));
+  const rejected = await builds.publish(await builds.fingerprint(), async () => {});
+  await builds.reject(rejected);
+  const probe = '// @powertools-isolated-only\nexport const value = 3';
+  await writeFile(worker, probe);
+  const script = 'scripts/publish-local-update.ts';
+  const manual = spawnSync(process.execPath, [script], { ...options, encoding: 'utf8' });
+  assert.equal(manual.status, 1);
+  assert.match(manual.stderr, /检测到桌面测试代码/);
+  const child = spawn(process.execPath, [script, '--watch-connected', 'test', 'test'], { ...options, stdio: 'ignore' });
+  const exit = once(child, 'exit');
+  try {
+    await until(async () => (await control.inspect()).phase === 'isolated-source');
+    await writeFile(worker, 'export const value = 2');
+    await until(async () => (await control.inspect()).phase === 'rejected');
+    assert.equal(await readFile(join(root, '.runtime/ready'), 'utf8'), 'biyi:' + rejected);
+    await writeFile(worker, 'export const value = 3');
+    await until(async () => (await control.inspect()).phase === 'watching');
+    const next = await builds.request();
+    assert.ok(next?.startsWith(await builds.fingerprint()));
+    assert.notEqual(next, first);
+  } finally {
+    if (child.exitCode === null) child.kill();
+    await exit;
+  }
+});
+
+test('only a live recovering source host can receive a repair before its next successful mount', async t => {
+  const { root, git, builds, control, first, options } = await watchFixture(t);
+  git('switch', 'biyi');
+  const record = async (phase: string, stage: string) => {
+    await writeFile(join(root, '.runtime/desktop-host/state.json'), JSON.stringify({
+      run: 'retry', phase, heartbeat: Date.now(), recovery: { result: 'retrying', stage },
+    }));
+  };
+  await record('paused', 'start');
+  assert.equal(await control.gate('retry', 'retry'), 'wait');
+  await record('starting', 'desktop');
+  assert.equal(await control.gate('retry', 'retry'), 'wait');
+  await record('starting', 'start');
+  assert.equal(await control.gate('retry', 'retry'), 'active');
+  assert.equal(await control.gate('stale', 'stale'), 'stop');
+  git('switch', 'dev');
+  assert.equal(await control.gate('retry', 'retry'), 'branch-paused');
+  git('switch', 'biyi');
+  const child = spawn(process.execPath, ['scripts/publish-local-update.ts', '--watch-connected', 'retry', 'retry'], options);
+  const exit = once(child, 'exit');
+  try {
+    await until(async () => !!(await builds.request())?.startsWith(await builds.fingerprint()));
+    assert.notEqual(await builds.request(), first);
+  } finally {
+    if (child.exitCode === null) child.kill();
+    await exit;
+  }
+});
+
 test('a real type error reports check-failed and blocks publication until repaired', async t => {
   const { root, git, worker, builds, control, first, options } = await watchFixture(t);
   git('switch', 'biyi');

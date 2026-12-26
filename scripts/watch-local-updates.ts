@@ -22,7 +22,8 @@ export function watchControl(root = project) {
       });
       const state = JSON.parse(current);
       if (typeof state.run === 'string' && Math.abs(Date.now() - state.heartbeat) < 45_000 &&
-          ['connected', 'paused'].includes(state.phase)) return state;
+          (['connected', 'paused'].includes(state.phase) ||
+            (state.phase === 'starting' && state.recovery?.result === 'retrying'))) return state;
     } catch { /* No live host. */ }
   }
   async function preference() {
@@ -73,7 +74,11 @@ export function watchControl(root = project) {
       if (!token || await watcherToken(run) !== token) return 'stop';
       const current = await host();
       if (!current || current.run !== run) return 'stop';
-      if (current.phase !== 'connected' || !(current.summary?.windows > 0)) return 'wait';
+      // A live transport retrying a failed worker can still accept a fix.
+      // A normal startup, a paused host and a missing desktop cannot.
+      const retrying = current.phase === 'starting' && current.recovery?.result === 'retrying' &&
+        current.recovery.stage !== 'desktop';
+      if (!retrying && (current.phase !== 'connected' || !(current.summary?.windows > 0))) return 'wait';
     }
     try {
       const selected = JSON.parse(await readFile(join(runtime, 'powertools', 'state.json'), 'utf8'));
