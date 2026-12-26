@@ -1,5 +1,6 @@
 # Called only with the fresh test root allocated by private-check.ps1.
-param([Parameter(Mandatory)][string]$FixtureRoot, [Parameter(Mandatory)][string]$Executable)
+param([Parameter(Mandatory)][string]$FixtureRoot, [Parameter(Mandatory)][string]$Executable,
+    [ValidatePattern('^[1-9][0-9]*,[1-9][0-9]*$')][string]$PeerIds)
 $ErrorActionPreference='Stop'
 $dir=(Resolve-Path -LiteralPath $FixtureRoot).ProviderPath
 $parent=(Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).ProviderPath
@@ -17,6 +18,25 @@ $profileDir=Join-Path $dir 'profile'
 $profileFlag='--user-data-dir='+$profileDir
 $expectedPrefix='\A(?:"[^"]+"|\S+)[ \t]+(?:"{0}"|{0})(?=[ \t]|\z)' -f [regex]::Escape($profileFlag)
 
+# These siblings belong to the Node process which launched this driver.
+# They are only observed. They are never eligible for an exit request.
+function Get-FixturePeers {
+    $driver=(Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
+    foreach ($number in $PeerIds.Split(',')) {
+        $peer=Get-CimInstance Win32_Process -Filter "ProcessId=$number"
+        $process=Get-Process -Id ([int]$number)
+        $argsList=@([regex]::Matches($peer.CommandLine,'(?:"[^"]+"|\S+)') | ForEach-Object { $_.Value.Trim('"') })
+        $pattern='\A--user-data-dir='+[regex]::Escape($parent.TrimEnd('\'))+'\\codex-powertools-pipe-test-[a-f0-9]{32}\\profile\z'
+        if ($peer.ParentProcessId -ne $driver -or $peer.ExecutablePath -ne $Executable -or
+            $process.SessionId -ne [Diagnostics.Process]::GetCurrentProcess().SessionId -or
+            [Math]::Abs($process.StartTime.ToFileTimeUtc()-$peer.CreationDate.ToFileTimeUtc()) -ge 10 -or
+            $argsList.Count -ne 3 -or $argsList[0] -ne $Executable -or $argsList[1] -notmatch $pattern -or
+            $argsList[1] -eq $profileFlag -or $argsList[2] -cne '--remote-debugging-pipe' -or
+            $process.MainWindowHandle -ne 0) { throw 'Unexpected sibling identity or visible window' }
+        [pscustomobject]@{id=$process.Id; birth=$process.StartTime.ToFileTimeUtc(); flag=$argsList[1]}
+    }
+}
+
 # Redirect OS resources only in the copy. Require a unique fixture flag and
 # an explicitly recorded PID before allowing Restart Manager to close a client.
 function Edit-FixtureScript($file,[string]$from,[string]$to) {
@@ -33,20 +53,43 @@ foreach ($file in 'control-desktop-plugin.ps1','watch-desktop-launch.ps1','manag
 foreach ($file in 'control-desktop-plugin.ps1','manage-desktop-auto-follow.ps1') {
     Edit-FixtureScript $file "[Environment]::GetFolderPath('Startup')" '(Split-Path -Parent $PSScriptRoot)'
 }
-Edit-FixtureScript 'control-desktop-plugin.ps1' 'function Get-PowertoolsClients {' @'
+if ($PeerIds) {
+    $peers=@(Get-FixturePeers)
+    if ($peers[0].flag -eq $peers[1].flag) { throw 'Need two independent profiles' }
+    [IO.File]::WriteAllLines((Join-Path $dir 'peer-flags.txt'),[string[]]$peers.flag)
+    Edit-FixtureScript 'desktop-plugin-host.ts' 'openDesktop(exe, dir, process.argv[3])' 'openDesktop(exe, dir, process.argv[3], true)'
+}
+$repair='repair-desktop-connection.ps1'
+# Scope the inventory at the OS boundary, preserving real CIM objects for
+# GetOwnerSid. Only the target's private profile flag stands in for an
+# ordinary launch. Both bystanders pass through the full production filter.
+Edit-FixtureScript $repair 'function Get-PowertoolsActivation(' @'
 $fixtureFlag='--user-data-dir='+(Join-Path $root 'profile')
 $flag=[regex]::Escape($fixtureFlag)
 $fixturePrefix='\A(?<program>"[^"]+"|\S+)[ \t]+(?:"'+$flag+'"|'+$flag+')(?=[ \t]|\z)'
-function Get-PowertoolsClients {
+$peerPath=Join-Path $root 'peer-flags.txt'
+$peerFlags=if (Test-Path -LiteralPath $peerPath) { [IO.File]::ReadAllLines($peerPath) }
+function Get-FixtureInventory {
+    $main=0
+    foreach ($p in Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'") {
+        if (!$p.CommandLine -or $p.SessionId -ne $session -or $p.ExecutablePath -ne $exe) { continue }
+        if ($p.CommandLine -cmatch $fixturePrefix) {
+            $line=$p.CommandLine -creplace $fixturePrefix,'${program}'
+            $p | Add-Member -NotePropertyName CommandLine -NotePropertyValue $line -Force
+        } elseif (!$p.CommandLine.Contains($fixtureFlag) -and
+            !@($peerFlags | Where-Object { $_ -and $p.CommandLine.Contains($_) }).Count) { continue }
+        if ($p.CommandLine -notmatch '(?:^|\s)--type=') { $main++ }
+        $p
+    }
+    if ($peerFlags -and $main -eq 3) { [IO.File]::WriteAllText((Join-Path $root 'three.seen'),'3') }
+}
+function Get-PowertoolsActivation(
 '@
-Edit-FixtureScript 'control-desktop-plugin.ps1' '$_.ExecutablePath -eq $exe -and' '$_.ExecutablePath -eq $exe -and $_.CommandLine -cmatch $fixturePrefix -and'
-Edit-FixtureScript 'control-desktop-plugin.ps1' '--user-data-dir|--remote-debugging-port' '--remote-debugging-port'
-$repair='repair-desktop-connection.ps1'
-Edit-FixtureScript $repair 'Get-PowertoolsActivation $info.CommandLine $exe' 'Get-PowertoolsActivation ($info.CommandLine -creplace $fixturePrefix,''$1'') $exe'
-Edit-FixtureScript $repair '$_.ExecutablePath -eq $exe }' '$_.ExecutablePath -eq $exe -and $_.CommandLine.Contains($fixtureFlag) }'
+Edit-FixtureScript $repair 'Get-CimInstance -ClassName Win32_Process -Filter "Name=''ChatGPT.exe''"' 'Get-FixtureInventory'
 Edit-FixtureScript $repair '$code=[CodexPowertools.DesktopQuit]::Request($sample.client,$exe,$sample.birth,[ref]$stage,$guard)' @'
     $target=Get-CimInstance Win32_Process -Filter ("ProcessId="+$sample.client.Id)
-    if (!$target -or $target.CommandLine -cnotmatch $fixturePrefix -or
+    if (!$target -or $target.CommandLine -cnotmatch $fixturePrefix -or $target.ExecutablePath -ne $exe -or
+        [Math]::Abs($target.CreationDate.ToFileTimeUtc()-$sample.birth) -ge 10 -or
         $target.ProcessId -ne [int][IO.File]::ReadAllText((Join-Path $root 'allowed.pid'))) { throw 'Not our fixture' }
     $scenario=[IO.File]::ReadAllText((Join-Path $root 'scenario.txt'))
     $elapsed=if ($scenario -eq 'slow-start') { $script:slowClock.ElapsedMilliseconds } else { 0 }
@@ -239,6 +282,15 @@ function Invoke-Scenario([string]$scenario) {
         exitCodes=@($attempts.code); requestMs=@($attempts.requestMs); simulatedReadinessMs=$attempts[0].probeMs} | ConvertTo-Json -Compress
 }
 try {
+    if ($PeerIds) {
+        Start-TestLogin
+        Wait-ForFixture 'watcher first' { (Get-PowertoolsFollowStatus).last -eq 'waiting' }
+        Invoke-Scenario 'coexist'
+        if (!(Test-Path -LiteralPath (Join-Path $dir 'three.seen')) -or
+            (Compare-Object $peers @(Get-FixturePeers) -Property id,birth,flag)) { throw 'Missing or replaced sibling' }
+        [pscustomobject]@{concurrentClients=3;peerIdentitiesPreserved=2} | ConvertTo-Json -Compress
+        return
+    }
     Invoke-Scenario 'app-first'
     # Same follower sees the old managed app close, then a new update activation.
     Close-Fixture

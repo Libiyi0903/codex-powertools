@@ -38,7 +38,7 @@ export function desktopArguments(notificationTag?: string): string[] {
   return args;
 }
 
-export async function openDesktop(exe: string, isolatedRoot?: string, notificationTag?: string) {
+export async function openDesktop(exe: string, isolatedRoot?: string, notificationTag?: string, hidden = false) {
   const launcher = await packageLauncher(exe);
   const args = desktopArguments(notificationTag);
   const env = { ...process.env };
@@ -65,7 +65,7 @@ export async function openDesktop(exe: string, isolatedRoot?: string, notificati
     // Match the registered Windows toast launch (ChatGPT.exe → web\Codex).
     argv0: exe,
     // The helper is hidden, but opening the desktop is an interactive action.
-    windowsHide: false, shell: false, cwd: isolatedRoot ?? dirname(exe), env,
+    windowsHide: !!isolatedRoot && hidden, shell: false, cwd: isolatedRoot ?? dirname(exe), env,
     stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
   });
   const input = child.stdio[3], output = child.stdio[4];

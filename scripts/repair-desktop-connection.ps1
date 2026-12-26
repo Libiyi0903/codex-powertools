@@ -81,9 +81,59 @@ function Confirm-PowertoolsRepair {
     return $shell.Popup($notice,90,'Codex Powertools · 确认重启',292) -eq 6
 }
 
+function Test-PowertoolsIsolatedClient([string]$Line) {
+    # Only the disposable layout and argument order used by our test launchers.
+    # A different profile or an extra argument must still block an ambiguous repair.
+    $program='\A(?:"(?<exe>[^"]+)"|(?<exe>[^"\s]+))[ \t]+'
+    $flag='(?:"--user-data-dir=(?<path>[^"]+)"|--user-data-dir=(?<path>[^"\s]+))'
+    $launch=[regex]::Match($Line,$program+$flag+'(?<args>[ \t]+[^\r\n]*)?\z')
+    if (!$launch.Success -or $launch.Groups['exe'].Value -ne $exe) { return $false }
+    $extra=$launch.Groups['args'].Value
+    $temp=[regex]::Escape([IO.Path]::GetTempPath())
+    $path=$launch.Groups['path'].Value
+    if ($path -notmatch ('\A(?<dir>'+$temp+'codex-powertools-(?<test>pipe|mount)-test-[0-9a-f]{32})\\profile\z')) { return $false }
+    $dir=$Matches.dir
+    if ($Matches.test -eq 'mount') {
+        # start-isolated-desktop.ps1 starts its warm-up without the two flags.
+        if ($extra -and $extra -cnotmatch '\A[ \t]+--remote-debugging-address=127\.0\.0\.1[ \t]+--remote-debugging-port=0\z') { return $false }
+        $testHome=$dir+'\codex-home'
+    } else {
+        if ($extra -cnotmatch '\A[ \t]+--remote-debugging-pipe(?:[ \t]+type=click&tag=[0-9]{1,20})?\z' -and
+            (Get-PowertoolsActivation ('"'+$exe+'"'+$extra) $exe).kind -ne 'ordinary') { return $false }
+        $testHome=$dir+'\empty-home'
+    }
+    foreach ($part in @($dir,$path,$testHome)) {
+        $item=Get-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+        if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    }
+    return $true
+}
+
+function Test-PowertoolsDesktopHelper([string]$Line) {
+    return $Line -cmatch '\A(?:"[^"]+"|[^"\s]+)[ \t]+--type=[a-z0-9-]+(?:[ \t]|\z)'
+}
+
 function Get-PowertoolsProcessFamily {
-    Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'" |
-        Where-Object { $_.SessionId -eq $session -and $_.ExecutablePath -eq $exe }
+    $apps=Get-CimInstance -ClassName Win32_Process -Filter "Name='ChatGPT.exe'" |
+        Where-Object { $_.SessionId -eq $session -and $_.ExecutablePath -eq $exe } |
+        Sort-Object CreationDate
+    # A helper can lack the profile flag. Require a verified ancestor in this
+    # snapshot and compare birth times so a recycled PID cannot hide a process.
+    $isolated=@{}
+    foreach ($app in $apps) {
+        $helper=Test-PowertoolsDesktopHelper $app.CommandLine
+        $parent=$isolated[$app.ParentProcessId]
+        if (($helper -and $parent -and $parent -lt $app.CreationDate) -or
+            (!$helper -and (Test-PowertoolsIsolatedClient $app.CommandLine))) {
+            $isolated[$app.ProcessId]=$app.CreationDate
+            continue
+        }
+        $app
+    }
+}
+
+function Get-PowertoolsClients {
+    Get-PowertoolsProcessFamily | Where-Object { !(Test-PowertoolsDesktopHelper $_.CommandLine) }
 }
 
 function Request-PowertoolsDesktopExit($sample,$guard=$null) {
@@ -102,7 +152,7 @@ function Request-PowertoolsDesktopExit($sample,$guard=$null) {
     for ($i=0;$i -lt 24;$i++) {
         Start-Sleep -Milliseconds 400
         $remaining=@(Get-PowertoolsProcessFamily)
-        if (@($remaining | Where-Object { $_.CommandLine -notmatch '(?:^|\s)--type=' }).Count) {
+        if (@($remaining | Where-Object { !(Test-PowertoolsDesktopHelper $_.CommandLine) }).Count) {
             $sample.exit.stage='replaced'
             return $false
         }

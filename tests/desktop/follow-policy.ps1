@@ -10,6 +10,91 @@ $toast=$plain+' type=click&tag='+$tag
 $quoted=$plain+' "type=click&tag='+$tag+'"'
 $marker='--codex-update-attempt=12345678-90ab-4cde-89ab-0123456789ab'
 $updated=$plain+' '+$marker
+# Replay concurrent test roots and their helpers, including a grandchild.
+# Mock the OS inventory and directory attributes, not the production filters.
+& {
+    $session=2
+    $dir=Join-Path ([IO.Path]::GetTempPath()) ('codex-powertools-pipe-test-'+('a'*32))
+    $other=$dir.Replace(('a'*32),('b'*32))
+    $profileFlag='--user-data-dir='+$dir+'\profile'
+    $first=$plain+' "'+$profileFlag+'" --remote-debugging-pipe'
+    $second=$first.Replace($dir,$other)
+    if ($other -notmatch '\s') { $second=$plain+' --user-data-dir='+$other+'\profile --remote-debugging-pipe' }
+    function Get-CimInstance($ClassName,$Filter) {
+        if ($ClassName -ne 'Win32_Process' -or $Filter -ne "Name='ChatGPT.exe'") { throw 'Unexpected inventory' }
+        return $inventory
+    }
+    function Get-Item($LiteralPath,[switch]$Force,$ErrorAction) {
+        if ($LiteralPath -eq $missing) { return }
+        $flags=[IO.FileAttributes]::Directory
+        if ($LiteralPath -eq $link) { $flags=$flags -bor [IO.FileAttributes]::ReparsePoint }
+        return @{PSIsContainer=$true;Attributes=$flags}
+    }
+    function New-ClientSample($id,$parent,$command,$born) {
+        [pscustomobject]@{ProcessId=$id; ParentProcessId=$parent; SessionId=$session; ExecutablePath=$exe
+            CommandLine=$command; CreationDate=[datetime]::UtcNow.Date.AddSeconds($born)}
+    }
+    $renderer=$plain+' --type=renderer'
+    $tests=@(
+        (New-ClientSample 202 201 $renderer 3)
+        (New-ClientSample 201 200 ($plain+' --type=crashpad-handler') 2)
+        (New-ClientSample 101 100 $renderer 2)
+        (New-ClientSample 100 10 $first 1)
+        (New-ClientSample 200 11 $second 1)
+    )
+    $original=New-ClientSample 300 12 $plain 5
+    $inventory=$tests+@($original,(New-ClientSample 301 300 $renderer 6))
+    $clients=@(Get-PowertoolsClients)
+    if ($clients.Count -ne 1 -or $clients[0].ProcessId -ne 300) { throw 'Isolation masked the fresh launch' }
+    $inventory=$tests
+    if (@(Get-PowertoolsProcessFamily).Count) { throw 'Test helpers prevented profile drain' }
+    $inventory=$tests+@((New-ClientSample 301 300 $renderer 6),(New-ClientSample 302 100 $renderer 0))
+    if (@(Get-PowertoolsProcessFamily).Count -ne 2) { throw 'Ignored an orphan or recycled parent PID' }
+    foreach ($line in @($plain, $updated, $toast, ($first+' --unknown'), ($first+' '+$profileFlag),
+        ($first.Replace($dir,($dir+'a'))), ($first.Replace('\profile','\profile-old')),
+        ($first.Replace($dir,('C:\outside\'+(Split-Path -Leaf $dir)))), ($first.Replace($exe,'other.exe')),
+        ($plain+' "--user-data-dir=C:\x --type=renderer"'), ($plain+' --user-data-dir=custom'), '')) {
+        $inventory=$tests+@($original,(New-ClientSample 400 200 $line 9))
+        if (@(Get-PowertoolsClients).Count -ne 2) { throw 'Unknown or second real launch was ignored' }
+    }
+    foreach ($link in @($dir,($dir+'\profile'),($dir+'\empty-home'))) {
+        $inventory=$tests
+        if (@(Get-PowertoolsClients).Count -ne 1) { throw 'Reparse point treated as verified test' }
+    }
+    $link=$null
+    $missing=$dir+'\empty-home'
+    if (@(Get-PowertoolsClients).Count -ne 1) { throw 'Unverified test directory ignored' }
+    $missing=$null
+    $ordinary=$plain+' "'+$profileFlag+'"'
+    foreach ($line in @($ordinary, ($ordinary+' '+$marker), ($ordinary+' type=click&tag=42'), ($first+' type=click&tag=42'))) {
+        $inventory=@((New-ClientSample 400 12 $line 1))
+        if (@(Get-PowertoolsClients).Count) { throw 'Known isolated activation blocked follow' }
+    }
+    # start-isolated-desktop.ps1 can be running alone before an icon launch,
+    # in warm-start mode or alongside the two pipe tests above.
+    $mount=$dir.Replace('pipe-test-', 'mount-test-')
+    $warm=$ordinary.Replace($dir,$mount)
+    $options=' --remote-debugging-address=127.0.0.1 --remote-debugging-port=0'
+    $probe=$warm+$options
+    foreach ($line in @($warm,$probe)) {
+        $inventory=@((New-ClientSample 500 13 $line 1),(New-ClientSample 501 500 $renderer 2))
+        if (@(Get-PowertoolsProcessFamily).Count) { throw 'Follower can latch onto a mount test before icon launch' }
+        $inventory+=$tests+@($original)
+        $clients=@(Get-PowertoolsClients)
+        if ($clients.Count -ne 1 -or $clients[0].ProcessId -ne 300) { throw 'Mixed tests hid an icon launch' }
+    }
+    foreach ($line in @(($probe+' --unknown'), ($probe+'1'), ($probe.Replace('127.0.0.1','0.0.0.0')),
+        ($ordinary+$options), ($warm+' --remote-debugging-pipe'), ($warm+' '+$marker))) {
+        $inventory=@($original,(New-ClientSample 500 13 $line 1))
+        if (@(Get-PowertoolsClients).Count -ne 2) { throw 'Unknown test arguments escaped the single-client check' }
+    }
+    $inventory=@((New-ClientSample 500 13 $probe 1))
+    $missing=$mount+'\codex-home'
+    if (@(Get-PowertoolsClients).Count -ne 1) { throw 'Mount test without its own home was ignored' }
+    $missing=$null
+    $link=$mount+'\codex-home'
+    if (@(Get-PowertoolsClients).Count -ne 1) { throw 'Mount test with a redirected home was ignored' }
+}
 foreach ($launch in @($toast,$quoted,($exe+[char]9+'type=click&tag='+$tag))) {
     $item=Get-PowertoolsActivation $launch $exe
     if ($item.kind -ne 'ordinary' -or $item.notificationTag -cne $tag) { throw 'Lost notification activation' }

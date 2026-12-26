@@ -29,11 +29,8 @@ $version=if ($node) { & $node --version }
 $nodeReady=$version -match '^v(\d+)\.' -and [int]$Matches[1] -ge 24
 $lockName='Local\CodexPowertoolsDesktopHost'
 
-function Get-PowertoolsClients {
-    Get-CimInstance -ClassName Win32_Process -Filter "Name='ChatGPT.exe'" | Where-Object {
-        $_.SessionId -eq $session -and $_.ExecutablePath -eq $exe -and $_.CommandLine -notmatch '(?:^|\s)--type='
-    }
-}
+# Status, launch and repair must use the same inventory during concurrent tests.
+. (Join-Path $PSScriptRoot 'repair-desktop-connection.ps1')
 
 function Read-PowertoolsState {
     $statePath=Join-Path (Get-PowertoolsHostDirectory) 'state.json'
@@ -106,6 +103,8 @@ function Get-PowertoolsStatus([switch]$Report) {
         version=[string]$package.Version; node=$version; nodeReady=$nodeReady
         instances=$clients.Count; phase=$phase; assistantRunning=$active
         privatePipe=[bool]($private -and $recent); localDebugReady=$legacy
+        recovery=$(if ($recent -and $data.recovery.result -is [string] -and
+            $data.recovery.result -cin 'retrying','restored') { $data.recovery.result } else { $null })
         nativeStartupState=$native; loginShortcutPresent=(Test-Path -LiteralPath $login -PathType Leaf)
         release=$(if ($recent -and $data.release -match '^[0-9a-f]{10}$') { $data.release } else { $null })
         update=$(if ($recent -and $data.update -in 'updated','kept','rolled-back','incomplete') { $data.update } else { $null })
@@ -129,7 +128,6 @@ if ($Action -in 'AutoOn','Follow','FollowNext','Status','Check') {
 }
 
 if ($Action -in 'AutoOn','Follow','FollowNext') {
-    . (Join-Path $PSScriptRoot 'repair-desktop-connection.ps1')
     . (Join-Path $PSScriptRoot 'watch-desktop-launch.ps1')
     if ($Action -eq 'AutoOn') { Enable-PowertoolsFollow; return }
     Start-PowertoolsFollow ($Action -eq 'FollowNext')
@@ -137,7 +135,6 @@ if ($Action -in 'AutoOn','Follow','FollowNext') {
 }
 
 if ($Action -eq 'Repair') {
-    . (Join-Path $PSScriptRoot 'repair-desktop-connection.ps1')
     $result=Invoke-PowertoolsRepairCommand
     exit $result
 }
@@ -160,6 +157,8 @@ if ($Action -in 'Status','Check') {
     }
     Write-Host ('Codex Powertools  ·  '+$labels[$status.phase])
     if ($status.release) { Write-Host ("插件版本 "+$status.release) }
+    if ($status.recovery -eq 'retrying') { Write-Host '插件正在原连接上重试，客户端窗口保持打开。' }
+    if ($status.recovery -eq 'restored') { Write-Host '插件已在原连接上恢复。' }
     if ($status.phase -in 'connected','partial') {
         if ($status.nativeLaunchName -eq $true) {
             Write-Host '已挂载客户端的启动名称与 Windows 通知一致。'
@@ -247,7 +246,6 @@ if ($Action -eq 'Start') {
         exit 2
     }
     if (!$nodeReady) { Write-Host '需要 Node.js 24 或更高版本。'; exit 2 }
-    . (Join-Path $PSScriptRoot 'repair-desktop-connection.ps1')
     if (!(Test-PowertoolsLaunchReady)) {
         Write-Host '无法核对 ChatGPT 的商店启动别名或本地发布。请从原图标打开，未直接运行包内文件。'
         exit 2
