@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { readdir, stat } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { project, releases, WatchInterrupted } from './local-release-store.ts';
+import { IsolatedSource, project, releases, WatchInterrupted } from './local-release-store.ts';
 import { watchBranch } from './watch-branch.ts';
 import { watchControl } from './watch-local-updates.ts';
 
@@ -20,6 +20,8 @@ async function report(phase: string) {
     if (watch && phase !== reported) {
       if (phase === 'branch-paused') console.log('自动热更新已暂停，等待工作区切回 biyi 分支。');
       else if (reported === 'branch-paused') console.log('已恢复 biyi 分支监听。');
+      if (phase === 'isolated-source') console.error('检测到桌面测试代码，已暂停发布。请使用独立的测试目录和客户端。');
+      if (phase === 'rejected') console.error('当前源码已被宿主拒绝，等待源码变更或手动重试。');
     }
     reported = phase;
     return true;
@@ -74,7 +76,13 @@ do {
     async function beforeReady() {
       if (!branch || await gate() !== 'active' || branch !== watchBranch(project)) throw new WatchInterrupted();
     }
-    const hash = await builds.fingerprint();
+    const hash = await builds.fingerprint(true);
+    if (watch && builds.rejectedSource(hash) && !await alreadyPublished(hash)) {
+      previous = hash;
+      failedInputs = '';
+      await report('rejected');
+      continue;
+    }
     if (watch && hash === previous && (!failedInputs || failedInputs === await checkInputs())) {
       await report(failedInputs ? 'check-failed' : 'watching');
       continue;
@@ -113,6 +121,17 @@ do {
     console.log('本地版本 ' + key.slice(0, 10) + ' 已发布。运行中的助手将验证并切换，可用 npm.cmd run status 核对。');
     await report('watching');
   } catch (error) {
+    if (error instanceof IsolatedSource) {
+      previous = failedInputs = '';
+      if (!watch) {
+        console.error('检测到桌面测试代码，未发布。请使用独立的测试目录和客户端。');
+        process.exitCode = 1;
+      } else {
+        await report('isolated-source');
+        await wait(1000);
+      }
+      continue;
+    }
     if (error instanceof WatchInterrupted) {
       previous = failedInputs = '';
       continue;
