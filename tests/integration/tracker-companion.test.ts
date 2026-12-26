@@ -116,7 +116,7 @@ test('only open settings tabs receive maintenance data and can dispatch pt actio
   const actions:string[]=[];
   const app=new Companion(desktop(a,b),noThread,undefined,undefined,undefined,undefined,undefined,undefined,{
     dispatch:action=>actions.push(action),
-    view:()=>({source:'source',activeVersion:'0.5.0',channel:'main',density:'standard',
+    view:()=>({source:'source',activeVersion:'0.5.0',channel:'main',
       local:true,eligible:true,watching:false,phase:'idle',components:['desktop','cli']}),
   });
   t.after(()=>app.stop());
@@ -144,7 +144,7 @@ test('chat notifications expose only the public version, and can only defer that
   let phase:'ready'|'applying'='ready';
   const app=new Companion(desktop(page),noThread,undefined,undefined,undefined,undefined,undefined,undefined,{
     dispatch:action=>actions.push(action),
-    view:()=>({source:'source',activeVersion:'0.5.0',channel:'main',density:'standard',
+    view:()=>({source:'source',activeVersion:'0.5.0',channel:'main',
       local:true,eligible:true,watching:true,phase,components:['desktop','cli'],
       available:{version:'0.5.1',channel:'main',notes:'never relay',token:'settings only'}}),
   });
@@ -1093,7 +1093,7 @@ for (const source of ['local', 'usage'] as const) {
       async read() { calls.push('local'); return localActivity(now); }, close() {},
     }) : undefined, undefined, undefined, {
       dispatch: action => calls.push(action),
-      view: () => ({ source: 'source', activeVersion: '0.5.0', channel: 'main', density: 'standard',
+      view: () => ({ source: 'source', activeVersion: '0.5.0', channel: 'main',
         local: true, eligible: true, watching: true, phase: 'idle', components: ['desktop'] }),
     });
     t.after(() => app.stop());

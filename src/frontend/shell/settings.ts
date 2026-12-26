@@ -197,13 +197,6 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
     const source=data.source==='source';
     const current=source?'本地源码 · '+(data.eligible?'biyi · ':'')+'基础版本 v'+data.activeVersion:'发行包 v'+data.activeVersion;
     const components=data.components.map(c=>c==='desktop'?'桌面插件':'CLI').join(' 和 ');
-    function select(label:string, active:boolean, action:MaintenanceAction){
-      const b=button(label,'border pt-choice',()=>{if(!active)send(action)});
-      b.id='pt-density-'+action.split(':').at(-1);
-      b.setAttribute('aria-pressed',String(active));
-      b.disabled=busy;
-      return b;
-    }
     const sections:HTMLElement[]=[];
     const version=(choice:Choice)=>choice.version==='biyi'?'本地源码 biyi':
       (choice.channel==='dev'?'测试版':'正式版')+' v'+choice.version;
@@ -302,10 +295,6 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
           '已暂停。请在 biyi 分支开启本地监听。'):alt?'已暂停。切回本地源码后可恢复热更新。':
           '已暂停。请先回到 biyi 分支，再切换到本地源码。')));
     }
-    if(enabled&&data.components.includes('cli'))sections.push(header('终端显示',row('对话底栏','分支信息随密度调整。下次 CLI 读取设置后生效。',
-      select('精简',data.density==='compact','pt:density:compact'),
-      select('标准',data.density==='standard','pt:density:standard'),
-      select('详细',data.density==='detail','pt:density:detail'))));
     const check=button(data.phase==='checking'?'正在检查…':'检查更新','border pt-check',()=>send('pt:check'),'refresh');
     check.id='pt-check';
     check.disabled=busy||limited;

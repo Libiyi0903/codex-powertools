@@ -25,9 +25,9 @@ test('footer follows external changes without checkout of the source project, cl
   const command = await makeRepo(first, other);
   const source = new Workspace(), secondary = new Workspace();
   t.after(() => { source.close(); secondary.close(); });
-  const head = () => source.read('A', first, 'detail');
+  const head = () => source.read('A', first);
   await until(head, { kind: 'branch', name: 'main', changed: 0 });
-  await until(() => secondary.read('B', other, 'standard'), { kind: 'branch', name: 'occupied', changed: 0 });
+  await until(() => secondary.read('B', other), { kind: 'branch', name: 'occupied', changed: 0 });
   await writeFile(join(first, 'base.txt'), 'changed');
   await until(head, { kind: 'branch', name: 'main', changed: 1 });
   command('add', 'base.txt');
@@ -36,24 +36,25 @@ test('footer follows external changes without checkout of the source project, cl
   await writeFile(join(first, 'inner', 'one'), 'new');
   await writeFile(join(first, 'inner', 'two'), 'new');
   await writeFile(join(first, 'ignored.txt'), 'ignored');
-  await until(head, { kind: 'branch', name: 'main', changed: 3 });
+  // Git's normal status groups the two untracked files into one directory.
+  await until(head, { kind: 'branch', name: 'main', changed: 2 });
   command('switch', 'feature/search');
-  await until(head, { kind: 'branch', name: 'feature/search', changed: 3 });
-  assert.deepEqual(await secondary.read('B', other, 'standard'), { kind: 'branch', name: 'occupied', changed: 0 });
-  assert.deepEqual(await source.read('C', join(first, 'inner'), 'compact'), { kind: 'branch', name: 'feature/search' });
+  await until(head, { kind: 'branch', name: 'feature/search', changed: 2 });
+  assert.deepEqual(await secondary.read('B', other), { kind: 'branch', name: 'occupied', changed: 0 });
+  assert.deepEqual(await source.read('C', join(first, 'inner')), { kind: 'branch', name: 'feature/search', changed: 2 });
   command('switch', '--detach');
-  assert.deepEqual(await source.read('C', first, 'detail'), { kind: 'detached', oid: command('rev-parse', 'HEAD').slice(0, 8) });
-  assert.equal(await source.read('D', dir, 'detail'), null);
-  assert.deepEqual(await source.read('E', join(dir, 'missing'), 'detail'), { kind: 'unknown' });
+  assert.deepEqual(await source.read('C', first), { kind: 'detached', oid: command('rev-parse', 'HEAD').slice(0, 8) });
+  assert.equal(await source.read('D', dir), null);
+  assert.deepEqual(await source.read('E', join(dir, 'missing')), { kind: 'unknown' });
 });
 
 test('new repositories, slow/unsafe filters and unavailable Git status never synthesize a clean workspace', async t => {
   const root = await tempdir(t), workspace = new Workspace();
   t.after(() => workspace.close());
   gitAt(root, 'init', '--initial-branch=sample');
-  assert.deepEqual(await workspace.read('a', root, 'standard'), { kind: 'branch', name: 'sample', changed: 0 });
+  assert.deepEqual(await workspace.read('a', root), { kind: 'branch', name: 'sample', changed: 0 });
   gitAt(root, 'config', '--local', 'filter.custom.clean', 'never-invoke');
-  assert.deepEqual(await workspace.read('b', root, 'detail'), { kind: 'branch', name: 'sample' });
+  assert.deepEqual(await workspace.read('b', root), { kind: 'branch', name: 'sample' });
 });
 
 const stateKey = 'com.openai/codex-statusline-state';
@@ -77,10 +78,11 @@ test('only a first TUI read asks for an update, hint appears in the display only
   assert.match(JSON.stringify(await service.dispatch(read({}))), /"text":"null"/);
 });
 
-test('real newline-delimited MCP handshake, resource protocol and live density, no extra stdout', async t => {
+test('MCP and CLI always use the standard footer and leave obsolete preferences untouched', async t => {
   const root = await tempdir(t);
   const request = [rpc('initialize', { protocolVersion: '2025-06-18' }), { method: 'notifications/initialized' },
-    rpc('tools/list'), read({ thread: { id: 'thread', model: { display_name: 'test-model' } }, app: { display_mode: 'raw' } })];
+    rpc('tools/list'), read({ thread: { id: 'thread', model: { display_name: 'test-model' },
+      usage: { total: { output_tokens: 42, total_input_tokens: 100 } } }, app: { display_mode: 'raw' } })];
   const run = (args: string[]) => {
     const script = 'import {statusline} from "./scripts/statusline/index.ts"; process.exitCode = await statusline(' +
       JSON.stringify(args) + ', ' + JSON.stringify(root) + ')';
@@ -99,8 +101,19 @@ test('real newline-delimited MCP handshake, resource protocol and live density, 
   assert.equal(resource.mimeType, 'application/json');
   assert.equal(resource.uri, footer);
   assert.match(resource.text, /test-model/);
-  assert.equal(run(['mode', 'compact']).status, 0);
-  assert.doesNotMatch(run(['serve']).stdout, /test-model/);
+  assert.match(resource.text, /输出 42/);
+  assert.doesNotMatch(resource.text, /输入|缓存读取/);
+  await mkdir(join(root, '.runtime'));
+  const legacy = join(root, '.runtime', 'cli-density');
+  for (const old of ['compact', 'detail']) {
+    await writeFile(legacy, old);
+    assert.equal(run(['serve']).stdout, result.stdout);
+    assert.equal(JSON.parse(run(['status', '--json']).stdout).data.mode, 'standard');
+    assert.equal(run(['mode', old]).status, 2);
+    assert.equal(JSON.parse(run(['mode', '--json']).stdout).data.mode, 'standard');
+    assert.equal(run(['mode', 'standard']).status, 0);
+    assert.equal(await readFile(legacy, 'utf8'), old);
+  }
   assert.equal(run(['mode', 'wrong']).status, 2);
 });
 

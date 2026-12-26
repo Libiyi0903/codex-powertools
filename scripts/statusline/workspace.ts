@@ -3,7 +3,6 @@ import { existsSync, watch, type FSWatcher } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { delimiter, join, relative, sep } from 'node:path';
 import { localPath } from '../../src/backend/session/session-activity.ts';
-import type { Density } from './render.ts';
 
 export type BranchInfo = { kind: 'branch'; name: string; changed?: number } |
   { kind: 'detached'; oid: string } | { kind: 'unknown' } | null;
@@ -63,7 +62,7 @@ async function lookup(cwd: string, signal: AbortSignal): Promise<Tree | null> {
   return { root, dir };
 }
 
-async function inspect(tree: Tree, mode: Density, signal: AbortSignal): Promise<BranchInfo> {
+async function inspect(tree: Tree, signal: AbortSignal): Promise<BranchInfo> {
   const run = (...args: string[]) => readGit(tree.root, args, signal);
   const ref = (await run('symbolic-ref', '--quiet', 'HEAD'))?.trimEnd();
   if (ref === '') {
@@ -72,13 +71,12 @@ async function inspect(tree: Tree, mode: Density, signal: AbortSignal): Promise<
   }
   if (!ref?.startsWith('refs/heads/') || /[\p{Cc}\p{Bidi_Control}]/u.test(ref)) return unknown;
   const info: BranchInfo = { kind: 'branch', name: ref.slice(11) };
-  if (mode === 'compact') return info;
   try {
     // Reading status can invoke clean filters. Never execute a project-supplied filter.
     const filters = await run('config', '--show-scope', '--name-only', '--get-regexp', '^filter\\.');
     if (filters === null || filters.split(/\r?\n/).some(line => line && !/^(system|global)\s+filter\.lfs\./i.test(line))) return info;
     const raw = await run('status', '--porcelain=v1', '-z', '--ignore-submodules=all', '--no-ahead-behind',
-      mode === 'standard' ? '--untracked-files=normal' : '--untracked-files=all');
+      '--untracked-files=normal');
     if (raw !== null) info.changed = changedFiles(raw);
   } catch { /* A slow or unsafe status read must not be presented as a clean tree. */ }
   return info;
@@ -134,10 +132,10 @@ export class Workspace {
     this.#disconnect();
   }
 
-  async read(thread: string, path: string | undefined, mode: Density): Promise<BranchInfo> {
+  async read(thread: string, path: string | undefined): Promise<BranchInfo> {
     const cwd = localPath(path);
     if (!cwd || !git) { this.close(); return unknown; }
-    const key = JSON.stringify([thread, cwd, mode]);
+    const key = JSON.stringify([thread, cwd]);
     if (key !== this.#key) { this.close(); this.#key = key; }
     if (this.#cache && Date.now() < this.#cache.expires) return this.#cache.value;
     if (this.#pending) return this.#pending;
@@ -153,7 +151,7 @@ export class Workspace {
         if (revision !== this.#revision || abort.signal.aborted) return unknown;
         if (tree) this.#observe(tree);
         else this.#disconnect();
-        const info = tree && await inspect(tree, mode, abort.signal);
+        const info = tree && await inspect(tree, abort.signal);
         if (revision !== this.#revision || abort.signal.aborted) return unknown;
         const reliable = info && info.kind !== 'unknown' && this.#watchers.length === 2;
         this.#cache = { value: info, expires: Date.now() + (reliable ? 12_000 : 2500) };

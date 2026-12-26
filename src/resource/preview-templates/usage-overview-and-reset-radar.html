@@ -178,7 +178,7 @@ function usageFixture(mode) {
   return usage;
 }
 let version = 0, changed = now, checked = now-12000;
-const settings = {source:'source',activeVersion:'0.5.2',channel:'main',density:'standard',components:['desktop','cli'],
+const settings = {source:'source',activeVersion:'0.5.2',channel:'main',components:['desktop','cli'],
   preferences:{enabled:true,autoCheckUpdates:true,autoInstallUpdates:false,revision:0},
   local:true,eligible:true,watching:true,phase:'current',checkedAt:now-12000,message:'离线预览 · 使用模拟版本信息。'};
 function demo(reading) {
@@ -245,7 +245,6 @@ function pulse() {
   if (action==='local') localRevision++;
   if (action==='pt:check') settings.checkedAt=Date.now();
   if (action?.startsWith('pt:channel:')) settings.channel=action.split(':')[2];
-  if (action?.startsWith('pt:density:')) settings.density=action.split(':')[2];
   return bridge.present(demo(reading));
 }
 scenario.onchange=()=>{version++;usageRevision++;localRevision++;pulse()};

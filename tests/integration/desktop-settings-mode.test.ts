@@ -16,7 +16,7 @@ import type { MaintenanceAction, MaintenanceView } from '../../src/contracts/mai
 function settings(enabled: boolean, revision: number): MaintenanceView {
   return {
     source: 'source', activeVersion: '1.1.0', components: ['desktop'], phase: 'idle',
-    channel: 'main', density: 'standard', local: true, eligible: true, watching: true,
+    channel: 'main', local: true, eligible: true, watching: true,
     preferences: { enabled, revision, autoCheckUpdates: true, autoInstallUpdates: false },
   };
 }

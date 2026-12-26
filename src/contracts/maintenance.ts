@@ -1,5 +1,4 @@
 export type Channel = 'main' | 'dev';
-export type Density = 'compact' | 'standard' | 'detail';
 export type DesktopPreferences = {
   revision: number;
   enabled: boolean;
@@ -11,7 +10,7 @@ export type PreferenceAction =
   `pt:pref:${'enabled'|'autoCheckUpdates'}:${0|1}:${number}` |
   `pt:pref:autoInstallUpdates:${0|1}:${number}:${Channel}`;
 export type MaintenanceAction = 'pt:check' | 'pt:activity' | 'pt:later' | `pt:later:${string}` |
-  PreferenceAction | `pt:channel:${Channel}` | `pt:density:${Density}` | `pt:confirm:${string}`;
+  PreferenceAction | `pt:channel:${Channel}` | `pt:confirm:${string}`;
 
 export type Choice = { token: string; version: string; channel?: Channel; size?: number; notes: string };
 export type UpdateNotice = { version: string; channel: Channel; source: boolean };
@@ -32,7 +31,6 @@ export type MaintenanceView = {
   activeVersion: string;
   installed?: string;
   channel: Channel;
-  density: Density;
   local: boolean;
   eligible: boolean;
   watching: boolean;

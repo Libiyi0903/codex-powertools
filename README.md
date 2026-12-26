@@ -84,7 +84,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath $zip
 **核验原生底栏**
 
 1. 在日常 PowerShell 中运行 `codex --version`，再从一个 Git 项目运行 `codex`。如果只看到 `? for shortcuts`，先等启动完成。底栏出现在快捷键提示的上一行，加载期间可能短暂显示 `Initializing status line…`。无需向模型发消息。
-2. 核对模型、项目目录与分支，例如 `⎇ main ●`。标准模式下圆点表示有改动。新会话的上下文读数可能暂为 `—`，额度会随 CLI 提供的数据补齐。
+2. 底栏固定使用标准模式。核对模型、项目目录与分支，例如 `⎇ main ●`。分支名后的圆点表示工作树有改动。新会话的上下文读数可能暂为 `—`，额度会随 CLI 提供的数据补齐。
 3. 如果启动完成仍未显示，在 Codex 输入 `/statusline`，选择 **Choose a status line provider → Codex Powertools**。标有 `(current)` 表示已选中。若看到读取错误，可重新选中以重试。若列表中没有该项，在 PowerShell 运行 `codex mcp get codex_powertools` 和 `.\codex-pt.cmd statusline status` 核对注册。
 4. 仅当尚未注册时运行 `.\codex-pt.cmd statusline enable`，再新开一个 CLI 会话。已有自定义提供方时，确认替换后再加 `--replace`。停用可用 `.\codex-pt.cmd statusline disable`。
 
@@ -93,7 +93,6 @@ Get-FileHash -Algorithm SHA256 -LiteralPath $zip
 | 命令 | 用途 |
 | --- | --- |
 | `.\codex-pt.cmd doctor --json` | 离线核对运行环境、CLI 来源及底栏注册状态 |
-| `.\codex-pt.cmd statusline mode standard` | 选择 `compact` 精简、`standard` 标准或 `detail` 详细。分支分别显示名称、有改动时加圆点、附改动文件数 |
 | `.\codex-pt.cmd dashboard` | 左右键切换概览、额度、模型、Git、雷达，上下键滚动，R 刷新，Q 或 Ctrl+C 退出 |
 | `.\codex-pt.cmd quota --details` | 查询额度与重置时间，只读查看重置卡 |
 | `.\codex-pt.cmd session --thread <会话ID>` | 核验当前成员的指定本机会话，显示上下文、输入、缓存、输出和估算速度 |

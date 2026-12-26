@@ -89,13 +89,13 @@ try {
   };
   const preferences = { revision: 7, enabled: true, autoCheckUpdates: true, autoInstallUpdates: false };
   const local = {
-    source: 'source', activeVersion: '1.2.0', channel: 'main', density: 'standard',
+    source: 'source', activeVersion: '1.2.0', channel: 'main',
     local: true, eligible: true, watching: true, phase: 'idle', components: ['desktop', 'cli'], updaterVersion: 2, preferences,
   };
   const packageView = { ...local, source: 'package', local: false, eligible: false, watching: false };
   const offer = {
     token: '00000000-0000-4000-8000-000000000001', channel: 'dev', version: '1.3.0-beta.2', size: 2621440,
-    notes: '新增终端底栏三档密度。\n修复窄窗口中较长分支名称的显示。',
+    notes: '优化更新提示。\n修复窄窗口中较长分支名称的显示。',
   };
   const ready = {
     ...local, phase: 'ready', channel: 'dev', available: offer, installed: '1.2.0',
@@ -284,14 +284,15 @@ try {
   assert.match(await pane.innerText(), /正在读取本机安装状态/);
   await present(undefined);
   assert.match(await pane.innerText(), /设置暂不可用/);
-  await present({ ...local, preferences: undefined });
+  await present({ ...local, preferences: undefined, density: 'detail' });
   assert.match(await pane.innerText(), /下次完整启动后可用/);
+  assert.doesNotMatch(await pane.innerText(), /终端显示|对话底栏/);
   assert.equal(await pane.getByRole('switch', { disabled: true }).count(), 3);
   assert.equal(await button('检查更新').isEnabled(), true);
   assert.equal(await channel.isEnabled(), true);
   // Local install controls remain usable even during account revalidation.
   await present(local, true);
-  assert.deepEqual(await pane.getByRole('heading').allTextContents(), ['通用','系统与维护', '终端显示', '关于']);
+  assert.deepEqual(await pane.getByRole('heading').allTextContents(), ['通用','系统与维护','关于']);
   assert.match(await pane.innerText(), /开发模式运行中/);
   assert.match(await pane.innerText(), /本地源码 · biyi · 基础版本 v1\.2\.0/);
   assert.match(await pane.innerText(), /已启用.*自动加载本地修改/);
@@ -307,7 +308,7 @@ try {
   assert.equal(await pane.locator('section').last().locator('.pt-option').count(),4);
   assert.equal(await button('尚未安装发行包').count(), 0);
   assert.equal(await pane.locator('section').first().getByRole('button').count(), 0);
-  assert.equal(await button('标准').getAttribute('aria-pressed'), 'true');
+  for (const label of ['精简', '标准', '详细']) assert.equal(await button(label).count(), 0);
   assert.equal(await channel.innerText(), '稳定版 (Stable)');
   const refresh = panel.locator('button.round:visible');
   assert.equal(await panel.locator('.controls > button').count(),0);
@@ -393,12 +394,6 @@ try {
   await pane.getByRole('heading',{name:'关于'}).click();
   assert.equal(await menu.isVisible(), false);
   await action(undefined);
-  for (const [label, value] of [['精简', 'compact'], ['详细', 'detail'], ['标准', 'standard']]) {
-    await button(label).click();
-    await action('pt:density:' + value);
-    await present({ ...local, density: value });
-    assert.equal(await button(label).getAttribute('aria-pressed'), 'true');
-  }
   await channel.press('Enter');
   await page.keyboard.press('ArrowDown');
   assert.equal(await channel.getAttribute('aria-activedescendant'),await beta.getAttribute('id'));
@@ -521,6 +516,7 @@ try {
   assert.equal(await hot.isDisabled(),true);
   assert.match(await pane.innerText(),/无法核实后台任务状态/);
   await present(packageView);
+  assert.deepEqual(await pane.getByRole('heading').allTextContents(), ['通用','关于']);
   assert.equal(await pane.locator('.pt-version').innerText(),'v1.2.0');
   await enabled.evaluate(el=>el.click());
   await action(undefined);
@@ -585,7 +581,8 @@ try {
   await shot('channel-light');
   // If a split or resize removes the space below, put the options above
   // the trigger without losing the keyboard highlight or dispatching a choice.
-  await page.setViewportSize({ width:1280,height:540 });
+  const triggerBox = await channel.boundingBox();
+  await page.setViewportSize({ width:1280, height:Math.ceil(triggerBox.y + triggerBox.height) + 40 });
   await pane.locator('.pt-channel-menu[data-above]').waitFor();
   const topMenu=await menu.boundingBox(),anchor=await channel.boundingBox();
   assert.ok(topMenu.y>=0 && topMenu.y+topMenu.height<anchor.y);

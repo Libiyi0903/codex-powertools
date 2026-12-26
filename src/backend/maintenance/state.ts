@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { watchBranch } from './watch-branch.ts';
 import { releases } from './local-release-store.ts';
-import type { Channel, Density } from '../../contracts/maintenance.ts';
+import type { Channel } from '../../contracts/maintenance.ts';
 import { compareVersions, identify, isVersion, validateManifest, type Manifest } from './feed.ts';
 import { verifyFiles, unpack, inventory, extractFresh } from './archive.ts';
 
@@ -106,13 +106,6 @@ export async function locked<T>(root:string, work:(s:State)=>Promise<T>, beforeR
   }
 }
 
-export function readDensity(root:string):Density {
-  try {
-    const v=readFileSync(join(root,'.runtime','cli-density'),'utf8').trim();
-    if (v==='compact'||v==='detail')return v;
-  } catch { /* No preference yet. */ }
-  return 'standard';
-}
 export function baseVersion(root:string) {
   try {
     const v=JSON.parse(readFileSync(join(root,'package.json'),'utf8')).version;

@@ -1,9 +1,8 @@
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { record } from '../../src/backend/quota/quota-model.ts';
-import { density, render, snapshot } from './render.ts';
+import { render, snapshot } from './render.ts';
 import { Workspace } from './workspace.ts';
 
 export const serverName = 'codex_powertools';
@@ -16,11 +15,6 @@ const entrypoint = {
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   _meta: { 'openai/ui': { entrypoints: [{ type: 'statusline', resourceUri: footer }] } },
 };
-
-export async function currentDensity(root: string) {
-  const setting = await readFile(join(root, '.runtime', 'cli-density'), 'utf8').catch(() => '');
-  return density(setting.trim()) ?? 'standard';
-}
 
 // The first actual TUI footer read is the startup signal. SessionStart hooks
 // also run during non-interactive tasks, so never emit text from those hooks.
@@ -51,12 +45,11 @@ export function provider(root: string, hint = requestHint) {
         expires = Date.now() + 8000;
       }).catch(() => {});
     }
-    const mode = await currentDensity(root);
-    const branch = await git.read(view.id, view.cwd, mode);
+    const branch = await git.read(view.id, view.cwd);
     // Stdio providers normally have no TTY. Use a verified width if one
     // exists and otherwise let the host wrap each independent UI field.
     const columns = process.stdout.columns ?? process.stderr.columns ?? Number(process.env.COLUMNS);
-    return render(input, mode, branch, columns, expires > Date.now() ? notice : undefined);
+    return render(input, branch, columns, expires > Date.now() ? notice : undefined);
   }
 
   async function dispatch(message: unknown) {

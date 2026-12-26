@@ -404,9 +404,13 @@ test('recheck invalidates old confirmations, changing feed or package cannot rep
   pkg.archive[0]=0;
   await assert.rejects(center.confirm(current.token));
   assert.equal(readState(root).active,'source');
-  await center.act('pt:density:detail');
-  assert.equal(center.view().density,'detail');
-  assert.equal(await readFile(join(root,'.runtime','cli-density'),'utf8'),'detail');
+});
+test('desktop settings ignore retired terminal display actions from older clients',async t=>{
+  const root=await tempdir(t);
+  const center=new UpdateCenter(root);
+  await center.act('pt:density:detail' as Parameters<UpdateCenter['act']>[0]);
+  assert.ok(!('density' in center.view()));
+  assert.equal(existsSync(join(root,'.runtime','cli-density')),false);
 });
 test('verified installer works without node_modules, keeps ownership boundaries and unrelated files',async t=>{
   const home=await tempdir(t), root=join(home,'with spaces'), pkg=await packet();
@@ -439,6 +443,7 @@ test('verified installer works without node_modules, keeps ownership boundaries 
   await installArchive(root,pkg.manifest,pkg.archive,['cli']);
   assert.equal(cli('--version'),'0.5.1');
   assert.equal(await readFile(join(root,'.runtime','cli-density'),'utf8'),'detail');
+  assert.equal(JSON.parse(cli('statusline','status','--json')).data.mode,'standard');
   assert.equal(await readFile(cache,'utf8'),'{}');
   assert.equal(await readFile(join(root,'personal.txt'),'utf8'),'stay');
   await assert.rejects(desktopReady(root));

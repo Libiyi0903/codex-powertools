@@ -17,7 +17,7 @@ import { tempdir } from '../fixtures/metrics-fixtures.ts';
 
 const legacy: MaintenanceView = {
   source: 'source', activeVersion: '0.5.0', channel: 'main', local: true, eligible: true,
-  watching: true, phase: 'error', message: 'old host', density: 'standard', components: ['desktop', 'cli'],
+  watching: true, phase: 'error', message: 'old host', components: ['desktop', 'cli'],
 };
 
 test('a v3 source worker adds only the diagnostic, preserving host actions, offers and network ownership', async t => {

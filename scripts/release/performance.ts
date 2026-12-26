@@ -23,7 +23,7 @@ function footer() {
     usage: { context: { used_percentage: 54 }, total: { output_tokens: 12400 } } } };
   const branch = { kind: 'branch', name: 'feature/robot-arm/calibrate-left-joint', changed: 2 } as const;
   for (let i = 0; i < 1000; i++) {
-    const view = render(snapshot, 'standard', branch, i % 2 ? 120 : 60);
+    const view = render(snapshot, branch, i % 2 ? 120 : 60);
     assert(view);
   }
 }

@@ -15,7 +15,7 @@ const codex = {
 const input = { app: { ui_extensions_version: 1 }, thread, account: { rate_limits: [codex] } };
 const branch = { kind: 'branch', name: 'feature/sensors', changed: 2 } as const;
 test('CLI footer keeps real zeroes, uses the matching meter and forgets missing snapshots', () => {
-  const value = JSON.stringify(render(input, 'standard', branch));
+  const value = JSON.stringify(render(input, branch));
   assert.match(value, /Astra/);
   assert.match(value, /robot_ws/);
   assert.match(value, /上下文 54%/);
@@ -23,38 +23,29 @@ test('CLI footer keeps real zeroes, uses the matching meter and forgets missing 
   assert.match(value, /周余 0%/);
   assert.match(value, /sensors ●/);
   assert.match(value, /输出 12k/);
-  assert.doesNotMatch(value, /private|thread-should|缓存读取|background/);
+  assert.doesNotMatch(value, /private|thread-should|输入|缓存读取|个文件|background/);
   const one = { ...codex, secondary_limit: null };
-  const second = JSON.stringify(render({ thread, account: { rate_limits: [{ ...codex, limit_id: 'other' }, one] } }, 'standard', null));
+  const second = JSON.stringify(render({ thread, account: { rate_limits: [{ ...codex, limit_id: 'other' }, one] } }, null));
   assert.match(second, /周余 0%/);
   assert.doesNotMatch(second, /5h|⎇|sensors/);
   const expired = { ...one, primary_limit: { ...one.primary_limit, resets_at: 1 } };
-  assert.doesNotMatch(JSON.stringify(render({ thread, account: { rate_limits: [expired] } }, 'detail', null)), /周余/);
-  assert.equal(render({}, 'compact', branch), null);
-  assert.equal(render(undefined, 'detail', null), null);
+  assert.doesNotMatch(JSON.stringify(render({ thread, account: { rate_limits: [expired] } }, null)), /周余/);
+  assert.equal(render({}, branch), null);
+  assert.equal(render(undefined, null), null);
 });
 
-test('three densities, narrow display, non-Git and missing counters stay distinct', () => {
-  const compact = JSON.stringify(render(input, 'compact', branch));
-  assert.match(compact, /sensors/);
-  assert.doesNotMatch(compact, /Astra|robot_ws|文件|●|输出/);
-  const detail = JSON.stringify(render(input, 'detail', branch));
-  assert.match(detail, /sensors · 2 个文件/);
-  assert.match(detail, /输入 127\.6k/);
-  assert.match(detail, /缓存读取 86k/);
-  assert.doesNotMatch(detail, /213\.6/);
+test('standard footer adapts to narrow displays and distinguishes clean, unknown and non-Git workspaces', () => {
   const long = { ...branch, name: 'feature/robot-arm/校准机器人的左侧关节' };
-  const narrow = JSON.stringify(render(input, 'standard', long, 45));
+  const narrow = JSON.stringify(render(input, long, 45));
   assert.match(narrow, /featu.*….*关节 ●/);
   assert.doesNotMatch(narrow, /Astra|输出|robot-arm/);
-  assert.match(JSON.stringify(render(input, 'standard', long, 140)), /校准机器人的左侧关节/);
-  assert.match(JSON.stringify(render(input, 'detail', { ...branch, changed: 0 })), /0 个文件/);
-  assert.doesNotMatch(JSON.stringify(render(input, 'standard', { ...branch, changed: 0 })), /●/);
-  assert.match(JSON.stringify(render(input, 'detail', { ...branch, changed: undefined })), /sensors —/);
-  assert.match(JSON.stringify(render(input, 'standard', { kind: 'detached', oid: 'abcdef12' })), /提交 abcdef12/);
-  assert.doesNotMatch(JSON.stringify(render(input, 'standard', null)), /⎇/);
-  assert.match(JSON.stringify(render(input, 'standard', { kind: 'unknown' })), /⎇ —/);
-  assert.equal(typeof render({ thread, app: { ui_extensions_version: 0 } }, 'standard', branch), 'string');
+  assert.match(JSON.stringify(render(input, long, 140)), /校准机器人的左侧关节/);
+  assert.doesNotMatch(JSON.stringify(render(input, { ...branch, changed: 0 })), /●|sensors —/);
+  assert.match(JSON.stringify(render(input, { ...branch, changed: undefined })), /sensors —/);
+  assert.match(JSON.stringify(render(input, { kind: 'detached', oid: 'abcdef12' })), /提交 abcdef12/);
+  assert.doesNotMatch(JSON.stringify(render(input, null)), /⎇/);
+  assert.match(JSON.stringify(render(input, { kind: 'unknown' })), /⎇ —/);
+  assert.equal(typeof render({ thread, app: { ui_extensions_version: 0 } }, branch), 'string');
 });
 
 test('porcelain parser counts one record for a rename and staged+unstaged changes', () => {

@@ -1,7 +1,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { MaintenanceAction, MaintenanceView, Choice, Channel, Density, PreferenceAction } from '../../contracts/maintenance.ts';
+import type { MaintenanceAction, MaintenanceView, Choice, Channel, PreferenceAction } from '../../contracts/maintenance.ts';
 import { dotIssues, isDotIssue } from './dot-issues.ts';
 import { changePreference, readPreferences, revokeAuthorization, parsePreference } from './preferences.ts';
 import { IdleInstaller, desktopProtocol, rememberFailedUpdate,
@@ -11,7 +11,7 @@ import { releases } from './local-release-store.ts';
 import { watchBranch } from './watch-branch.ts';
 import { compareVersions, download, github, identify, UpdateError, type Manifest, type Transport } from './feed.ts';
 import { ApiCooldown, checkTtl, defer, deferred, lookup } from './check-cache.ts';
-import { atomic, baseVersion, begin, connectedRun, locked, newest, readDensity, readState,
+import { baseVersion, begin, connectedRun, locked, newest, readState,
   stage, verifiedRoot, type State } from './state.ts';
 
 function watching(root:string) {
@@ -128,7 +128,7 @@ export class UpdateCenter {
       alternateBlocked:alt && version && version!=='source' ? this.blocked(s.packages[version]!.info) : undefined,
       source:s.active==='source'?'source':'package',
       activeVersion:s.active==='source'?this.#base:s.active,
-      installed:newest(s,'dev'),channel:s.channel,density:readDensity(this.root),local,eligible,
+      installed:newest(s,'dev'),channel:s.channel,local,eligible,
       watching:s.active==='source'&&eligible&&!s.pending&&watching(this.root),
       phase:s.pending?'pending':this.#installing||this.desktop?.applying?'applying':this.#phase,
       checkedAt:this.#checkedAt,components:s.components.slice(),alternate:alt,
@@ -425,10 +425,7 @@ export class UpdateCenter {
         catch { later.unsaved=true; }
       }
       else if(action==='pt:channel:main'||action==='pt:channel:dev')await this.channel(action.slice(11) as Channel);
-      else if(/^pt:density:(compact|standard|detail)$/.test(action)){
-        const density=action.slice(11) as Density;
-        await atomic(join(this.root,'.runtime','cli-density'),density);
-      }else if(/^pt:confirm:[0-9a-f-]{36}$/.test(action))await this.confirm(action.slice(11));
+      else if(/^pt:confirm:[0-9a-f-]{36}$/.test(action))await this.confirm(action.slice(11));
     }catch{
       if(this.#phase!=='error'){
         this.#phase='error';this.#message='操作未完成，保留当前版本。请重新检查后确认。';

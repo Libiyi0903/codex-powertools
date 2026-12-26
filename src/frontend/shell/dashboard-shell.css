@@ -130,7 +130,6 @@ a svg{width:13px;height:13px}
 .pt-settings .pt-confirm .pt-choices{justify-content:flex-end;margin-top:12px}
 .pt-settings summary{color:var(--blue)}
 .pt-settings .pt-error{color:var(--red)}
-.pt-settings .pt-choice[aria-pressed=true]{color:var(--blue);border-color:var(--blue);background:var(--fill)}
 .pt-product{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .pt-product a{font-size:16px;color:var(--ink);gap:5px;font-weight:500;white-space:normal;max-width:100%}
 .pt-product a svg{width:16px;height:16px}

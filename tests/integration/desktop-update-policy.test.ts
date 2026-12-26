@@ -211,10 +211,8 @@ test('pause invalidates a pending response, rejects stale windows and retains se
   await center.act('pt:pref:enabled:1:0');
   assert.match(center.view().preferenceError!,/变化/);
   await center.act('pt:channel:dev');
-  await center.act('pt:density:compact');
   await center.act('pt:pref:autoCheckUpdates:0:1');
   assert.equal(center.view().channel,'main');
-  assert.equal(center.view().density,'standard');
   const next=new UpdateCenter(root,undefined,options);
   assert.deepEqual(next.view().preferences,{enabled:false,revision:1,autoCheckUpdates:true,autoInstallUpdates:false});
   next.synced(2,1);

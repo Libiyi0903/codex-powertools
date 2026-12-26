@@ -14,7 +14,6 @@ const usage = [
   '  codex-pt radar | git status              公共公告或本机仓库',
   '  codex-pt desktop status|start|pause|resume|stop',
   '  codex-pt statusline status|enable|disable',
-  '  codex-pt statusline mode compact|standard|detail',
   '  codex-pt update [--status | --check | --channel main|dev | --switch local|package]',
   '  codex-pt install | uninstall [--apply]   默认先展示计划',
   '  单次查询可附加 --json。交互式更新经确认后才会下载。',

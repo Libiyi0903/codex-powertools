@@ -2,12 +2,6 @@ import { basename, win32 } from 'node:path';
 import { record } from '../../src/backend/quota/quota-model.ts';
 import type { BranchInfo } from './workspace.ts';
 
-export const densities = ['compact', 'standard', 'detail'] as const;
-export type Density = typeof densities[number];
-export function density(value: unknown): Density | undefined {
-  return densities.find(mode => mode === value);
-}
-
 // Render the public Codex statusline v1 snapshot. No history or account lookup.
 // https://github.com/openai/codex/tree/main/codex-rs/skills/src/assets/samples/create-statusline
 export function snapshot(input: unknown) {
@@ -72,7 +66,7 @@ function narrowBranch(name: string, budget: number) {
 }
 
 const text = (label: string, color = 'primary') => ({ type: 'text', props: { color }, children: [label] });
-export function render(input: unknown, mode: Density, git: BranchInfo, columns?: number, hint?: string, now = Date.now()) {
+export function render(input: unknown, git: BranchInfo, columns?: number, hint?: string, now = Date.now()) {
   const view = snapshot(input);
   if (!view) return null;
   const { state, thread, cwd } = view;
@@ -80,33 +74,27 @@ export function render(input: unknown, mode: Density, git: BranchInfo, columns?:
   const totals = record(usage?.total), pct = context?.used_percentage;
   const narrow = valid(columns) && columns > 0 && columns < 80;
   const fields: string[] = [];
-  if (!narrow && mode !== 'compact') {
+  if (!narrow) {
     const dir = cwd && (/^[a-z]:\\/i.test(cwd) ? win32.basename(cwd) : basename(cwd));
     fields.push(clean(model?.display_name) || clean(model?.id) || '—', clean(dir));
   }
   if (git?.kind === 'branch') {
     const name = clean(git.name);
     const label = !name ? '—' : narrow ? narrowBranch(name, Math.max(8, Math.min(22, Math.floor(columns / 3)))) : name;
-    const extra = mode === 'compact' ? '' : git.changed == null ? ' —' :
-      mode === 'standard' ? (git.changed > 0 ? ' ●' : '') : ' · ' + git.changed + ' 个文件';
-    fields.push('⎇ ' + label + extra);
+    const marker = git.changed == null ? ' —' : git.changed > 0 ? ' ●' : '';
+    fields.push('⎇ ' + label + marker);
   } else if (git?.kind === 'detached') fields.push('提交 ' + git.oid);
   else if (git?.kind === 'unknown') fields.push('⎇ —');
   const hasContext = valid(pct) && pct <= 100;
   fields.push('上下文 ' + (hasContext ? percent(pct) : '—'), ...quotas(state.account, now));
-  if (!narrow && mode === 'standard' && totals) fields.push('输出 ' + metric(totals.output_tokens));
-  const extra = !narrow && mode === 'detail' && totals ?
-    ['输入 ' + metric(totals.total_input_tokens), '输出 ' + metric(totals.output_tokens),
-      '缓存读取 ' + metric(totals.cache_read_input_tokens)] : [];
+  if (!narrow && totals) fields.push('输出 ' + metric(totals.output_tokens));
   const ring = hasContext ? ['○', '◔', '◑', '◕', '●'][Math.round(pct / 25)]! : '';
   const version = record(state.app)?.ui_extensions_version ?? 1;
   const notice = clean(hint);
-  if (!valid(version) || version < 1) return [ring, ...fields, ...extra, notice].filter(Boolean).join(' · ');
-  const row = (items: string[], marker?: string) => ({
+  if (!valid(version) || version < 1) return [ring, ...fields, notice].filter(Boolean).join(' · ');
+  const row = {
     type: 'row', props: { gap: 2, rowGap: 0, wrap: 'wrap' },
-    children: [...(marker ? [text(marker, '#a1a2a3')] : []), ...items.filter(Boolean).map(item => text(item))],
-  });
-  const lines = [row(fields, ring), ...(extra.length ? [row(extra)] : [])];
-  if (!notice && lines.length === 1) return lines[0];
-  return { type: 'col', props: { gap: 0 }, children: [...lines, ...(notice ? [text(notice)] : [])] };
+    children: [...(ring ? [text(ring, '#a1a2a3')] : []), ...fields.filter(Boolean).map(item => text(item))],
+  };
+  return notice ? { type: 'col', props: { gap: 0 }, children: [row, text(notice)] } : row;
 }
