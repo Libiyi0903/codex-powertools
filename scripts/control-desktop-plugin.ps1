@@ -94,6 +94,8 @@ function Get-PowertoolsStatus([switch]$Report) {
         # Report the connected host's counters without enabling control of multiple instances.
         elseif ($Report -and $recent -and $data.phase -eq 'connected' -and $piped.Count -eq 1) {'partial'}
         elseif ($legacy -and $active) {'legacy'}
+        elseif ($active -and $data.phase -in 'protected','stopped' -and
+            [Math]::Abs([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-[long]$data.heartbeat) -lt 45000) { $data.phase }
         elseif ($active) {'starting'}
         elseif ($private) {'detached'}
         elseif ($clients.Count) {'ordinary'}
@@ -108,7 +110,7 @@ function Get-PowertoolsStatus([switch]$Report) {
         privatePipe=[bool]($private -and $recent); localDebugReady=$legacy
         nativeStartupState=$native; loginShortcutPresent=(Test-Path -LiteralPath $login -PathType Leaf)
         release=$(if ($recent -and $data.release -match '^[0-9a-f]{10}$') { $data.release } else { $null })
-        update=$(if ($recent -and $data.update -in 'updated','kept','rolled-back','incomplete') { $data.update } else { $null })
+        update=$(if ($recent -and $data.update -in 'updated','kept','rolled-back','incomplete','suspended') { $data.update } else { $null })
         # Report only the comparison. Do not expose paths or activation arguments.
         nativeLaunchName=$(if ($phase -in 'connected','partial' -and $piped.Count -eq 1) {
             [regex]::Match($piped[0].CommandLine,'^(?:"[^"]+"|\S+)').Value.Trim('"') -eq $exe
@@ -153,12 +155,17 @@ if ($Action -in 'Status','Check') {
     $labels=@{
         connected='已连接，私有管道运行中'; paused='已暂停，保留连接，可恢复'
         partial='已连接其中一个客户端，仅统计已连接的窗口'
+        protected='插件服务不可用，保留客户端窗口，等待下次完整启动'
+        stopped='插件已停止，保留客户端窗口'
         starting='助手正在启动或暂未返回状态'; legacy='旧版调试端口模式'
         ordinary='当前 ChatGPT 已普通启动，没有挂载插件'
         detached='助手已断开，需在下次完整启动时重新连接'
         inactive='未运行'; failed='助手启动失败'; 'publish-required'='请先使用 scripts/launchers/Publish-LocalUpdate.cmd 发布兼容版本'
     }
     Write-Host ('Codex Powertools  ·  '+$labels[$status.phase])
+    if ($status.phase -eq 'paused' -and $status.update -eq 'suspended') {
+        Write-Host '插件连续出错，已暂停。排查后可使用 Resume 恢复，当前客户端保持打开。'
+    }
     if ($status.release) { Write-Host ("插件版本 "+$status.release) }
     if ($status.phase -in 'connected','partial') {
         if ($status.nativeLaunchName -eq $true) {

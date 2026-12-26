@@ -126,12 +126,22 @@ export async function verifiedRoot(root:string,s:State,key=s.active) {
   }
   return dir;
 }
-export function connectedRun(root:string):string|undefined {
+// The guardian can outlive its plugin service. It still owns a live desktop
+// pipe, but cannot accept an update or finish a pending transition.
+const servicePhases = ['starting','connected','paused'];
+const desktopPhases = [...servicePhases,'protected','stopped'];
+function desktopRun(root:string, phases:string[]):string|undefined {
   try {
     const state=JSON.parse(readFileSync(join(root,'.runtime','desktop-host','state.json'),'utf8'));
-    if (typeof state.run==='string' && state.run && ['starting','connected','paused'].includes(state.phase) &&
+    if (typeof state.run==='string' && state.run && phases.includes(state.phase) &&
       Math.abs(Date.now()-state.heartbeat)<45000) return state.run;
   }catch{/* No live desktop. */}
+}
+export function connectedRun(root:string) {
+  return desktopRun(root,servicePhases);
+}
+export function desktopInUse(root:string) {
+  return !!desktopRun(root,desktopPhases);
 }
 export async function stage(root:string, s:State, m:Manifest, bytes:Buffer) {
   const prior=s.packages[m.version];
