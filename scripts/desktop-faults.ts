@@ -2,26 +2,12 @@ import { appendFile, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { desktopStateDir } from './local-release-store.ts';
 
-// Only host-owned codes cross the diagnostic boundary. Never persist an
-// exception, stack, message payload or a path from an untrusted worker.
-export type Failure = 'worker-error' | 'worker-exit' | 'worker-timeout' | 'worker-disconnected' |
-  'worker-protocol' | 'worker-refused' | 'worker-unavailable';
-type Operation = 'prepare' | 'tick' | 'pause';
-export class WorkerFailure extends Error {
-  readonly operation: Operation;
-  readonly reason: 'timeout' | 'exit' | 'rejected';
-  readonly detail: Failure;
-  constructor(operation: Operation, detail: Failure) {
-    super('Worker not ready');
-    this.operation = operation;
-    this.detail = detail;
-    this.reason = detail === 'worker-timeout' ? 'timeout' :
-      ['worker-error','worker-exit','worker-disconnected'].includes(detail) ? 'exit' : 'rejected';
-  }
-}
+import type { WorkerFailure } from './worker-supervisor.ts';
 
-export type FaultStage = Operation | 'load' | 'update' | 'status' | 'recovery' | 'host' | 'transport';
-type Reason = WorkerFailure['reason'] | 'failed' | 'rollback' | 'suspended' | 'lost' | 'restarted';
+type FaultStage = WorkerFailure['operation'] | 'desktop' | 'selection' | 'start' | 'handover' |
+  'poll' | 'maintenance' | 'recovery' | 'host' | 'transport';
+type Reason = WorkerFailure['reason'] | 'selection-changed' | 'restore-failed' | 'unavailable' |
+  'rejected' | 'failed' | 'rollback' | 'suspended' | 'lost' | 'restarted' | 'exit';
 
 // Never serialize an exception, process arguments, IPC packets, or page identifiers.
 // Bounded local records are best effort. A locked log cannot stop the desktop.

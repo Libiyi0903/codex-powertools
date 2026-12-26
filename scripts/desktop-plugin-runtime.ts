@@ -19,7 +19,7 @@ export async function recoverLastRelease(root: string, failedKey: string): Promi
     };
     return await locked(root, async state => {
       if (!local(state) || state.epoch !== before.epoch) return false;
-      return releases(root).restorePrevious(failedKey, allowed);
+      return releases(root).rollback(failedKey, allowed);
     });
   } catch {
     // Corrupt or busy state is not permission to move a pointer.
@@ -34,9 +34,10 @@ export async function createAssistant(connection: Connection, root?: string, upd
   let active = state?.active ?? 'source';
   let builds = releases(updates && state ? await verifiedRoot(updates.root,state) : root);
   const current = await builds.initial('pipe' in connection, active === 'source' ? failedSource : undefined);
-  // Losing the request between the suspension check and loading must
-  // never re-launch the failed worker or overtake an installation change.
-  if (requiredRepair && (active !== 'source' || state?.pending || state?.previous ||
+  // A repair request can disappear between the host's check and selection.
+  // Do not recreate the same failed worker when that happens.
+  if (active === 'source' && failedSource && failedSource === current.request) throw new WatchInterrupted();
+  if (requiredRepair && (active !== 'source' || state?.managed || state?.pending || state?.previous ||
       current.pending?.key !== requiredRepair)) throw new WatchInterrupted();
   if (active!=='source' && !current.request?.startsWith(await builds.fingerprint())) throw new Error('Invalid installed build');
   let cold = !!state?.previous;

@@ -57,7 +57,7 @@ async function fixture(t: TestContext) {
       sessions.set(params.targetId, key);
       return reply({ sessionId: key });
     }
-    if (method === 'Target.detachFromTarget') return reply({});
+    if (method === 'Target.detachFromTarget' || method === 'Page.bringToFront') return reply({});
     if (method === 'Page.getFrameTree') return reply({ frameTree: { frame: { id: 'f', url: 'app://fixture/' } } });
     if (method === 'Page.createIsolatedWorld') return reply({ executionContextId: 1 });
     if (method === 'Runtime.evaluate' && params.contextId) {
@@ -124,7 +124,7 @@ test('two windows, accepted worker crash, failed re-prepare and service loss kee
   await until(() => mounted(a), 'secondary closed');
   assert.equal(f.sessions.get('primary'), primary);
   assert.deepEqual(phases, []);
-  await appendFile(join(root, 'src/bootstrap/desktop-plugin-worker.ts'), '\n// Standalone revision B\n');
+  await appendFile(join(root, 'src/bootstrap/desktop-plugin-worker.ts'), '\n// second checked revision\n');
   const b = await publish();
   await until(() => mounted(b), 'handover to B');
   assert.equal((await builds.initial(true)).request, b);
@@ -144,7 +144,7 @@ test('two windows, accepted worker crash, failed re-prepare and service loss kee
   }
   assert.deepEqual(phases, ['starting', 'starting', 'protected']);
   const reasons = (await readFile(f.log, 'utf8')).trim().split('\n').map(row => JSON.parse(row).reason);
-  assert.deepEqual(reasons, ['exit', 'exit', 'exit', 'rollback', 'restarted', 'exit', 'exit', 'exit', 'suspended']);
+  assert.deepEqual(reasons, ['worker-exit', 'worker-exit', 'worker-exit', 'rollback', 'exit', 'exit', 'exit', 'suspended']);
   await f.exit();
   assert.equal(phases.at(-1), 'client-closed');
   assert(f.tx.destroyed && f.rx.destroyed);
@@ -162,6 +162,56 @@ test('pause survives a service crash and stopping the plugin is not a client exi
   assert.deepEqual(f.phases, ['starting', 'stopped']);
   assert.deepEqual(await f.pipe.rpc('Browser.getVersion'), { protocolVersion: '1.3' });
   assert(!f.tx.destroyed && !f.rx.destroyed);
+});
+
+test('only the attached page can be focused and a crash during Stop cannot undo it', async t => {
+  const f = await fixture(t);
+  const entry = new URL('../../scripts/desktop-service.ts', import.meta.url);
+  await writeFile(f.io.command, JSON.stringify({ run: f.io.run, action: 'stop' }));
+  await f.launch(`
+    import { serviceControls, serviceConnection } from ${JSON.stringify(entry.href)};
+    const pipe = serviceConnection();
+    try { await pipe.rpc('Page.bringToFront', {}, 'other'); process.exit(1); } catch {}
+    const {sessionId} = await pipe.rpc('Target.attachToTarget', {targetId:'primary', flatten:true});
+    await pipe.rpc('Page.bringToFront', {}, sessionId);
+    const io = serviceControls(${JSON.stringify(f.root)}, process.argv[2]);
+    if (await io.next() !== 'stop') process.exit(2);
+    process.exit(23);
+  `);
+  await until(() => f.phases.includes('stopped'), 'remember Stop');
+  assert.deepEqual(f.phases, ['stopped']);
+  assert.deepEqual(f.wire, ['Target.attachToTarget', 'Page.bringToFront', 'Target.detachFromTarget']);
+  assert(!f.tx.destroyed && !f.rx.destroyed);
+});
+
+test('the guardian passes a blocked revision to the replacement service without rerunning it', async t => {
+  const f = await fixture(t);
+  const service = new URL('../../scripts/desktop-service.ts', import.meta.url);
+  const host = new URL('../../scripts/desktop-plugin-host.ts', import.meta.url);
+  const token = 'wait:' + 'a'.repeat(64) + '-1234abcd';
+  await f.launch(`
+    import { serviceControls, serviceConnection } from ${JSON.stringify(service.href)};
+    import { runHost } from ${JSON.stringify(host.href)};
+    const io = serviceControls(${JSON.stringify(f.root)}, process.argv[2]);
+    if (process.argv[3] === 'active') {
+      await io.remember(${JSON.stringify(token)});
+      process.exit(73);
+    }
+    if (process.argv[3] !== ${JSON.stringify(token)}) process.exit(1);
+    await runHost(serviceConnection(), io, io.root, ${JSON.stringify(f.home)}, 15, undefined, undefined, process.argv[3]);
+    process.exit(0);
+  `);
+  await until(() => f.state().recovery?.result === 'retrying', 'waiting for repair');
+  const run = f.state().run;
+  assert.notEqual(run, f.io.run);
+  await wait(180);
+  assert.equal(f.state().phase, 'starting');
+  assert(!existsSync(join(dirname(f.io.state), 'recovery.json')));
+  assert(!JSON.stringify(f.state()).includes(token));
+  await writeFile(f.io.command, JSON.stringify({ run, action: 'stop' }));
+  await until(() => f.phases.includes('stopped'), 'stop during repair');
+  assert.deepEqual(f.phases, ['starting', 'stopped']);
+  assert(!f.pipe.signal.aborted);
 });
 
 test('a malformed frame stops decoding and leaves both live handles intact', async t => {
@@ -232,15 +282,42 @@ test('no usable previous release suspends the worker and Resume reuses the conne
   assert.deepEqual(steps, ['starting', 'starting', 'starting', 'suspended', 'connected', 'stopped']);
   assert(!f.pipe.signal.aborted);
   const rows = (await readFile(f.log, 'utf8')).trim().split('\n');
-  assert.equal(rows.length, 4);
+  assert.equal(rows.length, 5);
+  assert.equal(JSON.parse(rows[3]!).reason, 'suspended');
+  assert.equal(JSON.parse(rows[4]!).reason, 'restarted');
   assert(!rows.join('').includes('private'));
   assert.equal(JSON.parse(rows[2]!).attempts, 3);
+});
+
+test('an interrupted exchange never steals another writer’s lock or closes the desktop', async t => {
+  const f = await fixture(t);
+  const lock = join(f.root, '.runtime', 'release.lock');
+  await mkdir(lock);
+  const marker = join(lock, 'writer');
+  await writeFile(marker, 'held');
+  let sawFailure = false;
+  const timeout = setTimeout(f.pipe.close, 6000);
+  try {
+    await runHost(f.pipe, {
+      ...f.io,
+      async record(state) {
+        await f.io.record(state);
+        if (state.phase === 'starting' && state.recovery?.stage === 'selection') sawFailure = true;
+      },
+      async next() { if (sawFailure) return 'stop'; },
+    }, f.root, f.home, 25);
+  } finally { clearTimeout(timeout); }
+  assert(sawFailure);
+  assert.equal(f.state().phase, 'stopped');
+  assert.equal(await readFile(marker, 'utf8'), 'held');
+  assert.deepEqual(await f.pipe.rpc('Browser.getVersion'), { protocolVersion: '1.3' });
+  assert(!f.tx.destroyed && !f.rx.destroyed);
 });
 
 test('failure records rotate, omit arbitrary release text and tolerate unavailable storage', async t => {
   const f = await fixture(t);
   await writeFile(f.log, 'x'.repeat(65536));
-  await recordFault(f.root, 'tick', 'timeout', 1, 'private text');
+  await recordFault(f.root, 'tick', 'worker-timeout', 1, 'private text');
   assert.equal((await readFile(f.log + '.previous', 'utf8')).length, 65536);
   const row = JSON.parse(await readFile(f.log, 'utf8'));
   assert.deepEqual(Object.keys(row).sort(), ['at', 'attempts', 'reason', 'stage']);
@@ -253,7 +330,7 @@ test('an unresponsive worker times out without closing the client pipe', async t
   await writeFile(entry, 'setInterval(() => {}, 1000);');
   const worker = workerRuntime(pathToFileURL(entry), { pipe: f.pipe, home: f.home });
   try {
-    await assert.rejects(worker.prepare(), { operation: 'prepare', reason: 'timeout' });
+    await assert.rejects(worker.prepare(), { operation: 'prepare', reason: 'worker-timeout' });
     assert(!worker.alive());
     assert(!f.tx.destroyed && !f.rx.destroyed && !f.pipe.signal.aborted);
     assert.deepEqual(await f.pipe.rpc('Browser.getVersion'), { protocolVersion: '1.3' });

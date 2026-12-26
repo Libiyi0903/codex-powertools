@@ -8,11 +8,15 @@ import { recordFault } from './desktop-faults.ts';
 // IPC, not inherited desktop handles or a desktop launch command.
 const allowed = new Set([
   'Browser.getVersion', 'Target.getTargets', 'Target.attachToTarget', 'Target.detachFromTarget',
-  'Page.getFrameTree', 'Page.createIsolatedWorld',
+  'Page.getFrameTree', 'Page.createIsolatedWorld', 'Page.bringToFront',
   'Runtime.evaluate', 'Runtime.callFunctionOn', 'Runtime.releaseObject',
 ]);
 
-type Mode = 'active' | 'paused' | 'suspended';
+export type Mode = 'active' | 'paused' | 'suspended' | `wait:${string}`;
+export function isMode(value: unknown): value is Mode {
+  return value === 'active' || value === 'paused' || value === 'suspended' ||
+    (typeof value === 'string' && /^wait:[a-f0-9]{64}-[a-f0-9]{8}$/.test(value));
+}
 async function supervise(pipe: DesktopPipe, service: URL, args: string[], signal: AbortSignal,
     state: { mode: Mode }) {
   const channel = releaseChannel(pipe);
@@ -40,16 +44,20 @@ async function supervise(pipe: DesktopPipe, service: URL, args: string[], signal
       }
       host.on('error', () => { if (!host.pid) done(false); else disconnect(); });
       host.once('disconnect', disconnect);
-      host.once('exit', code => done(complete && code === 0));
+      // Stop is an intent. Even a service crash during teardown must not
+      // restart the plugin after the user has explicitly stopped it.
+      host.once('exit', () => done(complete));
       host.on('message', packet => {
         if (signal.aborted || settled || timer || !packet || typeof packet !== 'object') return;
-        if ('mode' in packet && (packet.mode === 'paused' || packet.mode === 'active' || packet.mode === 'suspended')) {
+        if ('mode' in packet && isMode(packet.mode)) {
           state.mode = packet.mode;
           return;
         }
         if ('stopped' in packet && packet.stopped === true) { complete = true; return; }
         if (!('id' in packet) || !Number.isSafeInteger(packet.id) ||
-            !('method' in packet) || typeof packet.method !== 'string' || !allowed.has(packet.method)) {
+            !('method' in packet) || typeof packet.method !== 'string' || !allowed.has(packet.method) ||
+            (/^(?:Page|Runtime)\./.test(packet.method) && (!('sessionId' in packet) ||
+              typeof packet.sessionId !== 'string' || !packet.sessionId))) {
           disconnect();
           return;
         }

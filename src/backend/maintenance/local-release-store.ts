@@ -89,7 +89,7 @@ export async function snapshot(dir: string, strict = false, check = true) {
 export class WatchInterrupted extends Error {}
 
 type Pointer = 'ready' | 'accepted' | 'rejected' | 'previous' | 'rollback-pair' | `${string}.failed`;
-type Receipt = readonly [Pointer, string];
+type Change = readonly [Pointer, string];
 
 function sameSource(key: string | null, other: string) {
   return !!key && releasePattern.test(key) && key.slice(0, 64) === other.slice(0, 64);
@@ -120,9 +120,9 @@ export function releases(root = project) {
   }
 
   // Only serialize pointer changes, never validation, worker startup or checkout.
-  // Readers ignore provisional pointers until all receipts have been verified.
+  // Readers ignore provisional pointers until all writes have been verified.
   async function exchange(name: Pointer, value: string, verify: (prior: string | null) => Promise<void>,
-      receipts: Receipt[] = []) {
+      companions: Change[] = []) {
     const undo: { name: Pointer; value: string; prior: string | null }[] = [];
     let owned = false;
     try {
@@ -135,7 +135,7 @@ export function releases(root = project) {
       }
       const prior = read(name);
       await verify(prior);
-      for (const [side, next] of receipts) {
+      for (const [side, next] of companions) {
         const before = read(side);
         await put(side, next);
         undo.push({ name: side, value: next, prior: before });
@@ -167,55 +167,21 @@ export function releases(root = project) {
     } catch { return null; }
   }
 
-  const hashOf = (key: string) => key.slice(0, 64);
-  const quarantine = (key: string): Pointer => `${hashOf(key)}.failed`;
-  function isQuarantined(hash: string) {
-    return /^[a-f0-9]{64}$/.test(hash) && read(quarantine(hash)) !== null;
+  // The legacy rejected pointer can change as later candidates are considered.
+  // Retain each crashed payload's hash across watcher restarts and newer requests.
+  const quarantine = (key: string): Pointer => `${key.slice(0, 64)}.failed`;
+  const isQuarantined = (hash: string) => /^[a-f0-9]{64}$/.test(hash) && read(quarantine(hash)) !== null;
+  const rejectedSource = (hash: string) => sameSource(read('rejected'), hash) || isQuarantined(hash.slice(0, 64));
+  function blocked(key: string) {
+    if (!releasePattern.test(key) || read('rejected') === key) return true;
+    const failed = read(quarantine(key));
+    // A fresh, explicit manual retry is the only override for these bytes.
+    return failed !== null && (failed === key || read(key + '.manual') !== key);
   }
-  function rejectedSource(hash: string) {
-    return sameSource(read('rejected'), hash) || isQuarantined(hash);
-  }
-  // A manual retry must have a new release ID. The watcher cannot retry
-  // identical bytes, even after a later rejection overwrites "rejected".
-  function blocked(key: string, manual = read(key + '.manual') === key) {
-    // A failed handover rejects that attempt, not a working acceptance of
-    // the same bytes. A post-acceptance crash is quarantined separately.
-    const failure = read(quarantine(key));
-    return read('rejected') === key || (failure !== null && (!manual || failure === key));
-  }
-
-  // Support either legacy receipt on its own. Once both exist, never apply
-  // a stale or malformed pair to a different accepted release.
   function previousFor(key: string) {
-    const pair = read('rollback-pair'), previous = read('previous');
-    const fallback = previous ?? pair?.split('\n')[1];
-    if (!fallback || !releasePattern.test(fallback) || sameSource(fallback, key)) return;
-    if (pair !== null && pair !== key + '\n' + fallback) return;
-    return fallback;
-  }
-
-  async function restorePrevious(failed: string, allowed: () => boolean) {
-    if (!releasePattern.test(failed) || busy() || read('accepted') !== failed) return false;
-    const previous = previousFor(failed), ready = read('ready');
-    if (!previous) return false;
-    const valid = () => allowed() && read('ready') === ready &&
-      previousFor(failed) === previous && !blocked(previous);
-    if (!valid()) return false;
-    const entries = await Promise.all([resolve(failed), resolve(previous)]);
-    if (!entries.every(entry => entry && supportsPipe(entry))) return false;
-    // A newer queued request keeps its own rejection state. Record the
-    // failure by hash regardless, so it survives subsequent handovers.
-    const receipts: Receipt[] = [[quarantine(failed), failed]];
-    if (ready?.replace(/^biyi:/, '') === failed) receipts.push(['rejected', failed]);
-    try {
-      await exchange('accepted', previous, async prior => {
-        if (prior !== failed || !valid()) throw new WatchInterrupted();
-      }, receipts);
-      return true;
-    } catch (error) {
-      if (error instanceof WatchInterrupted) return false;
-      throw error;
-    }
+    const previous = read('previous');
+    if (previous && !sameSource(previous, key) && !blocked(previous) &&
+        read('rollback-pair') === key + '\n' + previous) return previous;
   }
 
   function readCandidate(failed?: string) {
@@ -227,8 +193,8 @@ export function releases(root = project) {
     // Old hosts only parse a bare ID. Only a matching explicit manual
     // publication may bypass the branch gate; unlabelled legacy IDs cannot.
     const manual = raw === key && read(key + '.manual') === key;
-    const rejected = () => manual ? blocked(key, true) :
-      rejectedSource(hashOf(key)) || sameSource(failed ?? null, key);
+    const rejected = () => manual ? blocked(key) :
+      rejectedSource(key) || sameSource(failed ?? null, key);
     if (rejected()) return null;
     const branch = manual ? null : watchBranch(root);
     if (!manual && !branch) return null;
@@ -240,28 +206,26 @@ export function releases(root = project) {
     }
     async function finish(name: 'accepted' | 'rejected') {
       const accepted = read('accepted');
-      const receipts: Receipt[] = [];
+      const keep: Change[] = [];
       if (name === 'accepted') {
         if (!await resolve(key)) throw new WatchInterrupted();
         if (failed) {
           // A repair can arrive before the first build ever had a healthy
           // predecessor. Never turn a known failure into a new fallback.
-          if (!releasePattern.test(failed) || accepted !== failed) throw new WatchInterrupted();
-          receipts.push(['rejected', failed], [quarantine(failed), failed]);
+          if (accepted !== failed || !releasePattern.test(failed)) throw new WatchInterrupted();
+          keep.push(['rejected', failed], [quarantine(failed), failed]);
         }
-        if (accepted && releasePattern.test(accepted) && accepted !== key) {
-          const fallback = failed || sameSource(accepted, key) ? previousFor(accepted) : accepted;
-          if (fallback && !sameSource(fallback, key) && !blocked(fallback)) {
-            const old = await resolve(fallback);
-            if (old && supportsPipe(old)) {
-              receipts.push(['previous', fallback], ['rollback-pair', key + '\n' + fallback]);
-            }
-          }
+        // Keep the single-value previous pointer for cold/legacy readers.
+        // Runtime rollback additionally requires proof of the exact transition.
+        const fallback = accepted && (failed || sameSource(accepted, key) ? previousFor(accepted) : accepted);
+        if (fallback && !blocked(fallback) && !sameSource(fallback, key)) {
+          const old = await resolve(fallback);
+          if (old && supportsPipe(old)) keep.push(['previous', fallback], ['rollback-pair', key + '\n' + fallback]);
         }
       }
       await exchange(name, key, async prior => {
         if (!current() || (name === 'accepted' && (prior !== accepted || rejected()))) throw new WatchInterrupted();
-      }, receipts);
+      }, keep);
     }
     return { key, valid, accept: () => finish('accepted'), reject: () => finish('rejected') };
   }
@@ -275,18 +239,38 @@ export function releases(root = project) {
     return next;
   }
 
+  async function alreadyPublished(hash: string) {
+    const key = candidate()?.key;
+    return !!key && sameSource(key, hash) && !!await resolve(key);
+  }
+
   return {
-    resolve, candidate, isQuarantined, restorePrevious, rejectedSource,
-    rollback: (failedKey: string) => restorePrevious(failedKey, () => true),
-    async skipAutomaticPublish(hash: string) {
-      if (rejectedSource(hash)) return true;
-      const key = candidate()?.key;
-      return !!key && hashOf(key) === hash && !!await resolve(key);
-    },
-    request: async () => candidate()?.key ?? null,
+    resolve, candidate, isQuarantined, alreadyPublished,
+    skipAutomaticPublish: async (hash: string) => rejectedSource(hash) || alreadyPublished(hash),
+    request: async (failed?: string) => candidate(failed)?.key ?? null,
     accept: async (key: string) => requireCandidate(key).accept(),
     reject: async (key: string) => requireCandidate(key).reject(),
     fingerprint: async (check = false) => (await snapshot(source, false, check)).hash,
+    rejectedSource,
+    async rollback(failedKey: string, allowed = () => true) {
+      if (!releasePattern.test(failedKey) || busy() || !allowed() || read('accepted') !== failedKey) return false;
+      const previous = previousFor(failedKey), ready = read('ready');
+      if (!previous) return false;
+      const entries = await Promise.all([resolve(failedKey), resolve(previous)]);
+      if (!entries.every(entry => entry && supportsPipe(entry))) return false;
+      const keep: Change[] = [[quarantine(failedKey), failedKey]];
+      if (ready?.replace(/^biyi:/, '') === failedKey) keep.push(['rejected', failedKey]);
+      try {
+        await exchange('accepted', previous, async prior => {
+          if (prior !== failedKey || !allowed() || previousFor(failedKey) !== previous ||
+              read('ready') !== ready) throw new WatchInterrupted();
+        }, keep);
+        return true;
+      } catch (error) {
+        if (error instanceof WatchInterrupted) return false;
+        throw error;
+      }
+    },
     async publish(expected: string, beforeReady?: () => Promise<void>) {
       const branch = beforeReady && watchBranch(root);
       const previous = beforeReady && read('ready');
@@ -323,13 +307,13 @@ export function releases(root = project) {
       for (let i = 0; busy() && i < 50; i++) await wait(20);
       if (busy()) throw new Error('Local publication in progress');
       const accepted = read('accepted');
-      const preferReady = !!accepted && releasePattern.test(accepted) && accepted === skipAcceptedKey;
+      const preferReady = accepted === skipAcceptedKey;
       const order = preferReady ? ['ready', 'accepted'] : ['accepted', 'ready'];
       if (requirePipe) order.push('previous');
       for (const name of order) {
         const pending = name === 'ready' ? candidate(preferReady ? skipAcceptedKey : undefined) : null;
         const key = name === 'ready' ? pending?.key : read(name);
-        if (!key || !releasePattern.test(key) || blocked(key) || (pending && accepted === key)) continue;
+        if (!key || blocked(key) || (pending && accepted === key)) continue;
         const entry = await resolve(key);
         if (!entry || (requirePipe && !supportsPipe(entry))) continue;
         if (pending ? !pending.valid() : busy() || read('accepted') !== accepted ||

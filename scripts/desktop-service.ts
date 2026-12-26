@@ -1,6 +1,7 @@
 import { desktopRequests } from '../src/adapters/desktop/desktop-requests.ts';
 import { controls, runHost } from './desktop-plugin-host.ts';
 import { desktopActivity } from './desktop-activity.ts';
+import { isMode } from './desktop-guardian.ts';
 import { recordFault } from './desktop-faults.ts';
 import type { DesktopPipe } from './desktop-pipe.ts';
 
@@ -31,27 +32,24 @@ export function serviceConnection(): DesktopPipe {
   };
 }
 
+// The guardian only needs the control intent or a failed release key. Never
+// send the status file, process arguments or any page contents on this path.
+export function serviceControls(root: string, run: string) {
+  return controls(root, run, mode => new Promise<void>((resolve, reject) => {
+    if (!process.connected) return reject(new Error('Guardian unavailable'));
+    const message = mode === 'stop' ? { stopped: true } : { mode };
+    process.send!(message, (error: Error | null) => error ? reject(error) : resolve());
+  }));
+}
+
 if (import.meta.main && process.send) {
-  const [, , root, version, run] = process.argv;
-  if (!root || !run || !/^[a-f0-9-]{36}$/.test(run)) throw new Error('Missing installation directory');
+  const [, , root, version, run, mode] = process.argv;
+  if (!root || !run || !/^[a-f0-9-]{36}$/.test(run) || !isMode(mode)) throw new Error('Missing service arguments');
   const pipe = serviceConnection();
   try {
-    const io = controls(root, run);
+    const io = serviceControls(root, run);
     await io.initialize();
-    let mode: 'active' | 'paused' | 'suspended' = process.argv[5] === 'suspended' ? 'suspended' : process.argv[5] === 'paused' ? 'paused' : 'active';
-    const record = io.record;
-    io.record = async state => {
-      const next = state.phase === 'paused' ? (state.update === 'suspended' ? 'suspended' : 'paused') : 'active';
-      if (mode !== next && process.connected) {
-        mode = next;
-        process.send!({ mode }, (error: Error | null) => { if (error) pipe.close(); });
-      }
-      await record(state);
-    };
     await runHost(pipe, io, root, undefined, 850, version, desktopActivity(pipe), mode);
-    if (!pipe.signal.aborted && process.connected) {
-      await new Promise<void>(resolve => process.send!({ stopped: true }, () => resolve()));
-    }
     process.exit(0);
   } catch {
     await recordFault(root, 'host', 'failed', 1);

@@ -141,10 +141,10 @@ test('exhausted accepted build stays idle, accepts a new repair and never auto-r
   await f.until(s => s.phase === 'connected');
   await writeFile(f.arm, '');
   const stopped = await f.until(s => s.phase === 'paused' && s.update === 'suspended');
-  assert.equal(stopped.recovery.attempts, 6);
+  assert.equal(stopped.recovery.attempts, 3);
   assert.equal(stopped.recovery.waitingForFix, true);
   await wait(200);
-  assert.equal((await f.until(s => s.phase === 'paused')).recovery.attempts, 6);
+  assert.equal((await f.until(s => s.phase === 'paused')).recovery.attempts, 3);
   const next = await f.publish('repair');
   const restored = await f.until(s => s.phase === 'connected' && s.release === next.slice(0, 10));
   assert.equal(restored.recovery.result, 'restored');

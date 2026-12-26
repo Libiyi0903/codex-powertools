@@ -72,7 +72,7 @@ do {
       if (!branch || await gate() !== 'active' || branch !== watchBranch(project)) throw new WatchInterrupted();
     }
     const hash = await builds.fingerprint(true);
-    if (watch && builds.rejectedSource(hash) && !builds.candidate()?.key.startsWith(hash + '-')) {
+    if (watch && builds.rejectedSource(hash) && !await builds.alreadyPublished(hash)) {
       previous = hash;
       failedInputs = '';
       await report('rejected');

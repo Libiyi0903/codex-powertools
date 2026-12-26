@@ -17,7 +17,7 @@ function Get-PowertoolsActivation([string]$Line,[string]$Executable) {
 
 function Get-PowertoolsRepairSnapshot {
     $status=Get-PowertoolsStatus
-    if ($status.assistantRunning -or $status.phase -in 'connected','starting','paused','legacy','detached') {
+    if ($status.assistantRunning -or $status.phase -in 'connected','starting','paused','protected','stopped','legacy','detached') {
         return @{ kind=$status.phase }
     }
     if (!$status.instances) { return @{ kind='absent' } }
@@ -234,6 +234,8 @@ function Invoke-PowertoolsRepairCommand {
         $message=@{
             connected='助手已有连接。等待会话或输入框就绪时无需重启。'
             starting='助手正在连接或等待响应，不重复重启。'
+            protected='插件服务异常，已保留原窗口。当前不重开客户端。'
+            stopped='插件已停止，原窗口保持打开。下次完整启动时可重新连接。'
             paused='插件已暂停。双击 scripts/launchers/Resume-DesktopPlugin.cmd 恢复，无需重启。'
             detached='原私有管道已断开。请在任务完成后从托盘完全退出，再用 scripts/launchers/Start-DesktopPlugin.cmd 打开。'
             legacy='已有旧版调试连接，已保留当前客户端。'

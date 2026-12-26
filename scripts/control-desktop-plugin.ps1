@@ -91,7 +91,7 @@ function Get-PowertoolsStatus([switch]$Report) {
         # Report the connected host's counters without enabling control of multiple instances.
         elseif ($Report -and $recent -and $data.phase -eq 'connected' -and $piped.Count -eq 1) {'partial'}
         elseif ($legacy -and $active) {'legacy'}
-        elseif ($active -and $data.phase -in 'protected','stopped' -and
+        elseif ($active -and $data.phase -cin 'protected','stopped' -and
             [Math]::Abs([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-[long]$data.heartbeat) -lt 45000) { $data.phase }
         elseif ($active) {'starting'}
         elseif ($private) {'detached'}
@@ -160,12 +160,12 @@ if ($Action -in 'Status','Check') {
         inactive='未运行'; failed='助手启动失败'; 'publish-required'='请先使用 scripts/launchers/Publish-LocalUpdate.cmd 发布兼容版本'
     }
     Write-Host ('Codex Powertools  ·  '+$labels[$status.phase])
+    if ($status.release) { Write-Host ("插件版本 "+$status.release) }
     if ($status.phase -eq 'paused' -and $status.update -eq 'suspended') {
         Write-Host '插件连续出错，已暂停。排查后可使用 Resume 恢复，当前客户端保持打开。'
     }
-    if ($status.release) { Write-Host ("插件版本 "+$status.release) }
-    if ($status.phase -ne 'paused' -and $status.recovery -eq 'retrying') { Write-Host '插件正在原连接上重试，客户端窗口保持打开。' }
-    if ($status.recovery -eq 'restored') { Write-Host '插件已在原连接上恢复。' }
+    elseif ($status.phase -eq 'starting' -and $status.recovery -eq 'retrying') { Write-Host '插件正在原连接上重试，客户端窗口保持打开。' }
+    if ($status.phase -in 'connected','partial' -and $status.recovery -eq 'restored') { Write-Host '插件已在原连接上恢复。' }
     if ($status.phase -in 'connected','partial') {
         if ($status.nativeLaunchName -eq $true) {
             Write-Host '已挂载客户端的启动名称与 Windows 通知一致。'

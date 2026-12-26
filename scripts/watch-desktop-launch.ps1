@@ -72,7 +72,7 @@ function Invoke-PowertoolsAutomaticRepair([long]$Birth,[long]$NotBefore,$StopSig
             if ($StopSignal.WaitOne(1800)) { return 'stopped' }
             $first=Get-PowertoolsRepairSnapshot
         }
-        if ($first.kind -in 'connected','starting','paused','legacy','detached') { return 'managed' }
+        if ($first.kind -in 'connected','starting','paused','protected','stopped','legacy','detached') { return 'managed' }
         if ($first.kind -eq 'arguments') { return 'arguments' }
         if ($first.kind -ne 'ordinary') { return 'unsafe' }
         if ($first.birth -ne $Birth -or !(Test-PowertoolsNewClient $first $NotBefore)) { return 'existing' }

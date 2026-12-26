@@ -4,7 +4,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { controls, runHost } from '../../scripts/desktop-plugin-host.ts';
-import { recoverLastRelease } from '../../scripts/desktop-plugin-runtime.ts';
+import { createAssistant, recoverLastRelease } from '../../scripts/desktop-plugin-runtime.ts';
 import type { DesktopPipe } from '../../scripts/desktop-pipe.ts';
 import { releases, WatchInterrupted } from '../../scripts/local-release-store.ts';
 import { readState, stateFile } from '../../scripts/installer/state.ts';
@@ -17,14 +17,18 @@ function worker(version: 'A' | 'B') {
   return `
     import { parentPort, workerData } from 'node:worker_threads';
     import { existsSync } from 'node:fs';
+    import { trace } from '../adapters/desktop/worker-pipe-client.ts';
     import { join } from 'node:path';
     const version = '${version}';
+    const mark = event => trace(workerData.home, version, event);
     parentPort.on('message', ({ id, op }) => {
       const broken = version === 'B' && existsSync(join(workerData.home, 'fault'));
       if (op === 'prepare') {
+        mark(broken ? 'prepare-failed' : 'prepare');
         parentPort.postMessage({ id, ok: !broken, supportsSettingsOnly: true });
       } else if (op === 'tick') {
-        if (broken) { process.exit(73); }
+        if (broken) { mark('crash'); process.exit(73); }
+        mark('tick');
         parentPort.postMessage({ id, ok: true, summary: { windows: 1, counts: { bound: 1 } } });
       } else if (op === 'pause') {
         parentPort.postMessage({ id, ok: true });
@@ -43,7 +47,12 @@ async function fixture(t: TestContext) {
   await mkdir(join(root, 'src/bootstrap'), { recursive: true });
   await mkdir(join(root, 'src/adapters/desktop'), { recursive: true });
   await writeFile(join(root, 'package.json'), '{"type":"module"}');
-  await writeFile(join(root, 'src/adapters/desktop/worker-pipe-client.ts'), 'export {};');
+  await writeFile(join(root, 'src/adapters/desktop/worker-pipe-client.ts'), `
+    import { appendFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    export const trace = (home, version, event) =>
+      appendFileSync(join(home, 'trace'), version + ':' + event + '\\n');
+  `);
   async function edit(version: 'A' | 'B' | 'C') {
     await writeFile(join(root, 'src/bootstrap/desktop-plugin-worker.ts'),
       version === 'C' ? worker('A') + '\n// fixed' : worker(version));
@@ -92,17 +101,21 @@ test('a late worker crash and failed re-prepare restore the previous verified re
   const timeout = setTimeout(() => controller.abort(), 10_000);
   try {
     await runHost(pipe, io, root, home, 10);
+  } catch (error) {
+    t.diagnostic((await readFile(join(home, 'trace'), 'utf8')).trim().replaceAll('\n', ' '));
+    throw error;
   } finally {
     clearTimeout(timeout);
   }
+  const trace = await readFile(join(home, 'trace'), 'utf8');
+  assert.match(trace, /B:crash\nB:prepare-failed\nB:prepare-failed\nA:prepare\nA:tick/);
   const log = await readFile(join(root, '.runtime/desktop-host/failures.jsonl'), 'utf8');
   const events = log.trim().split('\n').map(row => JSON.parse(row));
   assert.deepEqual(events.map(e => [e.stage, e.reason]), [
-    ['tick', 'exit'], ['prepare', 'rejected'], ['prepare', 'rejected'],
-    ['recovery', 'rollback'], ['recovery', 'restarted'],
+    ['tick', 'worker-exit'], ['prepare', 'worker-refused'], ['prepare', 'worker-refused'],
+    ['recovery', 'rollback'],
   ]);
   assert.equal(events[3].release, b.slice(0, 10));
-  assert.equal(events[4].release, a.slice(0, 10));
   assert.equal(pipe.signal.aborted, false);
   assert.equal((await store.initial(true)).request, a);
   assert.notEqual(await store.request(), b);
@@ -162,6 +175,49 @@ test('republishing the same content does not evict the last distinct working sna
   assert.equal(await recoverLastRelease(root, duplicate), true);
   assert.equal((await store.initial(true)).request, a);
   assert.equal(await store.request(), null);
+});
+
+test('later rejections cannot clear a crashed version’s quarantine or misdirect rollback', async t => {
+  const { root, store, publish, a } = await fixture(t);
+  await store.accept(a);
+  const b = await publish('B');
+  await store.accept(b);
+  const c = await publish('C');
+  assert.equal(await recoverLastRelease(root, b), true);
+  assert.equal(await store.request(), c);
+  await store.reject(c);
+  assert.equal(await readFile(join(root, '.runtime', 'rejected'), 'utf8'), c);
+  assert(await releases(root).skipAutomaticPublish(b.slice(0, 64)));
+  await assert.rejects(publish('B'), WatchInterrupted);
+  const manual = await publish('B', false);
+  await store.accept(manual);
+  assert.equal((await store.initial(true)).request, manual);
+  // Both snapshots are valid. Only A was ever confirmed as this release's predecessor.
+  await writeFile(join(root, '.runtime', 'previous'), c);
+  await writeFile(join(root, '.runtime', 'rejected'), '');
+  assert.equal(await recoverLastRelease(root, manual), false);
+  assert.equal((await store.initial(true)).request, manual);
+});
+
+test('losing a repair before selection cannot relaunch a failed worker, even under another watch ID', async t => {
+  const { root, home, store, publish, a } = await fixture(t);
+  await store.accept(a);
+  const duplicate = await publish('A');
+  assert.equal(await store.request(), duplicate);
+  assert.equal(await store.request(a), null);
+  const controller = new AbortController();
+  const pipe: DesktopPipe = {
+    signal: controller.signal, close: () => controller.abort(),
+    async rpc() { throw new Error('No desktop request expected'); },
+  };
+  try {
+    await assert.rejects(createAssistant({ pipe, home }, root, undefined, a).then(app => app.stop()), WatchInterrupted);
+    const retry = await publish('A', false);
+    assert.equal(await store.request(a), retry);
+    await assert.rejects(createAssistant({ pipe, home }, root, undefined, a, duplicate).then(app => app.stop()),
+      WatchInterrupted);
+    assert.equal((await store.initial(true, a)).request, retry);
+  } finally { pipe.close(); }
 });
 
 test('a newer request arriving inside the rollback rename survives and cancels recovery', async t => {

@@ -9,35 +9,36 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { desktopStateDir, project, releases, WatchInterrupted } from './local-release-store.ts';
+import { guardDesktop, type Mode } from './desktop-guardian.ts';
+import { recordFault } from './desktop-faults.ts';
 import { createAssistant, recoverLastRelease } from './desktop-plugin-runtime.ts';
-import { RestoreFailure } from './worker-supervisor.ts';
-import { WorkerFailure, recordFault, type FaultStage } from './desktop-faults.ts';
-import { guardDesktop } from './desktop-guardian.ts';
+import { RestoreFailure, WorkerFailure } from './worker-supervisor.ts';
 import { openDesktop, waitForDesktop } from './private-pipe-launcher.ts';
 import type { DesktopPipe } from './desktop-pipe.ts';
 import type { Summary } from '../src/backend/session/session-binding-controller.ts';
 
 type Phase = 'starting' | 'connected' | 'paused' | 'stopped' | 'client-closed' | 'failed' | 'protected' | 'publish-required';
 type Stage = 'desktop' | 'selection' | 'start' | 'handover' | 'poll' | 'maintenance';
-type Reason = WorkerFailure['detail'] | 'selection-changed' | 'restore-failed' | 'unavailable';
+type Reason = WorkerFailure['reason'] | 'selection-changed' | 'restore-failed' | 'unavailable';
 type Recovery = {
   waitingForFix?: boolean;
   first: Reason; reason: Reason; stage: Stage; attempts: number; release?: string;
   result: 'retrying' | 'restored'; time: number;
 };
-type State = { phase: Phase; release?: string; update?: string; summary?: Summary; recovery?: Recovery };
+type State = { phase: Phase; release?: string; update?: string; summary?: Summary; recovery?: Recovery | { stage: 'selection'; result: 'retrying'; attempts?: never } };
 type Control = 'pause' | 'resume' | 'stop';
 
 // The state file never contains a port, pipe handle, app arguments, directory,
 // quota, branch or conversation ID. The random instance ID rejects stale clicks.
-export function controls(root = project, run: string = randomUUID()) {
+export function controls(root = project, run: string = randomUUID(),
+    remember: (intent: Mode | 'stop') => Promise<void> = async () => {}) {
   const folder = desktopStateDir(root);
   const command = join(folder, 'command.json');
   const state = join(folder, 'state.json');
   let previous = '';
   let renewed = 0;
   return {
-    run, state, command, root,
+    run, state, command, root, remember,
     async initialize() { await mkdir(folder, { recursive: true }); },
     async saveRecovery(recovery: Recovery) {
       // One bounded record survives the next launch overwriting state.json.
@@ -58,7 +59,9 @@ export function controls(root = project, run: string = randomUUID()) {
       try {
         const item = JSON.parse(await readFile(command, 'utf8'));
         if (item?.run !== run || !['pause', 'resume', 'stop'].includes(item.action)) return;
-        await unlink(command);
+        // Preserve the user's decision before slow worker cleanup begins.
+        await remember(item.action === 'resume' ? 'active' : item.action === 'pause' ? 'paused' : 'stop');
+        await unlink(command).catch(() => {});
         return item.action;
       } catch { return; }
     },
@@ -67,13 +70,13 @@ export function controls(root = project, run: string = randomUUID()) {
 
 export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>, root = io.root,
     home?: string, tickMs = 850, clientVersion?: string, activity?: ActivityMonitor,
-    mode: 'active' | 'paused' | 'suspended' = 'active') {
+    mode: Mode = 'active') {
   let app: Awaited<ReturnType<typeof createAssistant>> | undefined;
   let update: string | undefined = mode === 'suspended' ? 'suspended' : undefined;
   let release: string | undefined;
-  // Worker retries are independent of the guardian's service restart budget.
-  const recentFailures: number[] = [];
-  let paused = mode !== 'active', watcherStarted = false, ready = false;
+  let paused = mode === 'paused' || mode === 'suspended', watcherStarted = false, ready = false;
+  let blockedSource = mode.startsWith('wait:') ? mode.slice(5) : undefined;
+  const recent: number[] = [];
   let recovery: Recovery | undefined;
   let lastSource: string | undefined, sourceFailures = 0, retryAt = 0;
   // A visible-pane task listener cannot attest to hidden threads. Only a
@@ -83,7 +86,8 @@ export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>
     // A sharing violation in the mailbox cannot retire a healthy worker.
     // A cold-start failure still needs a watcher to receive a repaired build.
     try {
-      await io.record({ ...state, recovery });
+      await io.record({ ...state, recovery: recovery ??
+        (blockedSource && state.phase === 'starting' ? { stage: 'selection', result: 'retrying' } : undefined) });
       if (updates && ready && !watcherStarted && !pipe.signal.aborted &&
           (state.phase === 'connected' || state.phase === 'starting') && !readState(root).managed) {
         watcherStarted = true;
@@ -104,31 +108,10 @@ export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>
       }
       if (action === 'resume') {
         paused = false;
+        blockedSource = lastSource = undefined;
+        sourceFailures = retryAt = 0;
+        recent.length = 0;
         update = undefined;
-        retryAt = sourceFailures = recentFailures.length = 0;
-        lastSource = undefined;
-        recovery = undefined;
-      }
-      // A user pause is absolute. After the automatic cutoff, poll only
-      // for a different validated release, never restart the same bytes.
-      let repair: string | undefined;
-      if (paused && update === 'suspended' && recovery?.waitingForFix && lastSource) {
-        try {
-          const state = readState(root);
-          if (state.active === 'source' && !state.managed && !state.pending && !state.previous &&
-              state.components.includes('desktop')) {
-            const builds = releases(root);
-            const candidate = builds.candidate(lastSource);
-            if (candidate && candidate.key !== lastSource && await builds.resolve(candidate.key) && candidate.valid()) {
-              repair = candidate.key;
-              paused = false;
-              update = undefined;
-              retryAt = 0;
-              recentFailures.length = 0;
-              delete recovery.waitingForFix;
-            }
-          }
-        } catch { /* Preserve suspension during a busy installer or an incomplete write. */ }
       }
       if (paused) {
         if (app) { await app.stop().catch(() => {}); app = undefined; }
@@ -155,8 +138,26 @@ export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>
               });
             }
             if (updates) await recover(root, io.run);
-            const skip = recovery?.result === 'retrying' && sourceFailures >= 3 ? lastSource : undefined;
-            app = await createAssistant({ pipe, home }, root, updates, skip, repair);
+            // A failed accepted build without a predecessor can still
+            // receive a fix. Keep the watcher and controls responsive, but
+            // do not keep booting the same failed revision in the meantime.
+            let repair: string | undefined;
+            if (blockedSource) {
+              const state = readState(root);
+              const builds = releases(root);
+              const next = builds.candidate(blockedSource);
+              if (state.active !== 'source' || state.managed || state.pending || state.previous ||
+                  !state.components.includes('desktop') || !next || next.key === blockedSource ||
+                  !await builds.resolve(next.key) || !next.valid()) {
+                await report(recovery?.waitingForFix
+                  ? { phase: 'paused', release, update: 'suspended' }
+                  : { phase: 'starting' });
+                await wait(tickMs, undefined, { signal: pipe.signal }).catch(() => {});
+                continue;
+              }
+              repair = next.key;
+            }
+            app = await createAssistant({ pipe, home }, root, updates, blockedSource, repair);
             stage = 'start';
             await app.start();
             release = app.release;
@@ -167,7 +168,7 @@ export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>
             update = result;
             if (result === 'updated') release = app.release;
             else if (result === 'kept' || result === 'rolled-back') {
-              await recordFault(root, 'update', result === 'kept' ? 'rejected' : 'rollback', 1, release);
+              await recordFault(root, 'handover', result === 'kept' ? 'rejected' : 'rollback', 1, release);
             }
           }
           stage = 'poll';
@@ -176,59 +177,65 @@ export async function runHost(pipe: DesktopPipe, io: ReturnType<typeof controls>
           updates?.synced(summary.windows,summary.settingsOnly,
             summary.counts.reconnecting || summary.split?.reconnecting,
             summary.counts.switching || summary.split?.switching);
-          if (recovery?.result === 'retrying' && summary.windows && !summary.counts.reconnecting &&
+          if ((blockedSource || recovery?.result === 'retrying') && summary.windows && !summary.counts.reconnecting &&
               !summary.counts.switching && !summary.split?.reconnecting && !summary.split?.switching &&
               (summary.settingsOnly === undefined || summary.settingsOnly === summary.windows)) {
-            recovery = { ...recovery, result: 'restored' };
-            await recordFault(root, 'recovery', 'restarted', recovery.attempts, release);
-            await io.saveRecovery(recovery).catch(() => {});
+            if (blockedSource) await io.remember('active');
+            blockedSource = undefined;
+            if (recovery) {
+              delete recovery.waitingForFix;
+              recovery = { ...recovery, result: 'restored' };
+              if (update !== 'rolled-back') await recordFault(root, 'recovery', 'restarted', recovery.attempts, release);
+              await io.saveRecovery(recovery).catch(() => {});
+            }
           }
           await report({ phase: 'connected', release, update, summary });
           void updates?.pulse();
         } catch (error) {
           updates?.paused();
           if (pipe.signal.aborted) break;
-          const fault = error instanceof WorkerFailure ? error : undefined;
-          const reason = fault ? fault.detail :
+          const reason = error instanceof WorkerFailure ? error.reason :
             error instanceof WatchInterrupted ? 'selection-changed' :
             error instanceof RestoreFailure ? 'restore-failed' : 'unavailable';
           // A build can pass the handover polls, then crash on every third
           // tick. Brief successful polls must not reset its retry budget.
-          const key = fault ? app?.sourceKey : undefined;
+          const key = error instanceof WorkerFailure ? app?.sourceKey : undefined;
           const repeated = key && key === lastSource && recovery && Date.now() - recovery.time < 60_000;
           sourceFailures = repeated ? sourceFailures + 1 : key ? 1 : 0;
           lastSource = key;
           const previous = repeated || recovery?.result === 'retrying' ? recovery : undefined;
           recovery = { stage, reason, first: previous?.first ?? reason, attempts: (previous?.attempts ?? 0) + 1,
             result: 'retrying', release: app?.release, time: Date.now() };
-          const logStage: FaultStage = stage === 'handover' ? 'update' :
-            stage === 'maintenance' ? 'status' : 'load';
-          await recordFault(root, fault?.operation ?? logStage, fault?.reason ?? 'failed', recovery.attempts, recovery.release);
           await report({ phase: 'starting' });
           await io.saveRecovery(recovery).catch(() => {});
+          await recordFault(root, error instanceof WorkerFailure ? error.operation : stage,
+            reason, recovery.attempts, recovery.release);
           await app?.stop().catch(() => {});
           app = undefined;
           if (pipe.signal.aborted) break;
           const now = Date.now();
-          while (recentFailures.length && now - recentFailures[0]! > 60_000) recentFailures.shift();
-          recentFailures.push(now);
-          // Only accepted local worker faults can move a version pointer. An
-          // installer transition, stale worker or bad snapshot vetoes recovery.
-          if (key && sourceFailures >= 3 && await recoverLastRelease(root, key)) {
-            await recordFault(root, 'recovery', 'rollback', sourceFailures, recovery.release);
-            update = 'rolled-back';
+          while (recent.length && now - recent[0]! > 60_000) recent.shift();
+          recent.push(now);
+          if (key && sourceFailures >= 3 && await recoverLastRelease(root, key).catch(() => false)) {
+            await recordFault(root, 'recovery', 'rollback', sourceFailures, key.slice(0, 10));
+            blockedSource = undefined;
             release = undefined;
-          } else if (recentFailures.length >= 6 || (!key && recovery.attempts >= 3)) {
-            // Do not spin on an unaccepted cold build or a persistently broken service.
+            update = 'rolled-back';
+          } else if (key && sourceFailures >= 3) {
+            // Preserve the failed build across service restarts. Never spend
+            // more of the retry budget on the same accepted bytes.
+            await io.remember(`wait:${key}`);
+            blockedSource = key;
+            recovery.waitingForFix = true;
+            await io.saveRecovery(recovery).catch(() => {});
+            await recordFault(root, 'recovery', 'suspended', sourceFailures, recovery.release);
+          } else if (recent.length >= 6 || (!key && error instanceof WorkerFailure && recovery.attempts >= 3)) {
+            await io.remember('suspended');
             paused = true;
             update = 'suspended';
-            if (key && sourceFailures >= 3) recovery.waitingForFix = true;
-            await recordFault(root, 'recovery', 'suspended', recentFailures.length, recovery.release);
-            await report({ phase: 'paused', release, update });
-          } else if (sourceFailures >= 3) {
-            // Give a verified replacement a chance to arrive even on the
-            // first accepted version, where rollback is not yet possible.
-            retryAt = now + Math.min(30000, tickMs * 2 ** Math.min(sourceFailures - 2, 10));
+            await recordFault(root, 'recovery', 'suspended', recent.length, recovery.release);
+          } else if (recovery.attempts >= 3) {
+            retryAt = Date.now() + Math.min(30000, tickMs * 2 ** Math.min(recovery.attempts - 2, 10));
           }
         }
       }

@@ -1,5 +1,4 @@
 import { Worker } from 'node:worker_threads';
-import { WorkerFailure, type Failure } from './desktop-faults.ts';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { Summary } from '../src/backend/session/session-binding-controller.ts';
 import { releaseChannel } from './desktop-pipe.ts';
@@ -16,9 +15,23 @@ type Runtime = {
 export type Connection = { port: number; expectedPath: string; home: string } |
   { pipe: DesktopPipe; home?: string };
 
+// Only host-owned codes cross the diagnostic boundary. Never persist an
+// exception, stack, message payload or a path from an untrusted worker.
+type Failure = 'worker-error' | 'worker-exit' | 'worker-timeout' | 'worker-disconnected' |
+  'worker-protocol' | 'worker-refused' | 'worker-unavailable';
+export class WorkerFailure extends Error {
+  readonly reason: Failure;
+  readonly operation: 'prepare' | 'tick' | 'pause';
+  constructor(reason: Failure, operation: WorkerFailure['operation']) {
+    super('Worker not ready');
+    this.reason = reason;
+    this.operation = operation;
+  }
+}
+
 export function workerRuntime(entry: URL, connection: Connection, updates?: UpdateCenter): Runtime & { alive(): boolean } {
-  // Module initialization and prepare may enumerate targets, but must not
-  // attach to a window or run UI checks in the user's active renderer.
+  // A new build can list targets to verify the connection. It cannot
+  // attach, run page code or start maintenance before prepare succeeds.
   let prepared = false;
   const channel = 'pipe' in connection ? releaseChannel(connection.pipe,
     method => prepared || method === 'Target.getTargets') : undefined;
@@ -47,8 +60,7 @@ export function workerRuntime(entry: URL, connection: Connection, updates?: Upda
     if (dead) return;
     if (!message || typeof message !== 'object') return died('worker-protocol');
     if (updates && typeof message.maintenance === 'string') {
-      if (!prepared) return;
-      void updates.act(message.maintenance);
+      if (prepared) void updates.act(message.maintenance);
       return;
     }
     if (message.disconnected) return died('worker-disconnected');
@@ -58,7 +70,7 @@ export function workerRuntime(entry: URL, connection: Connection, updates?: Upda
     }
   });
   async function request(op: 'prepare' | 'tick' | 'pause', mounted?: Set<string>) {
-    if (dead || pending) throw new WorkerFailure(op, failure ?? 'worker-unavailable');
+    if (dead || pending) throw new WorkerFailure(failure ?? 'worker-unavailable', op);
     return new Promise<Summary | undefined>((resolve, reject) => {
       const id = ++sequence;
       const timer = setTimeout(() => { died('worker-timeout'); }, 9000);
@@ -69,7 +81,7 @@ export function workerRuntime(entry: URL, connection: Connection, updates?: Upda
         // Capability alone is insufficient. A paused host must never accept
         // a worker still running the full desktop session (or vice versa).
         if (ok !== true || (settingsOnly !== undefined && settingsOnly !== (summary?.settingsOnly !== undefined))) {
-          reject(new WorkerFailure(op, failure ?? 'worker-refused'));
+          reject(new WorkerFailure(failure ?? 'worker-refused', op));
           return;
         }
         if (mounted && supportsSettingsOnly && Array.isArray(receipts) && receipts.length === summary?.windows &&
@@ -108,7 +120,7 @@ export function workerRuntime(entry: URL, connection: Connection, updates?: Upda
       const result = await request('tick', mounted);
       if (!result || !Number.isSafeInteger(result.windows) || result.windows < 0 ||
           !result.counts || typeof result.counts !== 'object' || Array.isArray(result.counts)) {
-        throw new WorkerFailure('tick', 'worker-protocol');
+        throw new WorkerFailure('worker-protocol', 'tick');
       }
       return result;
     },

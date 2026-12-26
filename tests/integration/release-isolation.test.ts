@@ -229,6 +229,26 @@ test('recovery refuses an inconsistent pair and accepts either matching legacy r
   assert.equal(await read('accepted'), old);
 });
 
+test('legacy receipt upgrade refuses a busy store, changed installation, or redirected previous key', async t => {
+  const { builds, read, runtime, accept } = await fixture(t);
+  const old = await accept('old'), failed = await accept('failed');
+  await fs.unlink(runtime('rollback-pair'));
+  await mkdir(runtime('release.lock'));
+  assert.equal(await builds.rollback(failed), false);
+  await fs.rmdir(runtime('release.lock'));
+  let checks = 0;
+  assert.equal(await builds.restorePrevious(failed, () => ++checks === 1), false);
+  await assert.rejects(read('rollback-pair'), { code: 'ENOENT' });
+  await writeFile(runtime('previous'), '../outside');
+  assert.equal(await builds.rollback(failed), false);
+  assert.equal(await read('accepted'), failed);
+  await assert.rejects(read('rollback-pair'), { code: 'ENOENT' });
+  await writeFile(runtime('previous'), old);
+  assert.equal(await builds.rollback(failed), true);
+  assert.equal(await read('accepted'), old);
+  assert.equal(await read('rollback-pair'), failed + '\n' + old);
+});
+
 test('a repaired worker quarantines its predecessor across a later rejection and watcher restart', async t => {
   const { root, builds, accept, publish, read } = await fixture(t);
   const bad = await accept('bad');
