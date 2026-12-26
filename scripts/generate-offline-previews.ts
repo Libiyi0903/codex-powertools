@@ -48,6 +48,7 @@ async function localExample() {
   const day = 86_400_000, hour = 3_600_000;
   const sample: LocalDataset = { responses: [], turns: [], partial: false };
   const astra = 'gpt-6.3-astra', luna = 'gpt-6-luna';
+  const projects = ['Aurora Web', 'Aurora Web', '移动工作台', 'Aurora Web', 'Data Studio'];
   for (let d = 0; d < 30; d++) {
     // Include a gap, one unpriced day, and records before today's midnight
     // still inside the rolling 24h window.
@@ -58,12 +59,15 @@ async function localExample() {
       const count = ((h * 7 + d * 5 + 15) % 15) + 2;
       for (let i = 0; i < count; i++) {
         sample.responses.push({
-          at: at - i * 2000, model, input: 12000 + count * 1500, cache: count * 900,
+          at: at - i * 2000, model, project: projects[(d + h) % projects.length],
+          input: 12000 + count * 1500, cache: count * 900,
           writes: 0, output: 200 + i * 25, compaction: i === 13, child: i % 5 === 1, guardian: i === 14,
         });
       }
       const failed = d === 1 && h === 3;
       sample.turns.push({ at, status: failed ? 'failed' : h === 9 && d % 2 ? 'interrupted' : 'completed',
+        deliveryGroup: 1, firstTokenMs: 680 + count * (model === luna ? 90 : 180),
+        deliveries: [{ tokens: 85 + count * 5, durationMs: 1180 + (d % 5) * 250 + (model === luna ? 0 : 700) }],
         model: failed ? null : model, durationMs: 6100 + count * 2100, error: failed ? '服务繁忙' : null });
     }
   }

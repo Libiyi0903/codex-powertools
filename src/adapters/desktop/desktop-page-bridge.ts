@@ -18,6 +18,7 @@ import { mountNavigation } from '../../frontend/shell/sidebar-navigation.ts';
 import { mountDashboard } from '../../frontend/shell/dashboard.ts';
 import { mountSettings } from '../../frontend/shell/settings.ts';
 import { mountOverview } from '../../frontend/overview/usage-overview.ts';
+import { createUsageBreakdown } from '../../frontend/overview/usage-breakdown.ts';
 import type { Reading, RenderResult, SettingsReceipt } from '../../contracts/desktop-bridge.ts';
 import type { RadarView } from '../../contracts/reset-radar.ts';
 import type { Rpc } from './desktop-requests.ts';
@@ -37,7 +38,7 @@ export function bridgeScript(leaseMs: number, bindingSalt?: string, publicRadar?
   const args = [leaseMs, mountMetrics, positionMetrics, metricsStyle, createQuotaUI, describeQuota,
     mountGit, gitStyle, overlapsNative, watchDesktopQuota, bindingSalt, mountNavigation, mountDashboard,
     dashboardStyle, publicRadar, mountOverview, watchDesktopTask, metricsTemplate, settingsOnly];
-  const helpers = [createDom, dashboardControls, segmentedControl, createRadarLinks, mountRadar, mountSettings]
+  const helpers = [createDom, dashboardControls, segmentedControl, createRadarLinks, mountRadar, mountSettings, createUsageBreakdown]
     .map(fn => fn.toString()).join('\n');
   return '(() => {\n' + helpers + '\nreturn (' + installBridge.toString() + ')(' + args.map(value =>
     typeof value === 'function' ? value.toString() : JSON.stringify(value) ?? 'undefined').join(',') + '); })();true';

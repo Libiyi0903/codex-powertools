@@ -8,7 +8,7 @@ export async function checkOverview({ page, url, panel, openOverview, radarTab, 
   const metrics = overview.locator('.metrics .metric .value');
   const cells = overview.locator('.usage-heat .day-cell');
   const dial = overview.locator('.cycle .dial svg');
-  const reload = overview.locator('.filters').getByRole('button',{name:'刷新工作空间用量'});
+  const reload = overview.locator('.cycle .signal').getByRole('button',{name:'刷新工作空间用量'});
   const scrollTop = () => panel.locator('.scroll').evaluate(n => { n.scrollTop = 0; });
   const resize = async viewport => {
     await page.setViewportSize(viewport);
@@ -41,15 +41,28 @@ export async function checkOverview({ page, url, panel, openOverview, radarTab, 
   await openOverview();
   await page.evaluate(() => pulse());
   assert.doesNotMatch(await overview.innerText(), /当前会话|example\.com|示例数据/);
-  assert.equal(await dial.getAttribute('aria-label'), '时间进度 29%'); // 2/7 elapsed, 74% quota remaining
   assert.equal(await period.inputValue(), 'cycle');
+  assert.equal(await overview.locator('.filters button').count(),0);
+  assert.ok(await reload.isVisible());
+  assert.equal(await overview.locator('.cycle .signal > span').innerText(),'工作空间用量');
+  assert.equal(await overview.getByRole('timer').getAttribute('aria-label'),'5天00时00分');
+  assert.equal(await dial.getAttribute('aria-label'), '时间进度 29%'); // 2/7 elapsed, 74% quota remaining
   assert.deepEqual(await metrics.allTextContents(), ['—','—','—']);
+  await period.selectOption('week');
+  assert.equal(await metrics.nth(1).innerText(),'20.31M');
+  assert.equal(await metrics.nth(1).getAttribute('title'),'20,308,498 Token');
+  assert.equal(await cells.count(),7);
+  assert.equal(await overview.getByRole('timer').getAttribute('aria-label'),'5天00时00分');
+  assert.match(await overview.locator('.range').innerText(), /2026-12-14.*2026-12-20.*含今天/);
   await period.selectOption('latest');
   assert.equal(await metrics.nth(1).getAttribute('title'),'20,308,498 Token');
   assert.equal(await cells.count(),7);
   assert.match(await overview.locator('.range').innerText(), /2026-12-14.*2026-12-20/);
   await scene('no-week');
-  assert.equal(await dial.getAttribute('aria-label'), '时间进度 —');
+  assert.equal(await overview.getByRole('timer').count(),0);
+  assert.ok(await dial.isVisible());
+  assert.equal(await dial.getAttribute('aria-label'),'时间进度 —');
+  assert.match(await overview.locator('.dial-time').innerText(),/距周限额重置.*重置时间待确认/s);
   assert.match(await overview.locator('.range').innerText(), /2026-12-14.*2026-12-20/);
   assert.equal(await metrics.nth(1).getAttribute('title'),'20,308,498 Token');
   await scene('scheduled');
@@ -73,6 +86,16 @@ export async function checkOverview({ page, url, panel, openOverview, radarTab, 
   assert.equal(await overview.locator('.usage-heat .day-cell.missing').count(),2);
   assert.match(await overview.locator('.metric .detail').nth(1).innerText(), /5.*小计.*Token/);
   await period.selectOption('latest');
+  await page.evaluate(() => {
+    const bridge = __codexPowertoolsBridge;
+    usageRevision++;
+    const view = demo(bridge.sample());
+    view.tracker.usage.days = [];
+    bridge.present(view);
+  });
+  assert.equal(await overview.locator('.range').innerText(),'暂无可核验的最新记录');
+  assert.equal(await cells.count(),0);
+  assert.deepEqual(await metrics.allTextContents(), ['—','—','—']);
   await scene('zero');
   await scene('scheduled');
   assert.equal(await cells.last().textContent(), '12/20');
@@ -124,27 +147,34 @@ export async function checkOverview({ page, url, panel, openOverview, radarTab, 
   assert.equal(await overview.locator('.day-readout').innerText(),'2026-12-17 · 0 Token');
   await period.selectOption('month');
   assert.equal(await cells.count(),30);
-  assert.match(await cells.last().getAttribute('title'), /2026-12-20/);
+  assert.match(await cells.last().getAttribute('aria-label'), /2026-12-20/);
+  assert.equal(await cells.last().getAttribute('title'), null);
   await idleReading();
   await scrollTop();
   await page.mouse.move(1,1);
   await fitHeight();
   await shot('overview-month');
   await period.selectOption('24h');
+  assert.equal(await dial.getAttribute('aria-label'),'时间进度 29%');
+  assert.equal(await overview.getByRole('timer').getAttribute('aria-label'),'5天00时00分');
+  assert.match(await overview.locator('.cycle .stamp').innerText(),/更新/);
   assert.deepEqual(await metrics.allTextContents(), ['—','—','—']);
   assert.equal(await cells.count(),0);
   await period.selectOption('today');
+  assert.equal(await overview.getByRole('timer').getAttribute('aria-label'),'5天00时00分');
   assert.equal(await cells.count(),1);
   assert.equal(await metrics.nth(1).getAttribute('title'),'1,688,832 Token');
   await period.selectOption('week');
   await scene('zero');
   assert.match(await metrics.nth(1).textContent(), /^0/);
-  assert.equal(await overview.locator('.day-cell[title$="· 0 Token"]').count(),7);
+  assert.equal(await overview.locator('.day-cell[aria-label$="· 0 Token"]').count(),7);
+  assert.doesNotMatch(await overview.locator('.daily-caption').innerText(), /工作空间|斜纹/);
   await scene('gaps');
   assert.equal(await metrics.nth(1).textContent(),'—');
   assert.match(await overview.locator('.metric .detail').nth(1).innerText(), /5.*小计.*Token/);
   assert.equal(await overview.locator('.usage-heat .day-cell.missing').count(),2);
-  assert.equal(await overview.locator('.day-cell[title*="不完整"]').count(),2);
+  assert.equal(await overview.locator('.day-cell[aria-label*="不完整"]').count(),2);
+  assert.match(await overview.locator('.daily-caption').innerText(),/斜纹表示缺数/);
   await scrollTop();
   await page.mouse.move(1,1);
   await shot('overview-gaps');
@@ -155,7 +185,9 @@ export async function checkOverview({ page, url, panel, openOverview, radarTab, 
   await scene('identity');
   assert.equal(await cells.count(),0);
   assert.equal(await metrics.nth(1).getAttribute('title'),null);
+  assert.equal(await period.inputValue(),'cycle');
   await scene('scheduled');
+  await period.selectOption('week');
   assert.equal(await metrics.nth(1).getAttribute('title'),'20,308,498 Token');
   await page.evaluate(() => {
     const bridge = __codexPowertoolsBridge;
@@ -199,6 +231,8 @@ export async function checkOverview({ page, url, panel, openOverview, radarTab, 
   assert.equal(await cells.count(),0);
   assert.equal(await metrics.nth(1).getAttribute('title'),null);
   assert.equal(await metrics.nth(1).textContent(),'—');
+  assert.equal(await overview.getByRole('timer').count(),0);
+  assert.equal(await dial.getAttribute('aria-label'),'时间进度 —');
   await page.keyboard.press('Escape');
   await frame();
   // Manual mode has no worker. The restored footer needs a fresh sample.

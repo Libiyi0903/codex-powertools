@@ -10,6 +10,7 @@ import { checkNavigation } from './navigation-check.mjs';
 import { checkRadarLinks } from './radar-links-check.mjs';
 import { checkOverview } from './overview-check.mjs';
 import { checkLocalOverview } from './local-overview-check.mjs';
+import { checkDashboardStyle } from './text-contrast.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = (() => {
@@ -40,7 +41,7 @@ async function run() {
   page.on('pageerror', error => { console.error(error); errors.push(error.message); });
   page.on('request', request => { if (!request.url().startsWith('file:')) errors.push(request.url()); });
   await mkdir(output, { recursive: true });
-  const shot = name => page.screenshot({ path: join(output, name + '.png') });
+  const shot = name => page.screenshot({ path: join(output, name + '.png'), animations:'disabled' });
   const entry = page.locator(nav), panel = page.locator(host);
   const radarTab = panel.getByRole('tab', { name: '重置雷达' });
   const openOverview = async () => {
@@ -533,6 +534,21 @@ async function run() {
   await page.mouse.move(1,1);
   await shot('chat');
   await openOverview();
+  await page.emulateMedia({ reducedMotion:'reduce' });
+  await frame();
+  await checkDashboardStyle(page,panel);
+  await page.click('#theme');
+  await frame();
+  await checkDashboardStyle(page,panel);
+  const activeTab = await panel.locator('.tabs [aria-selected=true]').boundingBox();
+  await page.mouse.move(activeTab.x+activeTab.width/2,activeTab.y+activeTab.height/2);
+  await page.mouse.down();
+  try {
+    assert.equal(await panel.locator('.tabs[data-dragging]').count(),1);
+    await checkDashboardStyle(page,panel);
+    await page.keyboard.press('Escape');
+  } finally { await page.mouse.up(); }
+  await page.click('#theme');
   await radarTab.click();
   await page.mouse.move(1,1);
   await contains('.radar .hero','已安排重置');
