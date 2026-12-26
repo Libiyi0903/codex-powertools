@@ -458,7 +458,7 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
       return [getComputedStyle(chip.querySelector('span')).color,
         getComputedStyle(chip.querySelector('circle')).stroke, getComputedStyle(chip.querySelector('line')).stroke];
     })()`);
-    assert.deepEqual(await speedColors(), Array(3).fill('rgb(80, 147, 53)'));
+    assert.deepEqual(await speedColors(), Array(3).fill('rgb(56, 120, 37)'));
     assert.equal(await evaluate('fixture.inline() && fixture.nativeIntact()'), true);
     const gaps = await evaluate(`(() => {
       const row = [fixture.rail.children[1], ...fixture.ui('.bar').children].map(el => el.getBoundingClientRect());
@@ -1066,17 +1066,22 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     const stats = await evaluate('Array.from(' + panel + '.querySelectorAll(".row"), row => row.textContent)') as string[];
     for (const expected of [
       '完成轮次 / 本地步数16 / 35', '记录模型gpt-6', '累计 Token1.16M', '响应数 / 工具调用16 / 2',
-      '平均速度≈43.0 tok/s', '峰值速度≈48.0 tok/s', '最近速度≈48.0 tok/s', '累计缓存命中率83.3%',
+      '平均速度≈42.6 tok/s', '滚动峰值≈48.0 tok/s', '最近速度≈48.0 tok/s', '累计缓存命中率83.3%',
+      '用户消息16', '回复16', '命令执行2', '上下文压缩1', '最近一轮用时—',
+      '本模型有效正文 Token2,728', '本模型有效片段16', '本模型有效片段用时64,000 ms',
       '回复片段用时1 分 4 秒', '命令用时3.50 秒', '平均首 Token 延迟681 ms',
       'API 参考费用—', '流式状态—', '模型总用时—',
     ]) assert.ok(stats.includes(expected), expected);
     const sessionTotal = ui('.session-total');
     assert.equal(await evaluate(sessionTotal + '.title'), '1,159,294 Token');
+    assert.equal(await evaluate(ui('.session-panel .main > .row') + '.title'),
+      '用户消息 16 · 回复 16 · 命令执行 2 · 上下文压缩 1');
     const sessionText = String(await evaluate(panel + '.innerText'));
     assert.match(sessionText, /近 14 段/);
-    assert.match(sessionText, /均值 ≈44\.0 tok\/s/);
+    assert.match(sessionText, /均值 ≈43\.9 tok\/s/);
     const chart = ui('.chart');
-    assert.equal(await evaluate(chart + '.querySelectorAll("circle").length'), 28);
+    assert.equal(await evaluate(chart + '.querySelectorAll("circle[data-idx]").length'), 28);
+    assert.equal(await evaluate(chart + '.querySelectorAll("circle[data-sample]").length'), 14);
     const chartKey = (key: string) => evaluate(chart +
       '.dispatchEvent(new KeyboardEvent("keydown",{key:' + JSON.stringify(key) + ',bubbles:true}))');
     const checkPoint = async (position: number, ...values: string[]) => {
@@ -1084,9 +1089,11 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
       const text = String(await evaluate(ui('.chart-value') + '.textContent'));
       for (const value of values) assert.ok(text.includes(value), value);
     };
-    await checkPoint(14, '≈48.0 tok/s', '88%', '输出 192', '本轮首 Token 831 ms');
+    await checkPoint(14, '本段 ≈48.0 tok/s', '滚动 ≈48.0 tok/s', '88%', '输出 192', '用时 4.00 秒', '本轮首 Token 831 ms');
     await chartKey('ArrowLeft');
     await checkPoint(13, '≈45.0 tok/s', '91%', '输出 180', '本轮首 Token 811 ms');
+    await chartKey('ArrowLeft');
+    await checkPoint(12, '本段 ≈51.0 tok/s', '滚动 ≈44.0 tok/s', '缓存 86%', '输出 204');
     await chartKey('Home');
     await checkPoint(1, '≈34.0 tok/s', '86%', '输出 136', '本轮首 Token 571 ms');
     await chartKey('End');
@@ -1096,6 +1103,8 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     await assistant.tick();
     const explanation = String(await evaluate(ui('details[open]') + '.innerText'));
     assert.match(explanation, /统计口径/);
+    assert.match(explanation, /累计未缓存输入/);
+    assert.equal(await evaluate(ui('.session-uncached') + '.title'), '192,086 Token');
     const detailTokens = () => evaluate('Array.from(' + panel +
       '.querySelectorAll(".session-input, .session-output, .session-cached"), el => [el.textContent, el.getAttribute("title")])');
     assert.deepEqual(await detailTokens(), [
@@ -1410,7 +1419,8 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await evaluate(session + '.textContent'), '50.0 tok/s');
     assert.equal(await evaluate(session + '.title.includes("单段估算")'), false);
     await clickFixture(session);
-    assert.match(String(await evaluate(panel + '.textContent')), /平均速度≈50\.0 tok\/s峰值速度≈50\.0 tok\/s最近速度≈50\.0 tok\/s/);
+    assert.match(String(await evaluate(panel + '.textContent')), /平均速度≈50\.0 tok\/s滚动峰值≈50\.0 tok\/s最近速度≈50\.0 tok\/s/);
+    assert.match(String(await evaluate(panel + '.textContent')), /本轮已用时进行中/);
     assert.equal(await evaluate(ui('.tag') + '.textContent'), '回复片段 · 速度估算');
     assert.doesNotMatch(String(await evaluate(panel + '.textContent')), /单段估算|等待同一模型|满 2 段/);
     assert.equal(await fitsComposer('.session-panel'), true);
@@ -1425,9 +1435,10 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     assert.equal(await evaluate(session + '.title.includes("单段估算")'), false);
     assert.equal(await fitsComposer('.session-panel'), true);
     assert.equal(await evaluate(chart + '.getAttribute("aria-valuemax")'), '2');
-    await checkPoint(2, '≈45.0 tok/s', '输出 90', '缓存 —', '本轮首 Token —');
+    assert.match(String(await evaluate(panel + '.textContent')), /平均速度≈46\.7 tok\/s滚动峰值≈45\.0 tok\/s/);
+    await checkPoint(2, '本段 ≈45.0 tok/s', '滚动 ≈45.0 tok/s', '用时 2.00 秒', '输出 90', '缓存 —', '本轮首 Token —');
     await chartKey('Home');
-    await checkPoint(1, '速度 —', '输出 50', '缓存 —', '本轮首 Token —');
+    await checkPoint(1, '本段 ≈50.0 tok/s', '滚动 —', '输出 50', '缓存 —', '本轮首 Token —');
     assert.equal(await evaluate(sessionTotal + '.textContent'), '—');
     assert.equal(await evaluate(sessionTotal + '.hasAttribute("title")'), false);
     assert.deepEqual(await detailTokens(), [['—', null], ['—', null], ['—', null]]);
@@ -1486,6 +1497,41 @@ export function createQuotaSource(home: string, _isolated: boolean, bindingSalt?
     await change(threadB);
     assert.equal((await assistant.tick()).counts.bound, 1);
     assert.equal(await visibleMetrics(), 'context,session,quota');
+    assert.equal(await draftOkay(), true);
+    results.push(stage);
+
+    stage = 'session-snapshot-sync';
+    const laterTurn = '019cf000-0000-7000-8000-000000000079';
+    const used = { input_tokens: 1000, cached_input_tokens: 750, output_tokens: 50, total_tokens: 1050 };
+    const appendSession = async (...rows: unknown[]) => {
+      await appendFile(bravo.file, rows.map(row => JSON.stringify(row) + '\n').join(''));
+      await assistant!.tick();
+    };
+    await appendSession(
+      { type: 'event_msg', payload: { type: 'task_complete', turn_id: localTurn, time_to_first_token_ms: 3314 } },
+      { timestamp: new Date(Date.now() - 5000).toISOString(), type: 'event_msg', payload: { type: 'task_started', turn_id: laterTurn } },
+      { type: 'event_msg', payload: { type: 'item_completed', item: { type: 'AgentMessage', id: 'burst' },
+        started_at_ms: 5000, completed_at_ms: 5010, content_token_count: 50 } },
+      { type: 'token_usage_record', payload: { response_id: 'test-pending', turn_id: laterTurn, usage: used } },
+    );
+    await clickFixture(session);
+    const sessionBody = async () => String(await evaluate(panel + '.textContent'));
+    assert.match(await sessionBody(), /本轮已用时≈/);
+    assert.match(await sessionBody(), /速度使用对数刻度/);
+    assert.match(await sessionBody(), /累计 Token 和缓存命中率待同步/);
+    assert.doesNotMatch(await sessionBody(), /test-pending|burst/);
+    await checkPoint(3, '本段 ≈5000.0 tok/s', '滚动 ≈45.0 tok/s', '用时 10 ms', '缓存 75%');
+    await appendSession(
+      { type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: used, last_token_usage: used } } },
+      { type: 'event_msg', payload: { type: 'task_complete', turn_id: laterTurn, duration_ms: 8055, time_to_first_token_ms: 3315 } },
+    );
+    assert.doesNotMatch(await sessionBody(), /待同步|本轮已用时/);
+    assert.match(await sessionBody(), /累计缓存命中率75%/);
+    assert.match(await sessionBody(), /最近一轮用时8\.06 秒/);
+    // The exact 3314.5 ms mean rounds directly to 3.31 s, never via 3315 ms.
+    assert.match(await sessionBody(), /平均首 Token 延迟3\.31 秒/);
+    assert.equal(await fitsComposer('.session-panel'), true);
+    await clickFixture(session);
     assert.equal(await draftOkay(), true);
     results.push(stage);
 

@@ -8,10 +8,12 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { bridgeScript } from '../../src/adapters/desktop/desktop-page-bridge.ts';
+import { MetricAccumulator } from '../../src/backend/metrics/metrics-model.ts';
 import { resolveThread } from '../../src/adapters/local-session/thread-index.ts';
 import { Companion } from '../../src/backend/session/session-binding-controller.ts';
 import { fixture } from '../fixtures/composer-fixture.ts';
 import { exampleRows, makeSession, tempdir, threadA } from '../fixtures/metrics-fixtures.ts';
+import { checkContrast } from './text-contrast.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = (() => {
@@ -24,6 +26,93 @@ const executablePath = process.env.CHROME_PATH || [
   join(process.env.LOCALAPPDATA ?? '', 'Google/Chrome/Application/chrome.exe'),
   join(process.env.LOCALAPPDATA ?? '', 'Google/Chrome/Bin/chrome.exe'),
 ].find(path => existsSync(path));
+
+test('footer keeps compact readings, accessible names and native controls at every density', async t => {
+  const browser = await chromium.launch({ executablePath, headless: true, chromiumSandbox: true,
+    args: ['--disable-background-networking', '--no-first-run'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true, viewport: { width: 1250, height: 700 } });
+  page.setDefaultTimeout(3000);
+  await page.setContent('<!doctype html><body></body>');
+  assert.ok(await page.evaluate(fixture, threadA));
+  await page.evaluate(() => {
+    const attach = Element.prototype.attachShadow;
+    Element.prototype.attachShadow = function () { return attach.call(this, { mode: 'open' }); };
+  });
+  await page.evaluate(bridgeScript(30000));
+  const { revision, threadId } = await page.evaluate(() => __codexPowertoolsBridge.sample());
+  const model = new MetricAccumulator(threadA);
+  for (const row of exampleRows()) model.add(row);
+  const metrics = model.snapshot();
+  const limits = (minutes, remaining) => ({ minutes, remaining, resetsAt: null });
+  const frame = { revision, threadId, label: 'Alpha', metrics,
+    quota: { state: 'ready', checkedAt: Date.now(), windows: [limits(300, 88), limits(10080, 74)] } };
+  const present = (data = frame) => page.evaluate(value => __codexPowertoolsBridge.present(value), data);
+  const labels = () => page.locator('.bar .chip').evaluateAll(nodes => nodes.map(e => e.innerText.replace(/\s/g, '')));
+  const context = page.locator('[data-metric=context]'), speed = page.locator('[data-metric=session]');
+  const quota = page.locator('[data-metric=quota]');
+  await present({ ...frame, quota: { ...frame.quota, windows: [limits(10080, 82)] } });
+  assert.deepEqual(await labels(), ['54%', '48.0tok/s', '82%']);
+  assert.ok((await quota.getAttribute('title')).includes('每周额度剩余 82%'));
+  for (const [width, expected] of [
+    [540, ['54%', '48.0tok/s', '88%/74%']],
+    [366, ['54%', '48.0tok/s', '88%/74%']],
+    [260, ['', '', '']],
+  ]) {
+    await page.evaluate(w => { fixture.root.style.width = w + 'px'; }, width);
+    assert.equal((await present()).visible, true);
+    assert.deepEqual(await labels(), expected);
+    assert.ok(await page.evaluate(() => fixture.inline() && fixture.nativeIntact() && fixture.editor.textContent === 'test draft'));
+    for (const [chip, text] of [[context, '上下文已用 54%'], [speed, '最近有效速度 ≈48.0 tok/s'],
+      [quota, '5 小时额度剩余 88% · 每周额度剩余 74%']]) {
+      assert.ok((await chip.getAttribute('title')).includes(text));
+      assert.ok((await chip.getAttribute('aria-label')).includes(text));
+    }
+  }
+  await quota.click();
+  assert.ok(await page.locator('.quota-panel').isVisible());
+  await page.evaluate(() => { fixture.root.style.width = '176px'; });
+  assert.equal((await present()).visible, false);
+  assert.ok(await page.evaluate(() => fixture.host().style.visibility === 'hidden' && fixture.ui('.panel').hidden));
+  await page.evaluate(() => { fixture.root.style.width = '540px'; fixture.model.style.width = '270px'; });
+  assert.equal((await present()).visible, true);
+  assert.deepEqual(await labels(), ['', '', '']);
+  await page.evaluate(() => { fixture.model.style.width = '36px'; });
+  await page.waitForFunction(() => fixture.inline() && !fixture.host().hasAttribute('data-dense'));
+
+  const contrast = () => checkContrast(page.locator('.bar .chip span'));
+  for (const background of ['white', '#262729']) {
+    await page.evaluate(color => { fixture.root.style.backgroundColor = color; }, background);
+    assert.equal((await present()).visible, true);
+    const ratios = [await contrast()];
+    for (const chip of [context, speed, quota]) {
+      await chip.hover();
+      ratios.push(await contrast());
+      await chip.click();
+      await page.mouse.move(0, 0);
+      ratios.push(await contrast(), await checkContrast(page.locator('.panel :is(h2,.tag,.field,.number,.ctx-amount,' +
+        '.ctx-foot,.spark,.quota-refresh,.quota-percent,.quota-reset,.muted)')));
+    }
+    const missing = { ...frame, metrics: { ...metrics, speed: null, used: metrics.window },
+      quota: { ...frame.quota, windows: [limits(15, 0), limits(1440, 9)] } };
+    assert.equal((await present(missing)).visible, true);
+    assert.deepEqual(await labels(), ['100%', '—', '15分0%/1天9%']);
+    assert.equal(await speed.getAttribute('data-tone'), 'neutral');
+    assert.equal(await speed.locator('line').isVisible(), false);
+    assert.deepEqual(await page.locator('.quota-chip-label').evaluateAll(els => els.map(e => getComputedStyle(e).color)),
+      await page.locator('.quota-percent').evaluateAll(els => els.map(e => getComputedStyle(e).color)));
+    ratios.push(await contrast(), await checkContrast(page.locator('.quota-percent')));
+    await present({ ...frame, quota: { state: 'network' } });
+    assert.equal(await quota.innerText(), '额度 —');
+    assert.equal(await quota.locator('.quota-rings').evaluate(e => getComputedStyle(e).color),
+      await page.locator('.quota-notice .quota-rings').evaluate(e => getComputedStyle(e).color));
+    ratios.push(await contrast());
+    t.diagnostic(background + ' minimum footer contrast ' + Math.min(...ratios).toFixed(2));
+    await page.keyboard.press('Escape');
+  }
+  assert.ok(await page.evaluate(() => fixture.inline() && fixture.nativeIntact() && fixture.editor.textContent === 'test draft'));
+  await page.evaluate(() => __codexPowertoolsBridge.dispose());
+});
 
 test('local → Dot → local neither mounts a draft on Dot nor loses the verified input', async t => {
   const home=await tempdir(t);

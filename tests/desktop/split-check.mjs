@@ -67,7 +67,7 @@ try {
       git: { seq: 0, scope: label, waiting: false, directory: 'C:/' + label, folder: label, choices: [] } };
   }
   const values = () => page.evaluate(() => [fixture, side].map(f => [
-    f.inline() && f.nativeIntact(), f.ui('[data-metric=context] span').textContent,
+    f.inline() && f.nativeIntact(), f.ui('.context-value').textContent,
     f.ui('[data-metric=session] span').textContent, f.ui('.quota-left')?.textContent,
     f.git('[data-git=folder]')?.textContent, f.editor.textContent,
   ]));

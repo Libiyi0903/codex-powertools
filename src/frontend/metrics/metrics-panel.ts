@@ -42,7 +42,8 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
   const speedValue = (n: number) => n < 0.1 ? '<0.1' : n.toFixed(1);
   const rate = (n?: number | null) => n == null ? '—' : '≈' + speedValue(n);
   const tps = (n: number | null) => n === null ? '—' : rate(n) + ' tok/s';
-  const ms = (n: number | null) => n === null ? '—' : n < 1000 ? n + ' ms' : (n / 1000).toFixed(2) + ' 秒';
+  const ms = (n: number | null) => n === null ? '—' : n < 1000 ? Math.round(n) + ' ms' :
+    (Math.round(n / 10) / 100).toFixed(2) + ' 秒';
   function duration(n: number | null) {
     if (n === null || n < 60000) return ms(n);
     const seconds = Math.round(n / 1000);
@@ -70,7 +71,7 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
   const panel = fragment.querySelector<HTMLDivElement>('.panel')!;
   const context = bar.querySelector<HTMLButtonElement>('[data-metric="context"]')!;
   const speed = bar.querySelector<HTMLButtonElement>('[data-metric="speed"]')!;
-  const contextText = context.querySelector('span')!;
+  const contextText = context.querySelector('.context-value')!;
   const speedText = speed.querySelector('span')!;
   context.prepend(ring);
   speed.prepend(gauge);
@@ -107,14 +108,19 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
     const caption = html('span');
     const block = box('spark', box('spark-line', caption, html('span', '', '均值 ' + tps(average))));
     if (!points.length) return box('empty', '暂无有效计时片段');
-    const speeds = points.flatMap(p => p.speed === null ? [] : [p.speed]);
+    const raw = points.map(p => p.output * 1000 / p.durationMs);
+    const speeds = [...raw, ...points.flatMap(p => p.speed === null ? [] : [p.speed])];
     if (average !== null) speeds.push(average);
-    const top = speeds.length ? Math.max(...speeds) * 1.08 : 1;
-    const base = speeds.length ? Math.min(...speeds) * .72 : 0;
+    // A buffered fragment can arrive in milliseconds. Show its actual value
+    // without flattening the rest of the chart or clipping the point.
+    const top = Math.max(...speeds) * 1.08, base = Math.min(...speeds) * .72;
+    const logarithmic = top / base > 12;
+    if (logarithmic) block.append(box('scale-note', '速度使用对数刻度'));
     const area = box('chart');
     const plot = svg('svg', { viewBox: '0 0 256 60', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
     const x = (i: number) => points.length === 1 ? 128 : 5 + i * 246 / (points.length - 1);
-    const speedY = (v: number) => 55 - 50 * (v - base) / (top - base);
+    const speedY = (v: number) => 55 - 50 * (logarithmic ?
+      Math.log(v / base) / Math.log(top / base) : (v - base) / (top - base));
     const gradient = svg('linearGradient', { id: 'speed-fill', x2: 0, y2: 1 });
     for (const offset of [0, 1]) gradient.append(svg('stop', {
       offset, 'stop-color': 'var(--speed-line)', 'stop-opacity': offset ? 0 : .19,
@@ -150,9 +156,15 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
       plot.append(svg('path', { d: data, stroke: color, 'stroke-width': key === 'speed' ? 2 : 1.6,
         'stroke-linecap': 'round', fill: 'none', 'vector-effect': 'non-scaling-stroke' }));
     }
-    plot.append(...marks);
+    // Hollow markers keep the rolling curve visible at equal readings.
+    const dots = raw.map((v, i) => svg('circle', { cx: x(i), cy: speedY(v), fill: 'none',
+      stroke: 'var(--sample-dot)', 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke',
+      'data-sample': i }));
+    plot.append(...marks, ...dots);
     const speedLabel = html('span'), hitLabel = html('span'), count = html('span'), latency = html('span');
+    const sampleLabel = html('span'), elapsed = html('span');
     const output = box('chart-value',
+      box('spark-line legend', box('pair', dot('sample-dot', 7, 7, 3.5), sampleLabel), elapsed),
       box('spark-line legend', box('pair', dot('speed-line', 10, 3, 1.5), speedLabel),
         box('pair', dot('cache-line', 10, 3, 1.5), hitLabel)),
       box('spark-line spark-foot', count, latency));
@@ -170,14 +182,19 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
       guide.setAttribute('x2', String(x(i)));
       guide.setAttribute('visibility', i === points.length - 1 ? 'hidden' : 'visible');
       marks.forEach(p => p.setAttribute('r', Number(p.dataset.idx) === i ? '3.2' : p.hasAttribute('data-isolated') ? '2' : '0'));
+      dots.forEach((dot, index) => dot.setAttribute('r', index === i ? '4.7' : '2.4'));
       const p = points[i]!;
-      caption.textContent = i === points.length - 1 ? '近 ' + points.length + ' 段' : '第 ' + (i + 1) + ' 段';
-      speedLabel.textContent = '速度 ' + tps(p.speed);
+      caption.textContent = i === points.length - 1 ? '近 ' + points.length + ' 段' : '第 ' + (i + 1) + ' / ' + points.length + ' 段';
+      sampleLabel.textContent = '本段 ' + tps(raw[i]!);
+      elapsed.textContent = '用时 ' + ms(p.durationMs);
+      elapsed.title = fmt(p.durationMs) + ' ms';
+      speedLabel.textContent = '滚动 ' + tps(p.speed);
       hitLabel.textContent = '缓存 ' + pct(p.cache);
       count.textContent = '输出 ' + fmt(p.output);
       latency.textContent = '本轮首 Token ' + ms(p.turnFirstTokenMs);
       area.setAttribute('aria-valuenow', String(i + 1));
-      area.setAttribute('aria-valuetext', [speedLabel, hitLabel, count, latency].map(el => el.textContent).join('，'));
+      area.setAttribute('aria-valuetext', [sampleLabel, elapsed, speedLabel, hitLabel, count, latency]
+        .map(el => el.textContent).join('，'));
     }
     area.addEventListener('pointermove', event => {
       const b = plot.getBoundingClientRect();
@@ -265,31 +282,79 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
       html('span', '', '已压缩 ' + fmt(m.compactions) + ' 次')), how);
   }
 
+  let turnTimer: number | undefined;
+  function stopTurnClock() {
+    if (turnTimer !== undefined) window.clearInterval(turnTimer);
+    turnTimer = undefined;
+  }
+  function turnTime(m: Metrics) {
+    if (!m.turnRunning) return row('最近一轮用时', duration(m.turnDurationMs ?? null));
+    const value = html('b', 'number', '进行中');
+    const start = m.turnStartedAtMs;
+    if (start != null && Number.isSafeInteger(start) && start > 0 && start <= Date.now()) {
+      const tick = () => {
+        const elapsed = Date.now() - start;
+        value.textContent = elapsed < 0 ? '进行中' : elapsed < 1000 ? '<1 秒' : '≈' +
+          (elapsed < 60000 ? Math.floor(elapsed / 1000) + ' 秒' : duration(elapsed));
+      };
+      tick();
+      turnTimer = window.setInterval(tick, 1000);
+    }
+    return box('row', field('本轮已用时'), value);
+  }
+
+  const stepLabels = {
+    UserMessage: '用户消息', AgentMessage: '回复', Reasoning: '推理', CommandExecution: '命令执行',
+    SubAgentActivity: '子智能体', Extension: '扩展', McpToolCall: 'MCP 工具', FileChange: '文件变更',
+    ContextCompaction: '上下文压缩', ImageView: '查看图片', Other: '其他',
+  };
   function showSession(m: Metrics) {
-    const how = details('轮次只计已完成任务。本地步数按已完成条目的类型和 ID 去重，含用户消息、回复、工具和压缩等。响应数按用量记录中的响应 ID 去重。工具调用按函数和自定义工具的调用 ID 去重。');
+    const how = details('轮次只计已完成任务。本地步数按已完成条目的类型和 ID 去重。响应数按用量记录中的响应 ID 去重。工具调用按函数和自定义工具的调用 ID 去重。');
+    const totals = row('完成轮次 / 本地步数', fmt(m.turns) + ' / ' + fmt(m.steps));
+    const steps = box('step-counts');
+    const breakdown: string[] = [];
+    for (const [key, label] of Object.entries(stepLabels)) {
+      const count = m.stepCounts?.[key];
+      if (!count) continue;
+      steps.append(row(label, fmt(count)));
+      breakdown.push(label + ' ' + fmt(count));
+    }
+    if (breakdown.length) {
+      totals.title = breakdown.join(' · ');
+      how.append(steps);
+    }
+    const { input, cached } = m.total ?? {};
+    const uncached = input != null && cached != null ? input - cached : null;
     how.append(row('模型来源', m.modelSource === 'usage' ? '用量记录' : m.modelSource === 'context' ? '轮次配置' : '—'),
       tokenPair('累计输入 / 输出', ['session-input', m.total?.input], ['session-output', m.total?.output]),
-      box('row', field('累计缓存输入'), tokenAmount('b', 'number session-cached', m.total?.cached)),
-      box('note', '首段按正文 Token 数除以客户端记录的片段时长估速，两者都须为正。第 2 段起按速度从低到高排列，累计时长首次达到一半时取该段速度，即时间加权中位数。首段参与加权，单段估值不单独计入后续峰值或曲线。'),
-      box('note', '平均速度取本会话该模型全部片段的加权中位数，最近速度取近 5 段，峰值速度取历次最近速度的最高值。蓝线显示每段结束时的最近速度，图中均值和虚线取所示近 14 段的加权中位数。'),
-      box('note', '绿线范围为 0–100%。缓存命中率为缓存输入占总输入的比例。图中按同轮随后的用量记录配对，多个片段可能共用一条记录。缺值处断线。'),
+      box('row', field('累计缓存输入'), tokenAmount('b', 'number session-cached', cached)),
+      box('row', field('累计未缓存输入'), tokenAmount('b', 'number session-uncached', uncached)),
+      box('note', '累计缓存命中率为累计缓存输入占累计输入的比例。悬停缩写数字可查看原值。绿线按同轮后续用量记录配对，范围为 0–100%。多个片段可能共用一条记录，缺值处断线。'),
+      row('本模型有效片段', fmt(m.speedSamples)),
+      row('本模型有效正文 Token', fmt(m.speedTokens)),
+      row('本模型有效片段用时', m.speedDurationMs == null ? '—' : fmt(m.speedDurationMs) + ' ms'),
+      box('note', '平均速度为本会话该模型的有效正文 Token 总数除以对应片段总秒数，含本轮已结束的片段。正文量和时长都须为正。虚线和图中均值按相同算法取最近最多 14 段。'),
+      box('note', '紫点表示单段速度，短时集中写入可能使估值偏高。蓝线表示最近速度，取截至该段的最近 5 段，按速度从低到高累加时长，取首次达到总时长一半时的速度。'),
+      box('note', '滚动峰值取这些时间加权中位数的最大值。只有一段时暂用本段速度，从第二段起计算滚动值，首段仍参与加权。'),
       row('最近完成轮首字等待', m.firstTextMs == null ? '—' : '≈' + ms(m.firstTextMs)),
       row('最近完成轮首 Token', ms(m.firstTokenMs)),
       box('note', '首字等待从用户消息记录到首段回复开始。首 Token 延迟取已完成轮次的客户端记录，按有值的 ' +
         fmt(m.firstTokenSamples) + ' 轮求平均。图中显示片段所属轮次的延迟。命令用时只合并有起止时间的命令执行区间，并行部分只计一次。'),
       row('模型总用时', '—'), row('流式状态', '—'), row('API 参考费用', '—'),
-      box('note', '记录模型未核实实际路由。回复片段用时只累计有效片段时长。缺少可靠依据时显示 —，费用未知不代表免费。'));
-    main.append(row('完成轮次 / 本地步数', fmt(m.turns) + ' / ' + fmt(m.steps)),
-      row('记录模型', m.model ?? '—'),
+      box('note', '进行中的用时从本轮开始估算，结束后取客户端记录。回复片段用时累计本会话各模型的有效片段时长。记录模型未核实实际路由。缺少可靠依据时显示 —，费用未知不代表免费。'));
+    main.append(totals, row('记录模型', m.model ?? '—'),
       box('row', field('累计 Token'), tokenAmount('b', 'number session-total', m.total?.total)),
-      row('平均速度', tps(m.mean)), row('峰值速度', tps(m.peak)), row('最近速度', tps(m.speed)),
-      chart(m.trend, m.recentMean), row('累计缓存命中率', pct(ratio(m.total))),
-      box('session-times', row('响应数 / 工具调用', fmt(m.responses) + ' / ' + fmt(m.toolCalls)), row('回复片段用时', duration(m.replyMs)),
-        row('命令用时', duration(m.commandMs)), row('平均首 Token 延迟', ms(m.meanFirstTokenMs))), how);
+      row('平均速度', tps(m.mean)), row('滚动峰值', tps(m.peak)), row('最近速度', tps(m.speed)),
+      chart(m.trend, m.recentMean), row('累计缓存命中率', pct(ratio(m.total))));
+    if (m.usagePending) main.append(box('usage-pending', '响应已记录，累计 Token 和缓存命中率待同步。'));
+    main.append(box('session-times', row('响应数 / 工具调用', fmt(m.responses) + ' / ' + fmt(m.toolCalls)),
+      turnTime(m), row('回复片段用时', duration(m.replyMs)), row('命令用时', duration(m.commandMs)),
+      row('平均首 Token 延迟', ms(m.meanFirstTokenMs))), how);
   }
 
   function render() {
     if (!active) return;
+    stopTurnClock();
     const scroll = panel.scrollTop;
     const focus = shadow.activeElement;
     const restore = focus?.matches('.chart') ? '.chart' : focus?.matches('summary') ? 'summary' : '';
@@ -341,6 +406,7 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
   }
   function hide() {
     if (!active) return;
+    stopTurnClock();
     active.setAttribute('aria-expanded', 'false');
     active = null;
     quota.detach();
@@ -423,6 +489,7 @@ export function mountMetrics(host: HTMLElement, css: string, createQuota: typeof
     // independently, and close its details if the reading disappears.
     context.hidden = p === null;
     speed.hidden = !m?.trend.length;
+    speed.dataset.tone = m?.speed == null ? 'neutral' : 'speed';
     if (active?.hidden) hide();
     if (!m) return;
     if (p !== null) {
