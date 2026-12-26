@@ -43,6 +43,15 @@ test('beta versions follow the latest stable patch, not the lexicographically la
   assert.equal(nextBeta('0.5.0', ['0.5.10', '0.5.2', '0.5.13-beta.48', 'bad'], '49'), '0.5.11-beta.49');
 });
 
+test('an explicit release bump keeps its exact target until that version is stable', () => {
+  const tags = ['0.5.2', '0.5.1', '0.5.3-beta.7'];
+  assert.equal(nextBeta('0.6.0', tags, '8'), '0.6.0-beta.8');
+  assert.equal(nextBeta('0.6.0', [...tags, '0.6.0-beta.8'], '9'), '0.6.0-beta.9');
+  assert.equal(nextBeta('0.6.0', [...tags, '0.6.0'], '10'), '0.6.1-beta.10');
+  assert.throws(() => nextBeta('0.6.0-beta.8', tags, '9'), /Invalid stable version/);
+  assert.throws(() => nextBeta('0.6.0', tags, '0'), /Invalid beta/);
+});
+
 test('workflow separates regression and publishing and pins the tested commit', async () => {
   const workflow = await readFile(new URL('../../.github/workflows/windows-release.yml', import.meta.url), 'utf8');
   assert.match(workflow, /push:\s+branches: \[dev\]\s+workflow_dispatch:/);

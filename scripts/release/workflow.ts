@@ -70,19 +70,18 @@ async function allReleases(api: Github) {
   }
 }
 
-function mostRecent(tags: string[], base: string) {
-  check(isVersion(base) && !base.includes('-'), 'Invalid stable version');
-  for (const version of tags) {
-    if (isVersion(version) && !version.includes('-') && compareVersions(version, base) > 0) base = version;
-  }
-  return base;
+function latestStable(tags: string[]) {
+  return tags.filter(version => isVersion(version) && !version.includes('-')).sort(compareVersions).at(-1);
 }
 
 // Every unique dev push gets a monotonic suffix. Retrying a commit reuses its original tag.
 export function nextBeta(pkg: string, tags: string[], run: string) {
-  const current = mostRecent(tags, pkg);
-  const [major, minor, patch] = current.split('.');
-  const result = major + '.' + minor + '.' + (Number(patch) + 1) + '-beta.' + run;
+  check(isVersion(pkg) && !pkg.includes('-'), 'Invalid stable version');
+  const latest = latestStable(tags);
+  // An explicit version bump selects the next release. Otherwise keep the automatic patch sequence.
+  const [major, minor, patch] = (latest ?? pkg).split('.');
+  const target = latest && compareVersions(pkg, latest) > 0 ? pkg : [major, minor, Number(patch) + 1].join('.');
+  const result = target + '-beta.' + run;
   check(isVersion(result), 'Invalid beta version or workflow run number');
   return result;
 }
@@ -178,7 +177,8 @@ export async function publish(api: Github, ctx: Context, tested: Ticket, zip: Bu
     }
   }
   if (!beta) {
-    check(mostRecent(stableTags, version) === version, 'Cannot publish an older stable version');
+    const latest = latestStable(stableTags);
+    check(!latest || compareVersions(version, latest) >= 0, 'Cannot publish an older stable version');
     const current = await ref(api, 'heads/main');
     check(current === ctx.sha || current === commit, 'main changed during approval');
     await ancestor(api, current, commit);
