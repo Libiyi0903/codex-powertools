@@ -22,7 +22,7 @@ export function compatibilityFor(bytes: Buffer, digest: string): Manifest['compa
 
 const rootFiles = new Set(['LICENSE', 'package.json', 'codex-pt.cmd', 'install.ps1']);
 const runtime = new Set(['adapters', 'backend', 'bootstrap', 'contracts', 'frontend']);
-const exclude = new Set(['diagnostics', 'release', 'generate-offline-previews.ts']);
+const exclude = new Set(['diagnostics', 'release', 'generate-offline-previews.ts', 'ubuntu-feed.ts', 'ubuntu-watch.ts']);
 
 function ship(path: string) {
   if (rootFiles.has(path)) return true;
@@ -31,6 +31,9 @@ function ship(path: string) {
   const [tree, section] = path.split('/');
   if (tree === 'src' && runtime.has(section!))
     return path.endsWith('.ts') || (section === 'frontend' && /\.(css|html)$/.test(path));
+  // The shared CLI imports linux-paths.ts on Windows. Only omit platform-specific entry points.
+  if (path.startsWith('scripts/launchers/linux-') || path === 'scripts/installer/linux-cli.ts' ||
+      path === 'scripts/cli/linux-desktop.ts') return false;
   return (tree === 'scripts' && !exclude.has(section!) && /\.(ts|ps1|cmd|cs|mjs)$/.test(path)) ||
     path === 'scripts/legacy-desktop.json';
 }
