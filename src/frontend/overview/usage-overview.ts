@@ -51,9 +51,7 @@ export function mountOverview(root: HTMLElement, controls: ReturnType<typeof das
   const requests = metric('模型请求次数', 'requests', '未提供逐次请求记录');
   const tokens = metric('累计 Token', 'layers', '');
   const fees = metric('费用', 'receipt', '未提供实际账单');
-  const turnSummary = box('row turn-summary');
-  turnSummary.hidden = true;
-  const metrics = box('metrics', requests.card, tokens.card, fees.card, turnSummary);
+  const metrics = box('metrics', requests.card, tokens.card, fees.card);
   const heatBody = box('heat-body');
   const measures = segmentedControl('热力图指标', { Token:'Token', 请求:'请求', 费用:'费用' }, name => {
     measure = name;
@@ -364,7 +362,6 @@ export function mountOverview(root: HTMLElement, controls: ReturnType<typeof das
 
   function localBoard(view: LocalView, s?: LocalSummary) {
     fees.title.textContent = '标准 API 参考费用';
-    requests.note.textContent = '按本机响应记录去重';
     if (view.state !== 'ready' || !s) {
       const message = view.state !== 'ready' ? localMessages[view.state] : period.select.value === 'cycle' ?
         '暂无有效周限额窗口，请切换时间范围。' : '暂无可核验的统计窗口。';
@@ -383,9 +380,8 @@ export function mountOverview(root: HTMLElement, controls: ReturnType<typeof das
       (known ? '含子线程 ' + format(s.children) + ' · 压缩 ' + format(s.compactions) + '，两者可能重叠。' : '') +
       (known || s.guardians ? '另计自动审核 ' + format(s.guardians) + ' 次。' : '') +
       '一轮可包含多次响应。本机记录未提供重试错误次数。';
-    requests.note.title = requests.value.title;
-    turnSummary.replaceChildren(el('strong', '', '轮次结果'), ...turnCounts(s, uncertain));
-    turnSummary.hidden = false;
+    requests.note.title = '轮次按结束时间统计，一轮可包含多次模型请求。';
+    requests.note.append(box('turn-summary', el('strong', '', '轮次结果'), box('', ...turnCounts(s, uncertain))));
     if (known) {
       tokens.value.textContent = compact(s.tokens);
       tokens.value.title = format(s.tokens) + ' Token';
@@ -467,8 +463,6 @@ export function mountOverview(root: HTMLElement, controls: ReturnType<typeof das
         m.note.removeAttribute('title');
       }
       cycleNotice.replaceChildren();
-      turnSummary.hidden = true;
-      turnSummary.replaceChildren();
       scope.replaceChildren();
       scope.hidden = true;
       const showErrors = health.querySelector<HTMLDetailsElement>('.turn-errors')?.open;

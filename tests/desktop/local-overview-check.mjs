@@ -48,7 +48,7 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
   const errors = overview.locator('details.turn-errors');
   const values = overview.locator('.metrics .metric .value');
   const requestsCard = overview.locator('.metrics .metric').first();
-  const turnSummary = overview.locator('.metrics .turn-summary');
+  const turnSummary = requestsCard.locator('.value + .detail .turn-summary');
   async function checkReset(known) {
     assert.ok(await cycle.locator('.dialbox').isVisible());
     const label = await cycle.locator('.dial-time').innerText();
@@ -199,15 +199,17 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
   assert.equal(await values.nth(1).getAttribute('title'),'17,901,500 Token');
   const cards = await overview.locator('.metrics').innerText();
   const requestText = await requestsCard.innerText();
-  assert.match(requestText,/模型请求次数\s*621\s*按本机响应记录去重/);
-  assert.doesNotMatch(requestText,/已记录响应|重试错误|轮次|成功|失败|中断/);
+  assert.match(requestText,/模型请求次数\s*621\s*轮次结果/);
+  assert.doesNotMatch(requestText,/已记录响应|重试错误|去重|成功/);
+  assert.equal(await overview.locator('.metrics .turn-summary').count(),1);
   assert.match(await turnSummary.innerText(),/轮次结果\s*完成 69\s*失败 1\s*中断 2/);
   assert.equal(requestText.match(/621/g)?.length,1);
   assert.deepEqual(await overview.locator('.metric').evaluateAll(cards =>
     ['h2','.value','.spark'].map(selector =>
       new Set(cards.map(card=>card.querySelector(selector).getBoundingClientRect().top)).size)),[1,1,1]);
   assert.match(await overview.locator('.turn-counts').innerText(),/完成 69\s*失败 1\s*中断 2/);
-  assert.match(await values.first().getAttribute('title'),/子线程 142.*压缩 14.*自动审核 11.*未提供重试错误次数/);
+  assert.match(await values.first().getAttribute('title'),/按有用量记录的响应 ID 去重.*子线程 142.*压缩 14.*自动审核 11.*未提供重试错误次数/);
+  assert.match(await requestsCard.locator('.detail').getAttribute('title'),/轮次按结束时间统计/);
   assert.match(cards,/17\.7M 输入 \/ 200K 输出\s*缓存命中 34\.7% \(6\.15M\)/);
   assert.equal(await overview.locator('.metric .detail').nth(1).getAttribute('title'),
     '输入 17,701,500，其中缓存读取 6,149,700。输出 200,000。');
@@ -699,7 +701,8 @@ export async function checkLocalOverview({ page, url, panel, openOverview, radar
     bridge.present(stale);
   });
   assert.deepEqual(await values.allTextContents(),['—','—','—'],'revoked member has no visible local totals');
-  assert.doesNotMatch(await turnSummary.textContent(),/\d/);
+  assert.equal(await turnSummary.count(),0);
+  assert.doesNotMatch(await requestsCard.textContent(),/\d/);
   await checkReset(false);
   assert.equal(await period.inputValue(),'cycle','generation changes also forget period preferences');
   assert.equal(await breakdown.textContent(),'');

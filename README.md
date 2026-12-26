@@ -147,7 +147,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath $zip
 
 点击侧栏「更多」下方的 **Powertools**，默认查看「本轮周限额内用量」。顶部显示数据更新时间、距周限额重置的时间和统计起止时间。切换统计范围时，周限额倒计时保持可见，重置时间无法核实时显示「—」。最近 24 小时从数据更新时间往前推算，近 7 日和近 30 日按本地日历统计，均含今天。参考费用按[标准 API 费率](https://developers.openai.com/api/docs/pricing)估算，实际扣费以账单为准。
 
-桌面概览汇总当前成员在本机的桌面、CLI 和来源未知的记录。**模型请求次数**按有用量记录的响应 ID 去重，以千分位显示完整次数。一轮对话可包含多次响应，**轮次结果**按结束时间单独统计完成、失败和中断。Token 用量从 1,000 起用 K、M、B 缩写，悬停可查看完整数值。
+桌面概览汇总当前成员在本机的桌面、CLI 和来源未知的记录。**模型请求次数**按有用量记录的响应 ID 去重，以千分位显示完整次数。下方的**轮次结果**按轮次结束时间统计完成、失败和中断。一轮对话可以包含多次模型请求。Token 用量从 1,000 起用 K、M、B 缩写，悬停可查看完整数值。
 
 点击概览顶部更新时间右侧的圆形按钮即可刷新，已选周期保持不变。重置雷达的同步按钮在「上次同步」旁，只更新公共预告和历史记录，仍遵守数据源的缓存周期。查看个人额度和重置卡请点「核验账号」，查询插件新版本请在设置页点「检查更新」。
 
@@ -159,7 +159,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath $zip
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/usage-overview-dark.png">
-  <img src="src/resource/readme/usage-overview.png" alt="用量概览示例，本轮周限额内记录了 306 次请求、8.97M Token 和 34.92 美元参考费用，下方是轮次结果、用量热力图和模型健康时间线">
+  <img src="src/resource/readme/usage-overview.png" alt="用量概览示例，306 次请求下方显示完成 32 轮、失败 1 轮、中断 1 轮，右侧显示 8.97M Token 和 34.92 美元参考费用">
 </picture>
 
 ### 4、重置雷达
