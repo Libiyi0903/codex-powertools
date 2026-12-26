@@ -3,7 +3,7 @@ import type { DotIssue } from '../../backend/maintenance/dot-issues.ts';
 // Serialized into a single renderer. Never return this local proof to CDP.
 // Never resolve a missing family: doing so can join a room or create a DM.
 // Only the first pass of a sample may refresh existing, active read queries.
-export function dotProof(scope:unknown, refresh?:Promise<unknown>[]): {
+export function dotProof(scope:unknown, refresh?:Promise<unknown>[], verified?:WeakMap<object,number>, confirm=false): {
   state?:'idle'|'busy'|'unknown'; issue?:DotIssue; stamp:unknown[];
   background?:{threads:string[];busy:boolean};
 } {
@@ -30,7 +30,7 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[]): {
   const id=(value:unknown):value is string=>typeof value==='string' && value.length>0 && value.length<=512;
   const counter=(value:unknown):value is number=>typeof value==='number' && Number.isSafeInteger(value) && value>=0;
   const isOneOf=(value:unknown,...choices:string[])=>typeof value==='string' && choices.includes(value);
-  let busy=false;
+  let busy=false,topicBusy=false;
   try {
     const app=scope as {token:object;familyBindings:Bindings;
       signalBindings?:Map<{scope:object;cache:string},{last:unknown;revision:number}>;
@@ -41,8 +41,11 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[]): {
     const composer=document.querySelector(selector);
     const cache=app.queryClient?.getQueryCache();
     // In the activity panel the native input may have been unmounted.
-    const activity=cache?.findAll({queryKey:['dot-activity']}).filter(q=>q.isActive())??[];
-    if (!composer && !activity.length) return {stamp};
+    const cached=cache?.findAll({queryKey:['dot-activity']})??[];
+    const activity=cached.filter(q=>q.isActive());
+    const unmounted=!composer && !activity.length;
+    const indexes=unmounted?cache?.findAll({queryKey:['cloud-aeon-attached-threads']}).filter(q=>q.isActive())??[]:[];
+    if(unmounted && !cached.length && !indexes.length)return {stamp};
     const nodes=Array.from(document.querySelectorAll(selector));
     check(cache && (!composer || nodes.length) && !document.hidden && window.navigator?.onLine!==false);
     const opened=new Set(nodes.map(node=>node.getAttribute('data-dot-composer')));
@@ -53,13 +56,16 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[]): {
     const inactive='[data-app-shell-active-page="false"]';
     const ordinary=!activity.length && nodes.length>0 && nodes.every(node=>
       node.matches('[data-codex-composer-root]') && node.closest(inactive) && !node.getClientRects().length)
-      ? Array.from(document.querySelectorAll('[data-codex-composer-root][data-composer-placement="thread"]:not([data-dot-composer])'))
+      ? Array.from(document.querySelectorAll('[data-codex-composer-root][data-composer-placement]:not([data-dot-composer])'))
         .find(node=>!node.closest(inactive) && node.closest('[data-app-shell-focus-area="main"]') &&
-          node.querySelector(':scope > [data-above-composer-portal][data-above-composer-conversation-id]') &&
+          (node.getAttribute('data-composer-placement')==='home' ||
+            node.getAttribute('data-composer-placement')==='thread' &&
+            node.querySelector(':scope > [data-above-composer-portal][data-above-composer-conversation-id]')) &&
           node.getClientRects().length && node.checkVisibility({checkVisibilityCSS:true}))
       : undefined;
-    if(ordinary)stamp.push(ordinary);
+    if(ordinary)stamp.push(ordinary,ordinary.getAttribute('data-composer-placement'));
     const backgroundThreads=new Set<string>();
+    let backgroundOnly=false;
     const bindings=app.familyBindings;
     stamp.push(cache);
     const now=Date.now();
@@ -68,13 +74,14 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[]): {
       check(matches.length<=1);
       return matches[0];
     }
-    function current(q:Query|undefined,ttl?:number) {
+    function current(q:Query|undefined,ttl?:number,compareRows=false) {
       check(q);
       const s=q.state;
       check(s.status==='success' && s.isInvalidated===false && s.fetchStatus==='idle' &&
         counter(s.dataUpdatedAt) && s.dataUpdatedAt>0 && s.dataUpdatedAt<=now &&
         (!ttl || now-s.dataUpdatedAt<=ttl) && counter(s.dataUpdateCount));
-      stamp.push(q,s.dataUpdateCount,s.dataUpdatedAt);
+      if(compareRows)stamp.push(q);
+      else stamp.push(q,s.dataUpdateCount,s.dataUpdatedAt);
       return s.data;
     }
     issue='account';
@@ -82,9 +89,15 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[]): {
     check(login && login.getObserversCount()>0);
     const {accountId,userId,authenticatedUserId,hasChatGptToken}=record(current(login));
     check(id(accountId) && id(userId) && id(authenticatedUserId) && hasChatGptToken===true);
-    for (const {queryKey:key} of activity) {
+    for (const {queryKey:key} of [...activity,...indexes]) {
       check(key[1]===accountId && key[2]===userId && id(key[3]));
       opened.add(key[3]);
+    }
+    if(unmounted && !opened.size){
+      for(const {queryKey:key} of cached){
+        if(key[1]===accountId && key[2]===userId && id(key[3]))opened.add(key[3]);
+      }
+      if(!opened.size)return {stamp:[]};
     }
     stamp.push(accountId,userId,authenticatedUserId);
     const members=(key:string,kind?:string)=>{
@@ -102,6 +115,26 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[]): {
       stamp.push(entry,entry.value.revision);
       return record(entry.value.last);
     }
+    const subscriptions=(dot:string)=>members(dot,'readable-family').filter(m=>{
+      const v=m.value.last as RecordValue|undefined;
+      return typeof v?.refresh==='function' && typeof v?.cancel==='function';
+    });
+    // Only unfiltered owner lists or the two work filters can attest to
+    // coverage. Search, previews, viewer and hide-scheduled queries cannot.
+    function coverage(key:unknown[]){
+      const tail=key.slice(5);
+      const filters=tail.filter(Array.isArray);
+      if(tail.some(x=>!Array.isArray(x) && x!=='status' && x!=='owner') ||
+          filters.length>1 || filters.some(f=>f.some(x=>!['needs_attention','in_progress','completed'].includes(x))))return;
+      const selected=filters[0];
+      return {progress:!selected?.length || selected.includes('in_progress'),
+        attention:!selected?.length || selected.includes('needs_attention')};
+    }
+    // Poll at ten seconds. Allow five more seconds for the enclosing sample
+    // to finish its checks. A handover always forces a new read.
+    const pollMs=10000;
+    const verifiedHome=(q:Query)=>verified?.get(q)===q.state.dataUpdateCount &&
+      now-q.state.dataUpdatedAt<=pollMs+5000;
     // A full profile query has already exhausted the cursor. The short
     // first-page query is sufficient only with an explicit end of listing.
     issue='profiles';
@@ -111,27 +144,45 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[]): {
     // A visible panel can stay mounted past the native stale time without
     // refetching. Keep the age limits. Never fetch conversations, search
     // results, unobserved queries, or another account's keys.
-    if(refresh && (ordinary || activity.some(q=>q.queryKey[4]==='topics'))){
+    if(refresh){
       const reads=new Set<Query>();
-      function expired(q:Query|undefined,limit=ttl){
+      const home=new Set<Query>();
+      function schedule(q:Query|undefined,limit=ttl){
         if(!q?.isActive()||!q.fetch)return;
         const s=q.state;
         if(s.status==='success' && s.isInvalidated===false && s.fetchStatus==='idle' &&
-          counter(s.dataUpdatedAt) && s.dataUpdatedAt>0 && now-s.dataUpdatedAt>limit)reads.add(q);
+          counter(s.dataUpdatedAt) && s.dataUpdatedAt>0 && s.dataUpdatedAt<=now &&
+          (home.has(q) || now-s.dataUpdatedAt>limit))reads.add(q);
       }
-      if(all)expired(all);
-      else expired(first,60000);
-      if(ordinary)for(const dot of opened)expired(exact('cloud-aeon-attached-threads',accountId,userId,dot));
+      if(all)schedule(all);
+      else schedule(first,60000);
+      for(const dot of opened)schedule(exact('cloud-aeon-attached-threads',accountId,userId,dot));
       for(const q of activity){
         const k=q.queryKey;
-        if(k[4]==='topics')expired(q);
+        if(k[4]==='topics' && id(k[3])){
+          const covers=coverage(k);
+          if(covers && (covers.progress || covers.attention) && !subscriptions(k[3]).length){
+            // A preload has no push subscription. Demand a successful native
+            // read in this observer before accepting even a recent empty page.
+            if(confirm || !verifiedHome(q) || now-q.state.dataUpdatedAt>=pollMs){
+              verified?.delete(q);
+              home.add(q);
+              schedule(q);
+            }
+          }else if(covers)schedule(q);
+        }
         if(k.length===8 && k[4]==='items' && k[6]==='automation' && id(k[5]) && id(k[7])){
-          expired(q);
-          expired(exact('cloud-aeon-attached-threads',accountId,userId,k[3]));
+          schedule(q);
         }
       }
       check(reads.size<=12);
-      for(const q of reads)refresh.push(q.fetch!());
+      for(const q of reads){
+        const before=q.state.dataUpdateCount;
+        refresh.push(q.fetch!().then(()=>{
+          if(home.has(q) && q.state.dataUpdateCount===before+1 && q.state.dataUpdatedAt>=now)
+            verified?.set(q,q.state.dataUpdateCount);
+        }));
+      }
     }
     const profiles=all?current(all,ttl):(()=>{
       const page=record(current(first,60000));
@@ -245,26 +296,66 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[]): {
       if(row.status==='in_progress' && betweenRuns(row,dot,root))return false;
       if (row.is_shimmering===true || row.optimistic===true ||
           isOneOf(row.status,'needs_attention','failed','blocked','in_progress','active')) {
-        busy=true;
+        topicBusy=busy=true;
         return true;
       }
       check(isOneOf(row.status,'complete','inactive'));
       return false;
     }
-    function topics(dot:string,root:string) {
-      let progress=false,attention=false,freshWork=false;
+    // A retained room can outlive its activity panel. Keep its live checks,
+    // and independently verify the attached index and every cloud thread.
+    function background(dot:string,root:string,live:Set<string>,complete:boolean){
+      issue='child';
+      const index=exact('cloud-aeon-attached-threads',accountId,userId,dot);
+      check(index?.isActive());
+      const linked=current(index,ttl);
+      check(Array.isArray(linked) && linked.some(item=>item?.thread_id===root));
+      const ids=new Set<string>();
+      for(const item of linked){
+        check(id(item?.thread_id) && !ids.has(item.thread_id));
+        ids.add(item.thread_id);
+      }
+      for(const thread of live)ids.add(thread);
+      for(const thread of ids){
+        check(!backgroundThreads.has(thread));
+        backgroundThreads.add(thread);
+      }
+      if(complete)return;
+      // Inactive queries can veto idle, never establish it. Do not wake a
+      // retired observer or inspect the contents of conversations.
+      backgroundOnly=true;
+      issue='topics';
+      for(const q of cached){
+        const [,account,user,owner,kind]=q.queryKey;
+        if(account!==accountId || user!==userId || owner!==dot || q.isActive() ||
+            (kind!=='topics' && kind!=='topic') || !q.state.data)continue;
+        stamp.push(q,q.state.dataUpdateCount);
+        const data=record(q.state.data);
+        if(kind==='topic'){status(data,dot,root);continue;}
+        check(Array.isArray(data.pages));
+        for(const page of data.pages){
+          check(Array.isArray(page.data));
+          for(const row of page.data)status(record(row),dot,root);
+        }
+      }
+    }
+    function topics(dot:string,root:string,threads:Set<string>) {
+      let progress=false,attention=false,freshWork=false,hasList=false;
+      let checkedProgress=false,checkedAttention=false;
+      const source=subscriptions(dot);
       for(const q of activity) {
         const key=q.queryKey;
         if(key[3]!==dot)continue;
         if(key[4]==='topic') {status(record(current(q)),dot,root);continue;}
         if(key[4]!=='topics')continue;
-        // A filtered list proves coverage only for the statuses it includes.
-        // A preview, search or "hide scheduled" view can never do so.
-        const tail=key.slice(5);
-        const filters=tail.filter(Array.isArray);
-        const subset=tail.some(x=>!Array.isArray(x) && x!=='status' && x!=='owner') ||
-          filters.length>1 || filters.some(f=>f.some(x=>!['needs_attention','in_progress','completed'].includes(x)));
-        const {pages,pageParams}=record(current(q,ttl));
+        // A latest-only preview is not an open task list. Its positive
+        // signals still veto idle; it cannot cover the rest of the room.
+        if(key.length!==6 || key[5]!=='latest')hasList=true;
+        const covers=coverage(key);
+        // Polling a non-live query increments its update count even if no
+        // work changed. Compare task identity and status across those reads.
+        const polled=!source.length && verifiedHome(q);
+        const {pages,pageParams}=record(current(q,ttl,polled));
         check(Array.isArray(pages) && pages.length && pages.length<=128 && Array.isArray(pageParams)
           && pages.length===pageParams.length);
         let next:unknown=null;
@@ -274,31 +365,48 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[]): {
           seenPages.add(next);
           const page=record(pages[i]);
           check(!page.refreshFailed && Array.isArray(page.data));
+          if(polled)stamp.push(next,page.data.length);
           for(const row of page.data){
             check(id(row.id) && !ids.has(row.id));
             ids.add(row.id);
+            if(polled)stamp.push(row.id,row.status,row.is_shimmering,row.optimistic,row.last_meaningful_update_time);
             if(status(row,dot,root) && now-q.state.dataUpdatedAt<=60000)freshWork=true;
           }
           next=page.next_cursor;
         }
-        if(next!==null || subset) continue;
-        const selected=filters[0];
-        progress ||= !selected?.length || selected.includes('in_progress');
-        attention ||= !selected?.length || selected.includes('needs_attention');
+        if(next!==null || !covers) continue;
+        progress ||= covers.progress;
+        attention ||= covers.attention;
+        if(polled){
+          checkedProgress ||= covers.progress;
+          checkedAttention ||= covers.attention;
+        }
       }
-      // Dot home preloads the same lists with live:false. A recent positive
-      // result can veto the update. An empty preload can never prove idle.
-      const source=members(dot,'readable-family').filter(m=>{
-        const v=m.value.last as RecordValue|undefined;
-        return typeof v?.refresh==='function' && typeof v?.cancel==='function';
-      });
       const overlays=members(JSON.stringify({accountId,tboId:dot,userId}),'signal-family')
         .filter(m=>m.value.last instanceof Map);
-      check(overlays.length===1 && (overlays[0]!.value.last as Map<unknown,unknown>).size===0);
-      stamp.push(overlays[0],overlays[0]!.value.revision);
+      if(!hasList){
+        check(overlays.length<=1 && source.length<=1);
+        if(source.length)retain(source[0]);
+        for(const m of overlays){
+          stamp.push(m,m.value.revision);
+          if((m.value.last as Map<unknown,unknown>).size)busy=true;
+        }
+        background(dot,root,threads,false);
+        return;
+      }
+      check(overlays.length===1 || (!overlays.length && !source.length));
+      if(overlays[0]){
+        check((overlays[0].value.last as Map<unknown,unknown>).size===0);
+        stamp.push(overlays[0],overlays[0].value.revision);
+      }
       check(progress && attention);
-      if(!source.length && freshWork)return;
       issue='subscription';
+      if(!source.length){
+        if(freshWork)return;
+        check(checkedProgress && checkedAttention);
+        background(dot,root,threads,true);
+        return;
+      }
       check(source.length===1);
       retain(source[0]);
     }
@@ -329,24 +437,9 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[]): {
       }
       const streams=members(room,'readable-family').filter(m=>
         (m.value.last as RecordValue|undefined)?.type==='calpico-room-live-state');
-      if(ordinary && !streams.length){
-        // No active activity pane. Check the desktop's thread index instead
-        // of reopening the room or relying on an inactive topic cache.
-        issue='child';
-        const index=exact('cloud-aeon-attached-threads',accountId,userId,dot);
-        check(index?.isActive());
-        const linked=current(index,ttl);
-        check(Array.isArray(linked) && linked.some(item=>item?.thread_id===root));
-        for(const item of linked){
-          check(id(item?.thread_id) && !backgroundThreads.has(item.thread_id));
-          backgroundThreads.add(item.thread_id);
-        }
+      if((ordinary || unmounted) && !streams.length){
         issue='topics';
-        for(const m of members(JSON.stringify({accountId,tboId:dot,userId}),'signal-family')){
-          if(!(m.value.last instanceof Map))continue;
-          stamp.push(m,m.value.revision);
-          if(m.value.last.size)busy=true;
-        }
+        topics(dot,root,new Set());
         continue;
       }
       check(streams.length===1 && streams[0]?.cacheKey===room);
@@ -369,7 +462,7 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[]): {
       }
       check(threads.has(root));
       issue='topics';
-      topics(dot,root);
+      topics(dot,root,threads);
     }
     issue='profiles';
     check([...opened].every(dot=>dot && seen.has(dot)));
@@ -381,11 +474,11 @@ export function dotProof(scope:unknown, refresh?:Promise<unknown>[]): {
       else check(isOneOf(child.status,'completed','failed','interrupted') &&
         (child.turnStatus==null || child.turnStatus===child.status));
     }
-    if(ordinary){
-      // This is not a live Dot panel proof. Never clear a previously
-      // observed busy topic in the host on the strength of this result.
+    if(backgroundThreads.size){
+      // Thread evidence alone cannot clear a previously observed busy topic.
       stamp.push(...backgroundThreads,busy);
-      return {stamp,background:{threads:[...backgroundThreads],busy}};
+      return {stamp,background:{threads:[...backgroundThreads],busy},
+        state:backgroundOnly && !topicBusy?undefined:busy?'busy':'idle'};
     }
     return {state:busy?'busy':'idle',stamp};
   } catch { return {state:'unknown',stamp,issue}; }

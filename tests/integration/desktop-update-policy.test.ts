@@ -412,6 +412,21 @@ test('unattended handover needs 30 uninterrupted seconds, current approval, and 
   assert.equal(readState(root).pending,undefined);
 });
 
+test('the sample that can authorize download demands a fresh Dot check',async t=>{
+  const {grant,advance,provider,downloads,root}=await fixture(t);
+  await grant();
+  await advance(29);
+  let checked=false;
+  provider.sample=async(confirm?:boolean)=>{
+    checked=confirm===true;
+    return {generation:0,state:checked?'busy':'idle'};
+  };
+  await advance(1);
+  assert.equal(checked,true);
+  assert.equal(downloads(),0);
+  assert.equal(readState(root).pending,undefined);
+});
+
 test('a busy or unknown Dot vetoes a contradictory idle result until 30 fresh seconds pass',async t=>{
   const {grant,advance,activity,downloads}=await fixture(t);
   await grant();

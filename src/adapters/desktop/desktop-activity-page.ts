@@ -134,6 +134,7 @@ export function observeDesktopActivity(leaseMs: number, readDot = dotProof) {
   let generation=0, closed=false, composing=false, frozen=false;
   let identity: unknown[]=[];
   let dotStamp:unknown[]=[];
+  let verifiedLists=new WeakMap<object,number>();
   const sameDot=(next:unknown[])=>next.length===dotStamp.length && next.every((v,i)=>v===dotStamp[i]);
   const membership=new Map<Client,Set<string>>();
   type Durable = {ready?:boolean; ids?:Set<string>; statuses?:Map<string,Status>};
@@ -146,6 +147,7 @@ export function observeDesktopActivity(leaseMs: number, readDot = dotProof) {
   function disconnect() {
     identity=[];
     dotStamp=[];
+    verifiedLists=new WeakMap();
     membership.clear();
     durable={};
     bump();
@@ -326,7 +328,7 @@ export function observeDesktopActivity(leaseMs: number, readDot = dotProof) {
     document.removeEventListener('resume',input);
     window.removeEventListener('pagehide',close);
   }
-  async function sample():Promise<ActivitySnapshot & {auxiliary?:true}> {
+  async function sample(confirm=false):Promise<ActivitySnapshot & {auxiliary?:true}> {
     let dot:Status|undefined;
     try {
       requireValue(!closed && !frozen);
@@ -342,12 +344,13 @@ export function observeDesktopActivity(leaseMs: number, readDot = dotProof) {
         await Promise.all(current.clients.map(c=>subscribe(c,current.identity)));
       }
       const refresh:Promise<unknown>[]=[];
-      let proof=readDot(current.scope,refresh);
+      let proof=readDot(current.scope,refresh,verifiedLists,confirm);
       if(refresh.length){
-        bump();
+        // A native read of the same unchanged task list need not restart
+        // the clock. The validated stamp and intervening events decide.
         await Promise.all(refresh);
         requireValue(!closed && !frozen && matches(discover().identity));
-        proof=readDot(current.scope);
+        proof=readDot(current.scope,undefined,verifiedLists);
       }
       dot=proof.state;
       if (!sameDot(proof.stamp)) bump();
@@ -358,16 +361,17 @@ export function observeDesktopActivity(leaseMs: number, readDot = dotProof) {
         const cloud=current.clients.find(client=>client.hostId==='durable');
         requireValue(cloud && matches(current.identity));
         if(proof.background.busy)states.push('busy');
-        // Attached Dot threads need not be in the loaded cloud cache. Only
-        // make read-only status requests when all other hosts could be idle.
-        if(!composing && !states.some(state=>state!=='idle')){
-          const missing=proof.background.threads.filter(id=>!durable.ids?.has(id));
-          if(missing.length)states.push(await threadStates(cloud,missing,identity));
+        // The durable cache can lag a background start. Recheck even cached
+        // threads before reporting idle. Never request conversation turns.
+        if(dot==='idle' || (!composing && states.every(state=>state==='idle'))){
+          const linked=await threadStates(cloud,proof.background.threads,identity);
+          states.push(linked);
+          if(dot==='idle')dot=linked;
         }
       }
       const after=discover();
-      const final=readDot(after.scope);
-      requireValue(matches(after.identity) && !closed && !frozen && final.state===dot && sameDot(final.stamp));
+      const final=readDot(after.scope,undefined,verifiedLists);
+      requireValue(matches(after.identity) && !closed && !frozen && final.state===proof.state && sameDot(final.stamp));
       if (dot) states.push(dot);
       const state=!states.length || states.includes('unknown')?'unknown':
         composing || before!==generation || states.includes('busy')?'busy':'idle';
@@ -381,7 +385,7 @@ export function observeDesktopActivity(leaseMs: number, readDot = dotProof) {
   function stable(expected:number) {
     if(closed || frozen || composing || generation!==expected)return false;
     if(!identity.length)return detachedTool();
-    const current=discover(),dot=readDot(current.scope);
+    const current=discover(),dot=readDot(current.scope,undefined,verifiedLists);
     return matches(current.identity) && !dot.background?.busy && (!dot.state || dot.state==='idle') && sameDot(dot.stamp);
   }
   return {sample,stable,close};

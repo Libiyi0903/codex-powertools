@@ -45,7 +45,7 @@ function activityResult(sample:ActivitySnapshot | undefined):ActivityCheck {
   return {state:state==='unknown'||dot==='unknown'?'unknown':state==='busy'||dot==='busy'?'busy':'idle',dot};
 }
 // Increment for changes that must also replace an already-running host's updater.
-export const updaterVersion = 4;
+export const updaterVersion = 5;
 export class UpdateCenter {
   readonly root:string;
   readonly #get:Transport;

@@ -263,7 +263,7 @@ function dotPage(t:TestContext) {
   const p=page(t);
   const durable=p.addHost('durable');
   const id='private-dot', user='private-user', account='private-account', room='private-room';
-  const node={getAttribute:(s:string)=>s==='data-dot-composer'?id:null};
+  const node={getAttribute:(s:string)=>s==='data-dot-composer'?id:null,matches:()=>false};
   p.document.querySelector=()=>node;
   p.document.querySelectorAll=()=>[node];
   const qs:{queryKey:unknown[];state:object}[]=[];
@@ -371,7 +371,7 @@ test('an open Dot activity panel still covers the room after the composer leaves
 // to a regular thread. Its room and activity subscriptions have gone away.
 function ordinaryThread(t:TestContext){
   const p=dotPage(t);
-  const view={inactive:true,hidden:true,portal:true,visible:true};
+  const view={inactive:true,hidden:true,portal:true,visible:true,placement:'thread'};
   const inactive='[data-app-shell-active-page="false"]';
   const dot={
     getAttribute:(name:string)=>name==='data-dot-composer'?p.id:null,
@@ -380,6 +380,7 @@ function ordinaryThread(t:TestContext){
     getClientRects:()=>view.hidden?[]:[{}],
   };
   const normal={
+    getAttribute:(s:string)=>s==='data-composer-placement'?view.placement:null,
     closest:(s:string):object|null=>s==='[data-app-shell-focus-area="main"]'?normal:null,
     querySelector:(s:string)=>s.includes('data-above-composer-conversation-id')&&view.portal?{}:null,
     checkVisibility:()=>view.visible,
@@ -394,6 +395,228 @@ function ordinaryThread(t:TestContext){
   p.durable.cache.status=[];
   const attached=p.query(['cloud-aeon-attached-threads',p.account,p.user,p.id],[{thread_id:threadA}]);
   return {...p,view,attached};
+}
+
+function collapsedDot(t:TestContext){
+  const p=dotPage(t);
+  p.topics.isActive=()=>false;
+  p.activity.group.members.clear();
+  const attached=p.query(['cloud-aeon-attached-threads',p.account,p.user,p.id],[{thread_id:threadA}]);
+  return {...p,attached};
+}
+
+test('collapsed Dot checks the live room and linked threads even when no task list is mounted',async t=>{
+  const p=collapsedDot(t);
+  const quiet=await p.sample();
+  assert.equal(quiet.state,'idle');
+  assert.ok(p.observer.stable(quiet.generation));
+  p.thread.is_active=true;
+  assert.equal(p.observer.stable(quiet.generation),false);
+  assert.equal((await p.sample()).state,'busy');
+  p.thread.is_active=false;
+  p.attached.state.data.push({thread_id:threadB});
+  let child='active';
+  p.durable.responses.read=({threadId})=>({thread:{id:threadId,status:{type:threadId===threadB?child:'idle'}}});
+  assert.equal((await p.sample()).state,'busy');
+  child='notLoaded';
+  assert.equal((await p.sample()).state,'unknown');
+  child='idle';
+  assert.equal((await p.sample()).state,'idle');
+  assert.ok(p.durable.calls.every(c=>c.method==='thread/read'&&c.params.includeTurns===false));
+});
+
+test('ordinary thread retaining a live Dot room checks it without requiring the activity panel',async t=>{
+  const p=ordinaryThread(t);
+  p.roomLive.group.members.set(p.room,{value:p.roomLive.signal,disposal:p.roomLive.disposal,cacheKey:p.room});
+  assert.equal((await p.sample()).state,'idle');
+  p.thread.activity_status.status_type='Needs Input';
+  assert.equal((await p.sample()).state,'busy');
+  p.thread.activity_status.status_type='Ready';
+  p.roomLive.disposal.retainCount=0;
+  assert.equal((await p.sample()).state,'unknown');
+});
+
+test('an empty home composer has no conversation portal but still checks the retained Dot',async t=>{
+  const p=ordinaryThread(t);
+  p.view.placement='home';
+  p.view.portal=false;
+  assert.equal((await p.sample()).state,'idle');
+  p.durable.responses.read=({threadId})=>({thread:{id:threadId,status:{type:'active'}}});
+  assert.equal((await p.sample()).state,'busy');
+  p.view.visible=false;
+  assert.equal((await p.sample()).state,'unknown');
+});
+
+test('a retained task still vetoes idle after its list stops observing',async t=>{
+  const p=ordinaryThread(t);
+  for(const status of ['in_progress','needs_attention','blocked','failed']){
+    p.topic.status=status;
+    const result=await p.sample();
+    assert.equal(result.state,'busy',status);
+    assert.equal(result.dot,'busy','the host must remember unfinished topics after cache eviction');
+  }
+  p.topic.status='complete';
+  assert.equal((await p.sample()).state,'idle');
+});
+
+test('a collapsed preview cannot replace a thread check or hide a working task',async t=>{
+  const p=collapsedDot(t);
+  p.topics.isActive=()=>true;
+  p.topics.queryKey.splice(5,1,'latest');
+  p.topics.state.data.pages[0]!.next_cursor='more';
+  Object.assign(p.topics,{async fetch(){assert.fail('never refresh previews');}});
+  assert.equal((await p.sample()).state,'idle');
+  assert.ok(p.durable.calls.some(c=>c.method==='thread/read'));
+  p.topic.status='in_progress';
+  assert.equal((await p.sample()).state,'busy');
+  p.topic.status='complete';
+  p.attached.state.data=[];
+  assert.equal((await p.sample()).state,'unknown');
+});
+
+test('unmounting both Dot surfaces cannot hide known work or an attached child',async t=>{
+  const p=collapsedDot(t);
+  p.document.querySelector=()=>null;
+  p.document.querySelectorAll=()=>[];
+  p.topic.status='needs_attention';
+  assert.equal((await p.sample()).state,'busy');
+  p.topic.status='complete';
+  p.attached.state.data.push({thread_id:threadB});
+  p.durable.responses.read=({threadId})=>({thread:{id:threadId,status:{type:threadId===threadB?'active':'idle'}}});
+  assert.equal((await p.sample()).state,'busy');
+  p.durable.responses.read=({threadId})=>({thread:{id:threadId,status:{type:'idle'}}});
+  assert.equal((await p.sample()).state,'idle');
+});
+
+test('a child starting during the final read invalidates a collapsed Dot sample',async t=>{
+  const p=collapsedDot(t);
+  p.durable.responses.read=({threadId})=>{
+    p.thread.is_active=true;
+    return {thread:{id:threadId,status:{type:'idle'}}};
+  };
+  assert.notEqual((await p.sample()).state,'idle');
+});
+
+test('a durable cache entry alone cannot prove a linked background thread is idle',async t=>{
+  const p=ordinaryThread(t);
+  p.durable.cache.ids.push(threadA);
+  p.durable.cache.status.push({conversationId:threadA,threadRuntimeStatus:{type:'idle'},lastTurnStatus:'completed'});
+  p.durable.responses.read=({threadId})=>({thread:{id:threadId,status:{type:'active'}}});
+  assert.equal((await p.sample()).state,'busy');
+});
+
+function dotHome(t:TestContext){
+  const p=collapsedDot(t);
+  p.topics.isActive=()=>true;
+  p.topics.queryKey.splice(5,1,['in_progress','needs_attention'],'status');
+  p.topics.state.data.pages[0]!.data=[];
+  let reads=0;
+  const commit=()=>{
+    reads++;
+    p.topics.state.dataUpdatedAt=Date.now();
+    p.topics.state.dataUpdateCount++;
+  };
+  Object.assign(p.topics,{async fetch(){commit();}});
+  return {...p,reads:()=>reads,commit};
+}
+
+test('Dot home rechecks the preload through 30 seconds of quiet without opening a panel',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:100000});
+  const p=dotHome(t);
+  p.overlay.group.members.clear();
+  const quiet=new DesktopQuietPeriod();
+  for(let at=0;at<=30000;at+=1500){
+    t.mock.timers.setTime(100000+at);
+    const sample=await p.sample();
+    assert.equal(sample.state,'idle');
+    assert.equal(sample.dot,'idle');
+    assert.ok(p.observer.stable(sample.generation));
+    quiet.observe(sample,at);
+    assert.equal(quiet.ready(at),at===30000);
+  }
+  assert.ok(p.reads()>1 && p.reads()<10);
+  p.state.elicitations.set('approval',{status:'pending'});
+  const busy=await p.sample();
+  assert.equal(busy.state,'busy');
+  quiet.observe(busy,31500);
+  assert.equal(quiet.elapsed,0);
+});
+
+test('handover forces a new Dot read even immediately after a successful sample',async t=>{
+  const p=dotHome(t);
+  const before=await p.sample();
+  const unchanged=await p.observer.sample(true);
+  assert.equal(p.reads(),2);
+  assert.deepEqual(unchanged,before);
+  Object.assign(p.topics,{async fetch(){
+    p.topic.status='blocked';
+    p.topics.state.data.pages[0]!.data=[p.topic];
+    p.commit();
+  }});
+  assert.equal((await p.observer.sample(true)).state,'busy');
+  assert.equal(p.observer.stable(before.generation),false);
+});
+
+test('an in-flight Dot preload cannot certify a switched account',async t=>{
+  const p=dotHome(t);
+  Object.assign(p.topics,{async fetch(){
+    p.login.state.data.userId='switched';
+    p.commit();
+  }});
+  const sample=await p.sample();
+  assert.equal(p.reads(),1);
+  assert.equal(sample.state,'unknown');
+  assert.equal(sample.dotIssue,'account');
+  assert.equal(p.durable.calls.length,0);
+});
+
+test('a newly started task without a push interrupts the quiet period before 30 seconds',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:100000});
+  const p=dotHome(t);
+  const quiet=new DesktopQuietPeriod();
+  quiet.observe(await p.sample(),0);
+  assert.equal(quiet.observing,true);
+  Object.assign(p.topics,{async fetch(){
+    p.topic.status='in_progress';
+    p.topics.state.data.pages[0]!.data=[p.topic];
+    p.commit();
+  }});
+  for(let at=1500;at<=30000;at+=1500){
+    t.mock.timers.setTime(100000+at);
+    quiet.observe(await p.sample(),at);
+    assert.equal(quiet.ready(at),false);
+  }
+  assert.equal(quiet.observing,false);
+});
+
+test('a native read can reveal a background topic while the room and every host are idle',async t=>{
+  const p=dotHome(t);
+  Object.assign(p.topics,{async fetch(){
+    p.topic.status='in_progress';
+    p.topics.state.data.pages[0]!.data.push(p.topic);
+    p.commit();
+  }});
+  assert.equal((await p.sample()).state,'busy');
+  p.topics.isActive=()=>false;
+  assert.notEqual((await p.sample()).state,'idle');
+});
+
+for(const [name,change] of Object.entries({
+  'a failed read':(p:ReturnType<typeof dotHome>)=>Object.assign(p.topics,{async fetch(){throw new Error('failed');}}),
+  'a read without an updated result':p=>Object.assign(p.topics,{async fetch(){}}),
+  'incomplete pagination':p=>{p.topics.state.data.pages[0]!.next_cursor='more';},
+  'a viewer-only list':p=>{p.topics.queryKey.splice(5,0,'viewer');},
+  'a missing attachment index':p=>{p.attached.isActive=()=>false;},
+  'a pending overlay':p=>{p.overlay.signal.last.set('pending',{});},
+  'a detached room':p=>{p.roomLive.group.members.clear();},
+  'a changed owner':p=>{p.topics.queryKey[1]='other';},
+  'an unknown child':p=>{p.durable.responses.read=()=>({});},
+} satisfies Record<string,(p:ReturnType<typeof dotHome>)=>unknown>)){
+  test('unexpanded Dot cannot authorize idle with '+name,async t=>{
+    const p=dotHome(t);
+    change(p);
+    assert.notEqual((await p.sample()).state,'idle');
+  });
 }
 
 test('a retained inactive Dot does not require its panel in an ordinary thread',async t=>{

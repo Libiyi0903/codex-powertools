@@ -13,7 +13,7 @@ export type ActivityMonitor = {
   // Snapshot covers all desktop windows, loaded threads and input activity.
   // Lazily subscribe on the first sample after close. Never reuse a generation
   // across disconnections, changes of scope or intervening activity.
-  sample(): Promise<ActivitySnapshot>;
+  sample(confirm?:boolean): Promise<ActivitySnapshot>;
   close(): void;
 };
 export type DesktopOptions = {
@@ -146,7 +146,10 @@ export class IdleInstaller {
   async #sample() {
     let timer: NodeJS.Timeout|undefined;
     const timeout=new Promise<undefined>(resolve=>{ timer=setTimeout(()=>resolve(undefined),2000); });
-    return Promise.race([Promise.resolve().then(()=>this.options.activity!.sample()),timeout])
+    // Force a fresh read of non-live task lists on any sample that could
+    // complete the interval and at every download and handover checkpoint.
+    const confirm=this.#quiet.elapsed>=quietMs-maxSampleGap;
+    return Promise.race([Promise.resolve().then(()=>this.options.activity!.sample(confirm)),timeout])
       .catch(()=>undefined).finally(()=>clearTimeout(timer));
   }
 

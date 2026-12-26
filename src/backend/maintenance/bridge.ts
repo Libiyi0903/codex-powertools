@@ -24,21 +24,28 @@ export function workerMaintenance(entry: string, home: string | undefined,
         center?.paused();
         return;
       }
-      // Version 3 already owns preferences, scheduled checks and offers.
-      // Supplement only the missing diagnostic without starting another pulse.
-      if (settings.updaterVersion === 3) {
+      // V3 lacks the diagnostic. V4 retains its startup copy of the Dot
+      // observer after a source hot swap. Replace only the one-shot probe,
+      // never its eligibility gate, scheduled checks, offers or installer.
+      if (settings.updaterVersion === 3 || settings.updaterVersion === 4) {
+        if (settings.updaterVersion === 4 &&
+            (!settings.activityCheck || settings.activityCheck.state === 'checking')) {
+          center?.paused();
+          return;
+        }
+        view = { ...settings, activityCheck: undefined };
         const prefs = settings.preferences;
         if (probe && prefs?.enabled && prefs.autoCheckUpdates &&
             settings.phase !== 'pending' && settings.phase !== 'applying' && settings.phase !== 'checking') {
           center ??= new UpdateCenter(root, undefined, { probe });
-          probeOnly = true;
           try {
             const current = center.view();
             if (current.activityCheck && current.preferences?.revision === prefs.revision) {
+              probeOnly = true;
               view = { ...settings, activityCheck: current.activityCheck };
               return;
             }
-          } catch { /* Retain the host's original controls if its state is unreadable. */ }
+          } catch { /* Leave the diagnostic disabled if its state is unreadable. */ }
         }
         center?.paused();
         return;

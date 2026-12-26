@@ -7,7 +7,7 @@ export const dotIssues = {
   messages:'消息或审批状态未同步',
   room:'会话实时状态不完整',
   topics:'任务列表不完整或未同步',
-  subscription:'请展开 Dot 活动列表以核实后台任务',
+  subscription:'后台任务尚未同步或未确认结束',
   child:'子任务状态未确认',
 } as const;
 export type DotIssue = keyof typeof dotIssues;

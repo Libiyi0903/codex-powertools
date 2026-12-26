@@ -20,12 +20,13 @@ const legacy: MaintenanceView = {
   watching: true, phase: 'error', message: 'old host', components: ['desktop', 'cli'],
 };
 
-test('a v3 source worker adds only the diagnostic, preserving host actions, offers and network ownership', async t => {
+for (const version of [3,4]) test(`a v${version} source host uses the worker diagnostic, retaining actions, offers and network ownership`, async t => {
   const root = await tempdir(t);
   await mkdir(join(root, '.git'));
   const entry = pathToFileURL(join(root, '.runtime', 'a'.repeat(64)+'-bbbbbbbb', 'bootstrap', 'desktop-plugin-worker.ts'));
   const host: MaintenanceView = {
-    ...legacy, updaterVersion: 3, phase: 'ready',
+    ...legacy, updaterVersion: version, phase: 'ready',
+    activityCheck: version===4 ? {state:'unknown',dot:'unknown',dotReason:'old observer'} : undefined,
     preferences: { enabled: true, autoCheckUpdates: true, autoInstallUpdates: false, revision: 0 },
     available: { version: '0.5.1', notes: 'host offer', token: 'only-host-can-confirm' },
   };
@@ -59,10 +60,19 @@ test('a v3 source worker adds only the diagnostic, preserving host actions, offe
   bridge.dispatch('pt:confirm:only-host-can-confirm');
   for (const next of [{...host, phase:'pending'}, {...host, phase:'checking'},
       {...host, preferences:{...host.preferences!, autoCheckUpdates:false}},
-      {...host, preferences:{...host.preferences!, enabled:false}}, {...host, source:'package'}] as const) {
+      {...host, preferences:{...host.preferences!, enabled:false}},
+      {...host, preferences:{...host.preferences!, revision:1}},
+      {...host, source:'package',activityCheck:undefined}] as const) {
     bridge.receive(next);
     bridge.dispatch('pt:activity');
     assert.equal(bridge.view()?.activityCheck, undefined);
+  }
+  if (version===4) {
+    for (const activityCheck of [undefined, {state:'checking' as const}]) {
+      bridge.receive({...host,activityCheck});
+      bridge.dispatch('pt:activity');
+      assert.equal(bridge.view()?.activityCheck?.state,activityCheck?.state);
+    }
   }
   const modern = { ...host, updaterVersion, activityCheck: { state:'ready' as const } };
   bridge.receive(modern);

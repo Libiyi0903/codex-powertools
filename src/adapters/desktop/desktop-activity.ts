@@ -70,7 +70,7 @@ export function desktopActivity(pipe: {rpc: Rpc; signal: AbortSignal}): Activity
   function same(ids:string[]) {
     return ids.length===pages.size && ids.every(id=>pages.has(id));
   }
-  async function sample():Promise<ActivitySnapshot> {
+  async function sample(confirm=false):Promise<ActivitySnapshot> {
     if (sampling || signal.aborted) return {state:'unknown',generation:++generation};
     signal.addEventListener('abort',close,{once:true});
     sampling=true;
@@ -84,7 +84,8 @@ export function desktopActivity(pipe: {rpc: Rpc; signal: AbortSignal}): Activity
       let primary=false;
       const states=await Promise.all(ids.map(async id=>{
         const page=pages.get(id)??await attach(id,run);
-        const s=await call<ActivitySnapshot & {auxiliary?:true}>(page,'function(){return this.sample()}');
+        const s=await call<ActivitySnapshot & {auxiliary?:true}>(page,
+          confirm?'function(){return this.sample(true)}':'function(){return this.sample()}');
         if(s.auxiliary===undefined)primary=true;
         else if(s.auxiliary!==true || s.dot!==undefined)throw new Error('Invalid detached window');
         if (!Number.isSafeInteger(s.generation) || s.generation<(page.generation??0) || !['busy','idle','unknown'].includes(s.state) ||
