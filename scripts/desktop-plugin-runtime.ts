@@ -3,7 +3,29 @@ import { RestoreFailure, Supervisor, workerRuntime } from './worker-supervisor.t
 import type { Connection } from './worker-supervisor.ts';
 import type { UpdateCenter } from './installer/center.ts';
 import { identify } from './installer/feed.ts';
-import { finish, locked, readState, transitionValid, verifiedRoot, type Transition } from './installer/state.ts';
+import { finish, locked, readState, transitionValid, verifiedRoot, type State, type Transition } from './installer/state.ts';
+
+// Local snapshots and installed versions have distinct rollback protocols.
+// Never let a late crash report take over an installer transition.
+export async function recoverLastRelease(root: string, failedKey: string): Promise<boolean> {
+  const local = (s: State) => s.active === 'source' && !s.managed && !s.pending && !s.previous &&
+    s.components.includes('desktop');
+  try {
+    const before = readState(root);
+    if (!local(before)) return false;
+    const allowed = () => {
+      const state = readState(root);
+      return local(state) && state.epoch === before.epoch;
+    };
+    return await locked(root, async state => {
+      if (!local(state) || state.epoch !== before.epoch) return false;
+      return releases(root).restorePrevious(failedKey, allowed);
+    });
+  } catch {
+    // Corrupt or busy state is not permission to move a pointer.
+    return false;
+  }
+}
 
 // Private pipe and isolated desktop checks use the same publication and handover path.
 export async function createAssistant(connection: Connection, root?: string, updates?: UpdateCenter) {
@@ -105,6 +127,7 @@ export async function createAssistant(connection: Connection, root?: string, upd
   }
   return {
     get release() { return last?.slice(0, 10); },
+    get releaseKey() { return last; },
     start: () => mount(true),
     async update() {
       check();
