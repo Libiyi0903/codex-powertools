@@ -18,11 +18,14 @@ export type ComposerReading = {
   pending?: { threadId: string; turnId: string };
   desktopTask?: TaskReading;
   gitAction?: GitAction;
+  chatRequest?: import('./enhancement-view.ts').ChatRequest;
 };
 export type Reading = ComposerReading & {
   // The first composer stays at the top level. Account and dashboard state
   // are sampled once per document, regardless of the number of panes.
   panes?: ComposerReading[];
+  taskTarget?: string;
+  extensionTasks?: import('../adapters/desktop/extension-tasks.ts').ExtensionTaskBatch | null;
   refreshQuota?: boolean;
   deferUpdate?: string;
   // Revision of an explicit pause click if settings closed before sampling.
@@ -38,12 +41,13 @@ export type Reading = ComposerReading & {
   cacheWait?: CacheWait;
   radarRevision?: number;
   radarAvailable?: boolean;
-  tracker?: { open: boolean; serial: number; page: 'overview' | 'radar' | 'settings'; radarRevision?: number;
+  tracker?: { open: boolean; serial: number; page: 'overview' | 'radar' | 'tasks' | 'settings'; radarRevision?: number;
     workspace?: boolean; usageRevision?: number; localRevision?: number; action?: DashboardAction };
 };
 export type Presentation = {
   revision: number; threadId: string | null; label: string | null; metrics?: MetricsView; quota?: QuotaView; git?: GitView;
   verifiedTurn?: string;
+  enhancements?: import('./enhancement-view.ts').EnhancementView;
   quotaEpoch?: number;
   ownerRevision?: number;
   personalPreview?: PersonalPreview;
@@ -62,6 +66,7 @@ export type SettingsReceipt = { available: boolean; action?: MaintenanceAction }
 export type Page = {
   settingsOnly?: (only: boolean, view?: MaintenanceView) => Promise<SettingsReceipt>;
   sample: () => Promise<Reading>;
+  focusTask?: (threadId: string, revision: number, epoch: number, ownerRevision: number) => Promise<boolean>;
   taskStatus?: (threadId: string, revision: number) => Promise<TaskReading | null>;
   validGit?: (threadId: string, revision: number, seq: number, taskEpoch?: number, historyVerified?: boolean) => Promise<boolean>;
   present: (next: Presentation) => Promise<RenderResult>;

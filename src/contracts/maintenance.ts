@@ -9,7 +9,7 @@ export type DesktopPreferences = {
 export type PreferenceAction =
   `pt:pref:${'enabled'|'autoCheckUpdates'}:${0|1}:${number}` |
   `pt:pref:autoInstallUpdates:${0|1}:${number}:${Channel}`;
-export type MaintenanceAction = 'pt:check' | 'pt:activity' | 'pt:later' | `pt:later:${string}` |
+export type MaintenanceAction = import('./enhancements.ts').ExtensionAction | 'pt:check' | 'pt:activity' | 'pt:later' | `pt:later:${string}` |
   PreferenceAction | `pt:channel:${Channel}` | `pt:confirm:${string}`;
 
 export type Choice = { token: string; version: string; channel?: Channel; size?: number; notes: string };
@@ -17,6 +17,7 @@ export type UpdateNotice = { version: string; channel: Channel; source: boolean 
 export type MaintenanceView = {
   updaterVersion?: number;
   preferences?: DesktopPreferences;
+  extensions?: import('./enhancements.ts').ExtensionSettings;
   preferenceError?: string;
   autoInstallBlocked?: string;
   manualInstallBlocked?: string;
