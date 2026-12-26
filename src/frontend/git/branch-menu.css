@@ -16,12 +16,12 @@
 :host([data-mini]) .git-key[data-git=folder] span,:host([data-tiny]) .git-key span {display:none}
 :host([data-mini]) .git-key[data-git=folder] {padding:0 5px}
 .git-menu {position:fixed;inset:auto;margin:0;padding:10px;overflow:auto;overscroll-behavior:contain;outline:none;
-  font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:16px;
+  font:inherit;font-size:13px;font-variant-numeric:tabular-nums;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:18px;
   width:min(352px,calc(100vw - 16px));box-shadow:var(--shadow);z-index:4;box-sizing:border-box}
 .git-menu:not([hidden]) {display:flex;flex-direction:column;gap:8px}
 .git-menu>* {flex-shrink:0}
 .git-heading {gap:4px;padding:0 1px 0 5px}
-.git-heading strong {font-weight:630;font-size:13px;flex:1}
+.git-heading strong {font-weight:600;font-size:14px;flex:1}
 .git-icon {width:25px;height:25px;justify-content:center}
 .git-icon svg {width:15px;height:15px}
 .git-repo {text-align:left;max-width:100%;gap:6px;color:var(--muted);font-size:11.5px;line-height:1.45;
@@ -33,24 +33,24 @@
 .git-row:disabled {cursor:default}
 .git-row svg {color:var(--muted)}
 .git-row>span {flex:1;min-width:0;overflow-wrap:anywhere;unicode-bidi:isolate}
-.git-row small {font:inherit;font-size:10.5px;color:var(--muted);display:block;margin-top:2px}
-.git-row i {flex:none;font:inherit;font-size:10.5px;color:var(--muted);background:var(--tint);padding:2px 6px;border-radius:6px}
-.git-row[data-current] {background:color-mix(in srgb,var(--mint) 8%,transparent)}
-.git-row[data-current] svg,.git-row[data-current] i {color:var(--mint)}
+.git-row small {font:inherit;font-size:12px;color:var(--muted);display:block;margin-top:2px}
+.git-row i {flex:none;font:inherit;font-size:12px;color:var(--muted);background:var(--tint);padding:2px 6px;border-radius:6px}
+.git-row[data-current] {background:color-mix(in srgb,var(--blue) 8%,transparent)}
+.git-row[data-current] svg,.git-row[data-current] i {color:var(--blue)}
 .git-row[data-current] i {background:none}
 .git-row[data-occupied] {color:var(--muted)}
 .git-status {gap:6px;line-height:1.55;overflow-wrap:anywhere;color:var(--muted);font-size:11.5px;padding:6px}
 .git-status[data-tone=blocked] {background:color-mix(in srgb,var(--ochre) 10%,transparent);color:var(--ink);border-radius:8px}
 .git-status[data-tone=blocked] svg {color:var(--ochre)}
 .git-status[data-tone=ok] {color:var(--mint)}
-.git-summary {border-radius:10px;background:var(--tint);padding:6px 11px}
+.git-summary {border-radius:12px;background:var(--tint);padding:6px 11px}
 .git-summary div {display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:baseline;padding:6px 0}
 .git-summary small {color:var(--muted);font:inherit}
 .git-summary b {font-weight:550;overflow-wrap:anywhere;unicode-bidi:isolate}
 .git-summary div:last-child b {color:var(--mint)}
 .git-note {padding:2px 5px;color:var(--muted);font-size:11.5px;line-height:1.6}
 .git-actions {justify-content:flex-end;gap:6px;padding:4px 2px 1px}
-.git-actions button {border-radius:9px;min-height:31px;padding:5px 13px;font-weight:550}
-.git-actions [data-git=confirm] {background:var(--ink);color:var(--paper)}
-.git-actions [data-git=confirm]:hover {background:var(--hoverInk);color:var(--paper)}
+.git-actions button {border-radius:10px;min-height:31px;padding:5px 13px;font-weight:500}
+.git-actions [data-git=confirm] {background:var(--blue);color:var(--paper)}
+.git-actions [data-git=confirm]:hover {background:color-mix(in srgb,var(--blue) 85%,var(--ink));color:var(--paper)}
 .git-menu button:focus-visible,.git-strip button:focus-visible {outline:2px solid var(--blue);outline-offset:-2px}
