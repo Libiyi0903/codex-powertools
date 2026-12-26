@@ -300,6 +300,11 @@ test('only a live recovering source host can receive a repair before its next su
   };
   await record('paused', 'start');
   assert.equal(await control.gate('retry', 'retry'), 'wait');
+  await writeFile(join(root, '.runtime/desktop-host/state.json'), JSON.stringify({
+    run: 'retry', phase: 'paused', update: 'suspended', heartbeat: Date.now(),
+    recovery: { result: 'retrying', stage: 'start', waitingForFix: true },
+  }));
+  assert.equal(await control.gate('retry', 'retry'), 'active');
   await record('starting', 'desktop');
   assert.equal(await control.gate('retry', 'retry'), 'wait');
   await record('starting', 'start');

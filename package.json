@@ -39,6 +39,8 @@
     "test:repair": "pwsh -NoProfile -File tests/desktop/private-check.ps1 -Mode repair",
     "test:auto": "pwsh -NoProfile -File tests/desktop/private-check.ps1 -Mode auto",
     "test:lifecycle": "pwsh -NoProfile -File tests/desktop/private-check.ps1 -Mode lifecycle",
+    "test:coexist-lite": "pwsh -NoProfile -NonInteractive -File tests/desktop/private-check.ps1 -Mode coexist-lite",
+    "test:guardian": "pwsh -NoProfile -NonInteractive -File tests/desktop/recovery-check.ps1 -Run",
     "test:coexist": "pwsh -NoProfile -NonInteractive -File tests/desktop/private-check.ps1 -Mode coexist",
     "test:recovery": "pwsh -NoProfile -NonInteractive -File tests/desktop/private-check.ps1 -Mode recovery",
     "test:notification": "pwsh -NoProfile -File tests/desktop/private-check.ps1 -Mode notification",

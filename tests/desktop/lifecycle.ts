@@ -73,21 +73,26 @@ async function prepare(dir: string) {
   await writeFile(join(dir, '.runtime', 'watch.enabled'), 'off');
   const path = join(dir, 'scripts', 'desktop-plugin-host.ts');
   const source = await readFile(path, 'utf8');
-  const entry = '({ pipe } = await openDesktop(exe, undefined, process.argv[3]));';
+  const entry = 'const { pipe, child } = await openDesktop(exe, undefined, process.argv[3]);';
   assert.equal(source.split(entry).length, 2);
   const test = [
     "const dir = await realpath(project);",
     "assert.match(relative(await realpath(tmpdir()), dir), /^codex-powertools-pipe-test-[a-f0-9]{32}$/);",
-    "({ pipe } = await openDesktop(exe, dir, process.argv[3]));",
+    "const { pipe, child } = await openDesktop(exe, dir, process.argv[3]);",
     "void probe(pipe, io.run).catch(e => writeFile(join(dir, '.runtime', io.run + '.probe-failed'), " +
       "e.message?.startsWith('Fixture timeout ') ? e.message : 'probe line ' + (e.stack?.match(/lifecycle\\.ts:(\\d+)/)?.[1] ?? '?')));",
   ].join('\n');
   const imports = "import assert from 'node:assert/strict'; import { realpath } from 'node:fs/promises'; " +
     "import { tmpdir } from 'node:os'; import { relative } from 'node:path'; import { probe } from '../tests/desktop/lifecycle.ts';\n";
-  const launch='await runHost(pipe, io, root, undefined, 850, clientVersionFromPath(exe), desktopActivity(pipe));';
-  assert.equal(source.split(launch).length, 2);
-  await writeFile(path, imports + source.replace(entry, test)
-    .replace(launch, "await runHost(pipe, io, dir, join(dir, 'fixture-home'));"));
+  const service = join(dir, 'scripts', 'desktop-service.ts');
+  const childSource = await readFile(service, 'utf8');
+  const launch = 'await runHost(pipe, io, root, undefined, 850, version, desktopActivity(pipe), mode);';
+  assert.equal(childSource.split(launch).length, 2);
+  await writeFile(path, imports + source.replace(entry, test));
+  // Keep the production guardian, IPC and service mode. Redirect only data
+  // access to the isolated fixture's synthetic session.
+  await writeFile(service, "import { join as fixtureJoin } from 'node:path';\n" + childSource.replace(launch,
+    launch.replace('root, undefined', "root, fixtureJoin(root, 'fixture-home')")));
   console.log(hash.slice(0, 10));
 }
 

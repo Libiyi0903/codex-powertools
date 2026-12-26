@@ -134,6 +134,31 @@ test('no fallback keeps control and the pipe alive and accepts a newly published
   await f.until(s => s.phase === 'client-closed');
 });
 
+test('exhausted accepted build stays idle, accepts a new repair and never auto-resumes a user pause', async t => {
+  const f = await setup(t);
+  const failed = await f.publish('failed', true);
+  f.start();
+  await f.until(s => s.phase === 'connected');
+  await writeFile(f.arm, '');
+  const stopped = await f.until(s => s.phase === 'paused' && s.update === 'suspended');
+  assert.equal(stopped.recovery.attempts, 6);
+  assert.equal(stopped.recovery.waitingForFix, true);
+  await wait(200);
+  assert.equal((await f.until(s => s.phase === 'paused')).recovery.attempts, 6);
+  const next = await f.publish('repair');
+  const restored = await f.until(s => s.phase === 'connected' && s.release === next.slice(0, 10));
+  assert.equal(restored.recovery.result, 'restored');
+  assert.equal(await f.pointer('rejected'), failed);
+  assert.equal(f.pipe.signal.aborted, false);
+  await f.command('pause');
+  await f.until(s => s.phase === 'paused' && s.update !== 'suspended');
+  await f.publish('later');
+  await wait(180);
+  assert.equal(await f.pointer('accepted'), next);
+  await f.command('stop');
+  await f.until(s => s.phase === 'stopped');
+});
+
 test('pause and stop remain responsive during recovery and transient failures can resume', async t => {
   const f = await setup(t);
   const key = await f.publish('first', true);

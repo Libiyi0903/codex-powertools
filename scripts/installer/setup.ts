@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { disableStatusline, enableStatusline, inspectStatusline } from '../statusline/index.ts';
 import { releases } from '../local-release-store.ts';
 import { checkReleases, download, manifestName, validateManifest, type Manifest } from './feed.ts';
-import { atomic, connectedRun, directory, folder, locked, readState, stage, stateFile } from './state.ts';
+import { atomic, desktopInUse, directory, folder, locked, readState, stage, stateFile } from './state.ts';
 import { extractFresh, inventory, unpack, verifyFiles } from './archive.ts';
 import { approve } from './update-cli.ts';
 import { resolveCli } from '../cli/accounts.ts';
@@ -187,7 +187,7 @@ async function removeInstallation(root:string,apply:boolean){
   console.log((own.managed?'托管安装':'源码安装')+' · '+root+' · '+s.components.join(' + '));
   console.log('已登记的发行包 '+(Object.keys(s.packages).join('、')||'无'));
   if(!apply)return 0;
-  if(s.pending||connectedRun(root)){console.error('桌面仍在使用。请等正常退出后再卸载，当前窗口未变更。');return 3;}
+  if(s.pending||desktopInUse(root)){console.error('桌面仍在使用。请等正常退出后再卸载，当前窗口未变更。');return 3;}
   if(own.managed)await verifyFiles(root,own.files!);
   for(const [key,item] of Object.entries(s.packages))await verifyFiles(directory(root,key),item.files);
   if(own.footer || own.managed && (await inspectStatusline(root)).state==='registered'){
@@ -237,6 +237,8 @@ export async function setup(root:string,command:string,args:string[]){
     console.error('当前安装器要求 Windows x64 和 Node.js 24 或更高版本。');return 3;
   }
   validateTarget(target);
+  const busyMessage='桌面仍在使用。请等正常退出后再安装，当前窗口未变更。';
+  if(o.apply&&desktopInUse(target)){console.error(busyMessage);return 3;}
   const footer=o.cli&&o.statusline?await inspectStatusline(target):undefined;
   const app=o.desktop&&powershell(['-Command',[
     '$packages=@(Get-AppxPackage -Name OpenAI.Codex)',
@@ -265,8 +267,9 @@ export async function setup(root:string,command:string,args:string[]){
   if(packaged&&existsSync(target)&&!reusable(target)){
     console.error('目标已存在，请用现有安装的 update 命令或选择新的空路径。');return 3;
   }
-  const live=connectedRun(target);
-  if(live)console.log('当前连接保持不变。请在正常退出后再安装。');
+  // Recheck after preflight in case the desktop started while it was running.
+  const live=desktopInUse(target);
+  if(live)console.log(busyMessage);
   if(!o.apply){console.log('仅预检。添加 -Apply 后才写入，未安装或升级依赖。');return 0;}
   if(live)return 3;
   let ownership:Ownership;

@@ -1,10 +1,13 @@
 ﻿# Per-session companion. Keeps a process handle while ChatGPT is open. Does
 # not query page content, read a conversation or start ChatGPT on its own.
 function Set-PowertoolsFollowResult([string]$Result) {
-    if ($script:followResult -eq $Result) { return }
+    # Two distinct launches may have the same outcome. Only suppress a
+    # repeated scan failure, not the timestamp of the next launch.
+    if ($Result -eq 'failed' -and $script:followResult -eq $Result) { return }
     $null=[IO.Directory]::CreateDirectory($desktopStateDir)
     $file=Join-Path $desktopStateDir 'follow.json'
     $info=@{ result=$Result; time=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
+    if ($script:followDetection) { $info.detection=$script:followDetection }
     if ($script:exitAttempts.Count) { $info.exits=$script:exitAttempts }
     [IO.File]::WriteAllText($file,($info | ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
     $script:followResult=$Result
@@ -124,7 +127,20 @@ function Invoke-PowertoolsAutomaticRepair([long]$Birth,[long]$NotBefore,$StopSig
     }
 }
 
-function Get-PowertoolsNewProcess {
+function Get-PowertoolsLaunchRoot($scan) {
+    $main=@(Get-PowertoolsClients)
+    $scan.instances=$main.Count
+    if ($main.Count -ne 1) { return }
+    # An unknown profile remains in the inventory for every safety check.
+    # Never wait on its handle: the next scan may see an icon launch too.
+    if ($main[0].CommandLine -match '--user-data-dir') {
+        $scan.otherProfile=$true
+        return
+    }
+    return $main[0]
+}
+
+function Get-PowertoolsNewProcess($scan) {
     $apps=[Diagnostics.Process]::GetProcessesByName('ChatGPT')
     try {
         $present=$false
@@ -138,17 +154,18 @@ function Get-PowertoolsNewProcess {
     if ($installed.Count -ne 1 -or $installed[0].PackageFamilyName -ne 'OpenAI.Codex_2p2nqsd0c76g0') { return }
     $script:package=$installed[0]
     $script:exe=Join-Path $script:package.InstallLocation 'app\ChatGPT.exe'
-    $main=@(Get-PowertoolsClients)
-    if ($main.Count -ne 1) { return }
-    $p=Get-Process -Id $main[0].ProcessId -ErrorAction SilentlyContinue
+    $main=Get-PowertoolsLaunchRoot $scan
+    if (!$main) { return }
+    $p=Get-Process -Id $main.ProcessId -ErrorAction SilentlyContinue
     if (!$p) { return }
     if (!$p.HasExited -and $p.Path -eq $exe -and $p.SessionId -eq $session -and
-        [Math]::Abs($p.StartTime.ToFileTimeUtc()-$main[0].CreationDate.ToFileTimeUtc()) -lt 10) { return $p }
+        [Math]::Abs($p.StartTime.ToFileTimeUtc()-$main.CreationDate.ToFileTimeUtc()) -lt 10) { return $p }
     $p.Dispose()
 }
 
 function Invoke-PowertoolsFollowLoop($stop,$spec,[long]$notBefore) {
     $observed=$null
+    $script:followDetection=$null
     try {
         Set-PowertoolsFollowResult 'waiting'
         $lastBirth=0L
@@ -160,12 +177,34 @@ function Invoke-PowertoolsFollowLoop($stop,$spec,[long]$notBefore) {
                     continue
                 }
                 if ($observed) { $observed.Dispose(); $observed=$null }
-                $observed=Get-PowertoolsNewProcess
-                if ($observed) {
+                $scan=@{instances=0}
+                $observed=Get-PowertoolsNewProcess $scan
+                if ($scan.instances -gt 1) {
+                    # No process is safe to select. Report the first conflicting
+                    # scan once, without persisting identities or command lines.
+                    if ($script:followResult -ne 'multiple') {
+                        $script:exitAttempts=@()
+                        $script:followDetection=@{
+                            multipleCount=$scan.instances
+                            multipleSince=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                        }
+                        Set-PowertoolsFollowResult 'multiple'
+                    }
+                } elseif ($scan.otherProfile) {
+                    if ($script:followResult -ne 'arguments') {
+                        $script:exitAttempts=@()
+                        $script:followDetection=$null
+                        Set-PowertoolsFollowResult 'arguments'
+                    }
+                } elseif ($observed) {
                     $birth=$observed.StartTime.ToFileTimeUtc()
                     if ($birth -ne $lastBirth) {
                         $lastBirth=$birth
                         $script:exitAttempts=@()
+                        $now=[DateTimeOffset]::UtcNow
+                        if ($script:followResult -ne 'multiple') { $script:followDetection=@{} }
+                        $script:followDetection.selectedAt=$now.ToUnixTimeMilliseconds()
+                        $script:followDetection.ageMs=[long]($now.UtcDateTime-[DateTime]::FromFileTimeUtc($birth)).TotalMilliseconds
                         $outcome=if ($birth -lt $notBefore) { 'existing' }
                             elseif ($birth -lt $cooldown) { 'cooldown' }
                             else { Invoke-PowertoolsAutomaticRepair $birth $notBefore $stop }
@@ -176,6 +215,9 @@ function Invoke-PowertoolsFollowLoop($stop,$spec,[long]$notBefore) {
                             Set-PowertoolsFollowResult $outcome
                         }
                     }
+                } elseif ($script:followResult -in 'multiple','arguments' -and !$scan.instances) {
+                    $script:followDetection=$null
+                    Set-PowertoolsFollowResult 'waiting'
                 }
             } catch {
                 if ($script:followResult -eq 'checking') {

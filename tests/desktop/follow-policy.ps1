@@ -26,9 +26,17 @@ $updated=$plain+' '+$marker
     }
     function Get-Item($LiteralPath,[switch]$Force,$ErrorAction) {
         if ($LiteralPath -eq $missing) { return }
+        if ($LiteralPath -eq $ownerPath) {
+            $flags=if ($LiteralPath -eq $link) { [IO.FileAttributes]::ReparsePoint } else { [IO.FileAttributes]::Normal }
+            return @{PSIsContainer=$false;Attributes=$flags;Length=$ownerValue.Length}
+        }
         $flags=[IO.FileAttributes]::Directory
         if ($LiteralPath -eq $link) { $flags=$flags -bor [IO.FileAttributes]::ReparsePoint }
         return @{PSIsContainer=$true;Attributes=$flags}
+    }
+    function Get-Content($LiteralPath,[switch]$Raw,$Encoding,$ErrorAction) {
+        if ($LiteralPath -ne $ownerPath -or !$Raw -or $unreadable) { throw 'Cannot read owner' }
+        return $ownerValue
     }
     function New-ClientSample($id,$parent,$command,$born) {
         [pscustomobject]@{ProcessId=$id; ParentProcessId=$parent; SessionId=$session; ExecutablePath=$exe
@@ -94,6 +102,53 @@ $updated=$plain+' '+$marker
     $missing=$null
     $link=$mount+'\codex-home'
     if (@(Get-PowertoolsClients).Count -ne 1) { throw 'Mount test with a redirected home was ignored' }
+    # An unverified profile must block a competing launch, but must not
+    # become the process handle that puts the follower to sleep.
+    $scan=@{}
+    if ((Get-PowertoolsLaunchRoot $scan) -or !$scan.otherProfile -or $scan.instances -ne 1) { throw 'Latched onto a custom profile' }
+    $inventory+=@($original)
+    $scan=@{}
+    if ((Get-PowertoolsLaunchRoot $scan) -or $scan.instances -ne 2) { throw 'Custom profile did not block a competing launch' }
+    $link=$null
+    $scan=@{}
+    if ((Get-PowertoolsLaunchRoot $scan).ProcessId -ne 300 -or $scan.instances -ne 1) { throw 'Did not notice newly verified isolation' }
+
+    # Only the complete offline recovery launch and its own disposable home qualify.
+    $recoveryId='c'*32
+    $recovery=Join-Path ([IO.Path]::GetTempPath()) ('codex-powertools-recovery-'+$recoveryId)
+    $ownerPath=$recovery+'\owner.txt'
+    $ownerValue=$recoveryId
+    $offline=' --remote-debugging-pipe --disable-background-networking --disable-sync --disable-quic --no-first-run '+
+        '--proxy-server=http://127.0.0.1:51001 "--host-resolver-rules=MAP * ~NOTFOUND"'
+    $recoveryProfile='--user-data-dir='+$recovery+'\profile'
+    $check=$plain+' "'+$recoveryProfile+'"'+$offline
+    $inventory=@((New-ClientSample 600 14 $check 1),(New-ClientSample 601 600 $renderer 2))
+    if (@(Get-PowertoolsProcessFamily).Count) { throw 'Recovery test prevented drain' }
+    $inventory+=$tests+@($original)
+    $scan=@{}
+    if ((Get-PowertoolsLaunchRoot $scan).ProcessId -ne 300 -or $scan.instances -ne 1) { throw 'Recovery test blocked an icon launch' }
+    if ($recovery -notmatch '\s' -and !(Test-PowertoolsIsolatedClient ($plain+' '+$recoveryProfile+$offline))) {
+        throw 'Unquoted recovery profile blocked follow'
+    }
+    foreach ($line in @(($check+' --unknown'), ($check.Replace($recoveryId,($recoveryId+'0'))),
+        ($check.Replace($recovery,('C:\outside\'+(Split-Path -Leaf $recovery)))), ($check.Replace('\profile','\profile-old')),
+        ($check.Replace('127.0.0.1','0.0.0.0')), ($check.Replace(':51001',':0')), ($check.Replace(':51001',':65536')),
+        ($check.Replace(' --disable-sync','')), ($check.Replace('~NOTFOUND','localhost')), ($ordinary+$offline))) {
+        if (Test-PowertoolsIsolatedClient $line) { throw 'Unexpected recovery arguments bypassed the single-client check' }
+    }
+    foreach ($suffix in '','\profile','\user','\user\.codex','\roaming','\local','\temp','\owner.txt') {
+        $missing=$recovery+$suffix
+        if (Test-PowertoolsIsolatedClient $check) { throw 'Missing recovery fixture accepted' }
+        $missing=$null
+        $link=$recovery+$suffix
+        if (Test-PowertoolsIsolatedClient $check) { throw 'Redirected recovery fixture accepted' }
+        $link=$null
+    }
+    $unreadable=$true
+    if (Test-PowertoolsIsolatedClient $check) { throw 'Unreadable recovery owner accepted' }
+    $unreadable=$false
+    $ownerValue='d'*32
+    if (@(Get-PowertoolsClients).Count -ne 2) { throw 'Mismatched recovery owner hid a competing client' }
 }
 foreach ($launch in @($toast,$quoted,($exe+[char]9+'type=click&tag='+$tag))) {
     $item=Get-PowertoolsActivation $launch $exe
@@ -293,10 +348,14 @@ foreach ($case in $cases) {
 function Set-PowertoolsFollowResult([string]$Result) {
     $script:followResult=$Result
     $script:results.Add($Result)
+    if ($script:followDetection) { $script:detections.Add($script:followDetection.Clone()) }
+    else { $script:detections.Add($null) }
 }
-function Get-PowertoolsNewProcess {
+function Get-PowertoolsNewProcess($scan) {
     if ($script:index -ge $script:sequence.Count) { return }
     $stage=$script:sequence[$script:index++]
+    if ($stage -eq 'multiple') { $scan.instances=3; return }
+    if ($stage -eq 'custom') { $scan.instances=1; $scan.otherProfile=$true; return }
     if ($stage -eq 'idle') { return }
     $script:birth=$script:base+$script:index
     $script:steps=if ($stage -eq 'managed') { ,@('connected') } else { ,@('A') }
@@ -308,7 +367,8 @@ function Get-PowertoolsNewProcess {
 }
 $script:base=[DateTime]::UtcNow.AddSeconds(-2).ToFileTimeUtc()
 $script:results=[Collections.Generic.List[string]]::new()
-$script:sequence=@('existing','idle','ordinary','managed','idle','ordinary','managed','refused','unexpected')
+$script:detections=[Collections.Generic.List[object]]::new()
+$script:sequence=@('multiple','multiple','existing','idle','ordinary','managed','custom','custom','multiple','idle','ordinary','managed','refused','unexpected')
 $script:closed=$script:opened=$script:disposed=$script:index=$script:polls=0
 $loopSignal=New-Object PSObject
 $loopSignal | Add-Member -MemberType ScriptMethod -Name WaitOne -Value {
@@ -317,9 +377,17 @@ $loopSignal | Add-Member -MemberType ScriptMethod -Name WaitOne -Value {
     if ($timeout -eq 1500) { $script:current.HasExited=$true }
     return $script:index -ge $script:sequence.Count -and $script:current.HasExited
 }
-Invoke-PowertoolsFollowLoop $loopSignal @{ file=$PSCommandPath } ($script:base+2)
+Invoke-PowertoolsFollowLoop $loopSignal @{ file=$PSCommandPath } ($script:base+4)
 if ($script:closed -ne 3 -or $script:opened -ne 2 -or $script:disposed -ne 7 -or
-    ($script:results -join ',') -ne 'waiting,existing,checking,repaired,checking,repaired,checking,not-closed,cooldown,stopped') {
+    ($script:results -join ',') -ne 'waiting,multiple,existing,checking,repaired,arguments,multiple,waiting,checking,repaired,checking,not-closed,cooldown,stopped') {
     throw ('Follow lifecycle failed '+($script:results -join ','))
+}
+$conflict=$script:detections[1]
+$selected=$script:detections[2]
+if ($conflict.multipleCount -ne 3 -or $conflict.selectedAt -or !$conflict.multipleSince -or
+    $selected.multipleCount -ne 3 -or $selected.multipleSince -ne $conflict.multipleSince -or
+    $selected.selectedAt -lt $conflict.multipleSince -or $selected.ageMs -lt 1900 -or
+    $script:detections[3].multipleSince -or $script:detections[8].multipleSince) {
+    throw 'Missing or stale launch detection timing'
 }
 Write-Output ('passed='+$cases.Count+' lifecycle=pass')

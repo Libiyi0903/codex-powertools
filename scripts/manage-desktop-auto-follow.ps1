@@ -99,7 +99,7 @@ function Get-PowertoolsFollowStatus {
         $followPath=Join-Path $desktopStateDir 'follow.json'
         if (!(Test-Path -LiteralPath $followPath)) { $followPath=Join-Path $legacyStateDir 'follow.json' }
         $record=[IO.File]::ReadAllText($followPath) | ConvertFrom-Json
-        if ($record.result -in 'waiting','existing','managed','checking','repaired','arguments','unsafe','changed',
+        if ($record.result -in 'waiting','multiple','existing','managed','checking','repaired','arguments','unsafe','changed',
             'unready','window-timeout','input-active','input-unavailable','not-closed','launch-failed','cooldown','busy','stopped','failed') { $last=$record.result }
     } catch {}
     return @{ configured=($kind -eq 'ours'); legacy=($kind -eq 'legacy'); running=$running; last=$last }

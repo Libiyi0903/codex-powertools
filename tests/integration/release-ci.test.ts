@@ -23,6 +23,7 @@ test('the runtime ZIP boots the actual CLI without node_modules or a local check
   const { archive, manifest } = await buildPackage(process.cwd(), beta.slice(1), chosen);
   const files = unpack(archive, manifest);
   for (const file of ['install.ps1', 'scripts/installer/setup.ts', 'scripts/statusline/index.ts',
+    'scripts/desktop-guardian.ts', 'scripts/desktop-faults.ts', 'scripts/desktop-service.ts',
     'scripts/cli/index.ts', 'scripts/DesktopQuit.cs', 'src/frontend/shell/dashboard-shell.css']) assert(files.has(file), file);
   assert(!Array.from(files.keys()).some(file => /(?:\.runtime|scripts\/(?:release|diagnostics)|tests|node_modules)\//.test(file)));
   await extractFresh(target, files);
@@ -30,7 +31,8 @@ test('the runtime ZIP boots the actual CLI without node_modules or a local check
     env: { ...process.env, CODEX_HOME: work, USERPROFILE: work, HOME: work } } as const;
   assert.match(execFileSync(process.execPath, ['scripts/codex-pt.ts', '--help'], options), /codex-pt doctor/);
   execFileSync(process.execPath, ['--input-type=module', '-e',
-    "await import('./scripts/statusline/index.ts');await import('./scripts/cli/index.ts');await import('./scripts/installer/setup.ts')"],
+    "await import('./scripts/statusline/index.ts');await import('./scripts/cli/index.ts');" +
+    "await import('./scripts/installer/setup.ts');await import('./scripts/desktop-service.ts')"],
   options);
 });
 

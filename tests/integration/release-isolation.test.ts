@@ -206,5 +206,54 @@ test('a competing ready exchange interrupts rollback without leaving either prov
   assert.equal(await read('previous'), old);
   assert.equal(await read('ready'), 'biyi:' + old);
   await assert.rejects(read('rejected'), { code: 'ENOENT' });
+  assert.equal(builds.isQuarantined(failed.slice(0, 64)), false);
   assert.equal(await builds.request(), old);
+});
+
+test('recovery refuses an inconsistent pair and accepts either matching legacy receipt', async t => {
+  const { builds, read, runtime, accept } = await fixture(t);
+  const old = await accept('old'), failed = await accept('failed');
+  const pair = await read('rollback-pair');
+  assert.equal(pair, failed + '\n' + old);
+  await writeFile(runtime('rollback-pair'), old + '\n' + failed);
+  assert.equal(await builds.restorePrevious(failed, () => true), false);
+  assert.equal(await builds.rollback(failed), false);
+  assert.equal(await read('accepted'), failed);
+  await writeFile(runtime('rollback-pair'), pair);
+  await fs.unlink(runtime('previous'));
+  assert.equal(await builds.restorePrevious(failed, () => false), false);
+  assert.equal(await builds.restorePrevious(failed, () => true), true);
+  const newer = await accept('another');
+  await fs.unlink(runtime('rollback-pair'));
+  assert.equal(await builds.rollback(newer), true);
+  assert.equal(await read('accepted'), old);
+});
+
+test('a repaired worker quarantines its predecessor across a later rejection and watcher restart', async t => {
+  const { root, builds, accept, publish, read } = await fixture(t);
+  const bad = await accept('bad');
+  const hash = bad.slice(0, 64);
+  const repair = await publish('repair');
+  await (await builds.initial(true, bad)).pending!.accept();
+  await builds.reject(await publish('bad handover'));
+  const fresh = releases(root);
+  assert.equal(await read('accepted'), repair);
+  assert.equal(fresh.isQuarantined(hash), true);
+  assert.equal(fresh.rejectedSource(hash), true);
+  assert.equal(await fresh.skipAutomaticPublish(hash), true);
+  await assert.rejects(publish('bad'), WatchInterrupted);
+  const manual = await fresh.publish(hash);
+  await fresh.accept(manual);
+  assert.equal((await fresh.initial(true)).request, manual);
+  assert.equal(await read('rollback-pair'), manual + '\n' + repair);
+});
+
+test('rejecting a duplicate handover does not invalidate the live accepted build', async t => {
+  const { builds, accept } = await fixture(t);
+  const live = await accept('stable');
+  const retry = await builds.publish(await builds.fingerprint());
+  await builds.reject(retry);
+  assert.equal(await builds.request(), null);
+  assert.equal((await builds.initial(true)).request, live);
+  assert.equal(builds.isQuarantined(live.slice(0, 64)), false);
 });

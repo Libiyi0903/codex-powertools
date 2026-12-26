@@ -76,7 +76,9 @@ export function watchControl(root = project) {
       if (!current || current.run !== run) return 'stop';
       // A live transport retrying a failed worker can still accept a fix.
       // A normal startup, a paused host and a missing desktop cannot.
-      const retrying = current.phase === 'starting' && current.recovery?.result === 'retrying' &&
+      const autoSuspended = current.phase === 'paused' && current.update === 'suspended' &&
+        current.recovery?.waitingForFix === true;
+      const retrying = (current.phase === 'starting' || autoSuspended) && current.recovery?.result === 'retrying' &&
         current.recovery.stage !== 'desktop';
       if (!retrying && (current.phase !== 'connected' || !(current.summary?.windows > 0))) return 'wait';
     }

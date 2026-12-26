@@ -264,9 +264,25 @@ npm.cmd run update
 
 桌面测试驱动放在 `tests/desktop`，使用临时项目副本、独立配置和空的 `CODEX_HOME`。不要把测试脚本临时写进正在监听的 `src`。仅限隔离试验的文件可加注释 `// @powertools-isolated-only`。发布器会拒绝带标记、引入测试依赖或包含已识别桌面自动化操作的快照，包括手动发布。监听状态 `isolated-source` 表示发现这类代码，`rejected` 表示当前源码与已拒绝版本相同。
 
-客户端连接仍有效时，宿主会在原连接上重建故障工作线程。同一源码版本短时间内反复失败三次后，宿主尝试回退到上一个已验收且校验通过的版本。没有可用旧版时，宿主逐步延长重试间隔，最长 30 秒，仍可接受修复版本。用 `npm.cmd run status` 查看 `recovery` 和实际挂载状态。最近一次故障阶段、原因代码、尝试次数和恢复结果保存在 `.runtime/desktop-host/recovery.json`。
+Windows 守护进程持有客户端私有管道，独立的插件服务负责启动工作线程。用 `npm.cmd run status` 分别检查服务状态、会话绑定和恢复结果。
 
-在 Windows 上用 `npm.cmd run test:coexist` 验证两个隔离实例同时运行时的自动挂载，用 `npm.cmd run test:recovery` 验证连续故障后的回退、草稿保留和后续热更新。两项测试分别创建并清理自己的临时客户端。发现其他测试配置正在使用或整轮测试的可用内存、提交额度不足时，脚本会在启动前退出。可用 `pwsh -NoProfile -File tests/desktop/private-check.ps1 -Mode coexist -PreflightOnly` 仅运行预检。自动跟随仅排除符合项目临时目录、启动参数和进程归属条件的测试实例，遇到多个普通客户端仍会跳过重开。
+- 工作线程异常时，服务尝试在原连接上重建。同一已验收的本地版本短期内失败三次后，服务校验上一份不同内容的快照，确认没有安装切换或并发发布冲突后再回退。已回退的故障内容不会通过后台监听自动重发。
+- 无法回退时，已验收的本地版本逐步延长重试间隔。60 秒内累计六次故障后停止重试。此时可通过新发布的修复版恢复。尚未验收的版本连续失败三次会暂停。手动暂停后只能手动恢复。
+- 插件服务异常退出后，守护进程最多连续重建两次。第三次连续退出或通信损坏时进入 `protected` 状态，保留客户端进程和管道句柄，插件停止工作。待任务完成并保存草稿后，从托盘正常退出，再从原图标启动。
+- `.runtime/desktop-host/recovery.json` 记录最近一次工作线程恢复，`.runtime/desktop-host/failures.jsonl` 保存脱敏故障事件并限量轮换。已运行的旧宿主需要下次完整启动才会切换到守护进程架构。
+
+#### 隔离验收
+
+Windows 下请按需串行运行以下命令。测试使用临时目录，发现其他测试客户端或可用内存和系统提交额度不足时会中止。运行 `pwsh -NoProfile -File tests/desktop/private-check.ps1 -Mode coexist-lite -PreflightOnly` 可单独检查资源。
+
+| 命令 | 验证范围 |
+| --- | --- |
+| `npm.cmd run test:coexist-lite` | 一个真实隔离目标及两组模拟进程记录，验证自动重开、守护进程、服务和插件绑定 |
+| `npm.cmd run test:coexist` | 同时启动三个独立配置，检查另外两个真实客户端的进程身份和管道 |
+| `npm.cmd run test:guardian` | 独立 Windows 桌面，关闭第二窗口，注入工作线程和服务退出，检查回退、草稿和保护状态 |
+| `npm.cmd run test:recovery` | 在工作线程查询层注入失败，检查回退和后续热更新 |
+
+自动跟随只排除符合测试目录、启动参数和进程归属条件的实例。多个普通客户端、未知配置、已开始交互的窗口仍受保护。
 
 切到 `dev`、`main`、其他分支或分离 HEAD 时，监听暂停，客户端保留已接收的版本。无法确认分支时也会暂停。冷启动和运行中都不会加载尚未接收的自动版本。切回 `biyi` 后自动恢复。任何分支都可以运行 `npm.cmd run update` 或双击 `scripts\launchers\Publish-LocalUpdate.cmd` 手动检查并发布。
 

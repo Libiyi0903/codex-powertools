@@ -72,6 +72,7 @@ export async function radar(signal: AbortSignal, request = fetch) {
 
 const phases = {
   connected: '已连接', partial: '部分客户端已连接', paused: '已暂停', starting: '正在启动', legacy: '旧版连接',
+  protected: '插件服务不可用，保留客户端窗口', stopped: '插件已停止，保留客户端窗口',
   ordinary: '原厂窗口已打开，未挂载', detached: '已断开', inactive: '未运行', failed: '助手启动失败',
   'publish-required': '缺少可挂载的本地版本',
 };

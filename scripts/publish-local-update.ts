@@ -48,11 +48,6 @@ async function checkInputs() {
     [path, (await stat(join(project, path))).mtimeMs])));
 }
 
-async function alreadyPublished(hash: string) {
-  const key = await builds.request();
-  return !!key && key.startsWith(hash + '-') && !!await builds.resolve(key);
-}
-
 function check(...args: string[]) {
   const run = spawnSync(process.execPath, args, { cwd: project, stdio: 'inherit', windowsHide: true });
   if (run.status !== 0) throw checkFailed;
@@ -77,7 +72,7 @@ do {
       if (!branch || await gate() !== 'active' || branch !== watchBranch(project)) throw new WatchInterrupted();
     }
     const hash = await builds.fingerprint(true);
-    if (watch && builds.rejectedSource(hash) && !await alreadyPublished(hash)) {
+    if (watch && builds.rejectedSource(hash) && !builds.candidate()?.key.startsWith(hash + '-')) {
       previous = hash;
       failedInputs = '';
       await report('rejected');
@@ -89,7 +84,7 @@ do {
     }
     if (watch) {
       // On startup compare against the published payload, not the editor buffer.
-      if (await alreadyPublished(hash)) {
+      if (await builds.skipAutomaticPublish(hash)) {
         previous = hash;
         failedInputs = '';
         await report('watching');
@@ -115,7 +110,7 @@ do {
         continue;
       }
       failedInputs = '';
-      if (await alreadyPublished(hash)) continue;
+      if (await builds.skipAutomaticPublish(hash)) continue;
     }
     const key = await builds.publish(hash, watch ? beforeReady : undefined);
     console.log('本地版本 ' + key.slice(0, 10) + ' 已发布。运行中的助手将验证并切换，可用 npm.cmd run status 核对。');

@@ -81,6 +81,23 @@ function Confirm-PowertoolsRepair {
     return $shell.Popup($notice,90,'Codex Powertools · 确认重启',292) -eq 6
 }
 
+function Test-PowertoolsRecoveryClient([string]$Dir,[string]$FixtureId,[string]$Extra) {
+    # recovery-check.mjs passes the resolver rule as one quoted argument.
+    $options='\A --remote-debugging-pipe --disable-background-networking --disable-sync --disable-quic --no-first-run '+
+        '--proxy-server=http://127\.0\.0\.1:(?<port>[1-9][0-9]{0,4}) "--host-resolver-rules=MAP \* ~NOTFOUND"\z'
+    if ($Extra -cnotmatch $options -or [int]$Matches.port -gt 65535) { return $false }
+    try {
+        foreach ($suffix in '','\profile','\user','\user\.codex','\roaming','\local','\temp') {
+            $item=Get-Item -LiteralPath ($Dir+$suffix) -Force -ErrorAction Stop
+            if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+        }
+        $marker=$Dir+'\owner.txt'
+        $item=Get-Item -LiteralPath $marker -Force -ErrorAction Stop
+        if ($item.PSIsContainer -or $item.Length -ne 32 -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+        return (Get-Content -LiteralPath $marker -Raw -Encoding UTF8 -ErrorAction Stop) -ceq $FixtureId
+    } catch { return $false }
+}
+
 function Test-PowertoolsIsolatedClient([string]$Line) {
     # Only the disposable layout and argument order used by our test launchers.
     # A different profile or an extra argument must still block an ambiguous repair.
@@ -91,6 +108,9 @@ function Test-PowertoolsIsolatedClient([string]$Line) {
     $extra=$launch.Groups['args'].Value
     $temp=[regex]::Escape([IO.Path]::GetTempPath())
     $path=$launch.Groups['path'].Value
+    if ($path -cmatch ('\A(?<dir>(?i:'+$temp+')codex-powertools-recovery-(?<id>[0-9a-f]{32}))\\profile\z')) {
+        return Test-PowertoolsRecoveryClient $Matches.dir $Matches.id $extra
+    }
     if ($path -notmatch ('\A(?<dir>'+$temp+'codex-powertools-(?<test>pipe|mount)-test-[0-9a-f]{32})\\profile\z')) { return $false }
     $dir=$Matches.dir
     if ($Matches.test -eq 'mount') {

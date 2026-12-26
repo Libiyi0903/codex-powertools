@@ -23,7 +23,7 @@ function Assert-Preflight($scenario,$available,$headroom,$inventory,$expected) {
 $normal='ChatGPT.exe'
 $hidden='ChatGPT.exe --user-data-dir=C:\Temp\another-test --remote-debugging-pipe'
 $helper='ChatGPT.exe --type=renderer --user-data-dir=C:\Profile'
-foreach ($scenario in 'coexist','recovery') {
+foreach ($scenario in 'coexist','coexist-lite','recovery') {
     Assert-Preflight $scenario 16384 18GB @($normal,$hidden) 'Another test profile'
     Assert-Preflight $scenario 3390 18GB @($normal) 'Insufficient headroom'
     Assert-Preflight $scenario 16384 4GB @($normal) 'Insufficient headroom'
@@ -31,4 +31,4 @@ foreach ($scenario in 'coexist','recovery') {
 }
 Assert-Preflight 'coexist' 4284 18GB @($normal) 'Insufficient headroom'
 Assert-Preflight 'recovery' 4284 18GB @($normal) 'Preflight passed'
-Write-Output '10 desktop resource preflight cases passed without launching a client.'
+Write-Output '14 desktop resource preflight cases passed without launching a client.'

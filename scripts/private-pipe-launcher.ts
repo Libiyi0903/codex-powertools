@@ -71,11 +71,10 @@ export async function openDesktop(exe: string, isolatedRoot?: string, notificati
   const input = child.stdio[3], output = child.stdio[4];
   if (!input || !output || !('write' in input) || !('read' in output)) throw new Error('No inherited pipes');
   const pipe = desktopPipe(input, output);
-  child.once('error', pipe.close);
+  // A ChildProcess error alone does not prove that a running client exited.
+  // Keep its handles referenced until process exit, even if the plugin stops.
+  child.on('error', () => { if (!child.pid) pipe.close(); });
   child.once('exit', pipe.close);
-  // Stopping Powertools should release only our connection, not own the
-  // lifetime of the desktop. The two pipe handles keep the helper alive.
-  child.unref();
   return { child, pipe };
 }
 

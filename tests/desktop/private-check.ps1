@@ -1,12 +1,12 @@
 ﻿#requires -Version 7.4
 [CmdletBinding()]
-param([ValidateSet('managed','ordinary','repair','background','auto','auto-visible','taskbar','notification','lifecycle','activity','coexist','recovery')][string]$Mode='managed',
+param([ValidateSet('managed','ordinary','repair','background','auto','auto-visible','taskbar','notification','lifecycle','activity','coexist','coexist-lite','recovery')][string]$Mode='managed',
     [switch]$PreflightOnly)
 $ErrorActionPreference='Stop'
 $package=Get-AppxPackage OpenAI.Codex
 if (@($package).Count -ne 1) {throw 'No unique desktop installation'}
 $exe=Join-Path $package.InstallLocation 'app\ChatGPT.exe'
-if ($Mode -in 'coexist','recovery') {
+if ($Mode -in 'coexist','coexist-lite','recovery') {
     # Profile separation protects data, not memory. Don't add load on top
     # of an unrelated isolated run, even if it has no visible windows.
     $count=if ($Mode -eq 'coexist') { 3 } else { 1 }
@@ -33,8 +33,8 @@ $dir=Join-Path $parent $name
 $null=New-Item -ItemType Directory -Path $dir
 $exit=1
 try {
-    if ($Mode -eq 'coexist') {
-        & node.exe (Join-Path $PSScriptRoot 'coexist.ts') $exe $dir
+    if ($Mode -in 'coexist','coexist-lite') {
+        & node.exe (Join-Path $PSScriptRoot 'coexist.ts') $exe $dir $Mode
         $exit=$LASTEXITCODE
     } elseif ($Mode -eq 'lifecycle') {
         & (Join-Path $PSScriptRoot 'lifecycle.ps1') -FixtureRoot $dir -Executable $exe
@@ -48,8 +48,9 @@ try {
     }
 } finally {
     for ($i=0;$i -lt 20;$i++) {
-        $running=@(Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'" |
-            Where-Object { $_.ExecutablePath -eq $exe -and $_.CommandLine.Contains($dir) })
+        $running=@(Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe' OR Name='node.exe'" |
+            Where-Object { ($_.ExecutablePath -eq $exe -or $_.Name -eq 'node.exe') -and
+                $_.CommandLine -and $_.CommandLine.Contains($dir) })
         if (!$running.Count) { break }
         Start-Sleep -Milliseconds 300
     }

@@ -1,7 +1,9 @@
 # Called only with the fresh test root allocated by private-check.ps1.
 param([Parameter(Mandatory)][string]$FixtureRoot, [Parameter(Mandatory)][string]$Executable,
-    [ValidatePattern('^[1-9][0-9]*,[1-9][0-9]*$')][string]$PeerIds)
+    [ValidatePattern('^[1-9][0-9]*,[1-9][0-9]*$')][string]$PeerIds,
+    [ValidatePattern('^[a-f0-9]{32},[a-f0-9]{32}$')][string]$PeerRoots)
 $ErrorActionPreference='Stop'
+if ($PeerIds -and $PeerRoots) { throw 'Expected either simulated or live peers' }
 $dir=(Resolve-Path -LiteralPath $FixtureRoot).ProviderPath
 $parent=(Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).ProviderPath
 $name=Split-Path -Leaf $dir
@@ -45,7 +47,7 @@ function Edit-FixtureScript($file,[string]$from,[string]$to) {
     if ($body.Split([string[]]@($from),[StringSplitOptions]::None).Count -ne 2) { throw "Unexpected fixture source: $file" }
     [IO.File]::WriteAllText($path,$body.Replace($from,$to),[Text.UTF8Encoding]::new($true))
 }
-foreach ($file in 'control-desktop-plugin.ps1','watch-desktop-launch.ps1','manage-desktop-auto-follow.ps1','legacy-desktop.json') {
+foreach ($file in 'control-desktop-plugin.ps1','repair-desktop-connection.ps1','watch-desktop-launch.ps1','manage-desktop-auto-follow.ps1','legacy-desktop.json') {
     $path=Join-Path $scripts $file
     $body=[IO.File]::ReadAllText($path).Replace('\CodexPowertools','\'+$name)
     [IO.File]::WriteAllText($path,$body,[Text.UTF8Encoding]::new($file -ne 'legacy-desktop.json'))
@@ -57,6 +59,16 @@ if ($PeerIds) {
     $peers=@(Get-FixturePeers)
     if ($peers[0].flag -eq $peers[1].flag) { throw 'Need two independent profiles' }
     [IO.File]::WriteAllLines((Join-Path $dir 'peer-flags.txt'),[string[]]$peers.flag)
+} elseif ($PeerRoots) {
+    $flags=foreach ($suffix in $PeerRoots.Split(',')) {
+        $sibling=Join-Path $parent ('codex-powertools-pipe-test-'+$suffix)
+        if ($sibling -eq $dir) { throw 'Target cannot be a simulated sibling' }
+        '--user-data-dir='+(Join-Path $sibling 'profile')
+    }
+    if ($flags[0] -eq $flags[1]) { throw 'Need two independent profiles' }
+    [IO.File]::WriteAllLines((Join-Path $dir 'simulated-flags.txt'),[string[]]$flags)
+}
+if ($PeerIds -or $PeerRoots) {
     Edit-FixtureScript 'desktop-plugin-host.ts' 'openDesktop(exe, dir, process.argv[3])' 'openDesktop(exe, dir, process.argv[3], true)'
 }
 $repair='repair-desktop-connection.ps1'
@@ -69,8 +81,25 @@ $flag=[regex]::Escape($fixtureFlag)
 $fixturePrefix='\A(?<program>"[^"]+"|\S+)[ \t]+(?:"'+$flag+'"|'+$flag+')(?=[ \t]|\z)'
 $peerPath=Join-Path $root 'peer-flags.txt'
 $peerFlags=if (Test-Path -LiteralPath $peerPath) { [IO.File]::ReadAllLines($peerPath) }
+$mockPath=Join-Path $root 'simulated-flags.txt'
+$mockFlags=if (Test-Path -LiteralPath $mockPath) { [IO.File]::ReadAllLines($mockPath) }
 function Get-FixtureInventory {
     $main=0
+    # No simulated process receives a real PID. Check the same on-disk
+    # directory layout and helper ancestry as the three-client scenario.
+    foreach ($mockFlag in $mockFlags) {
+        $id=-100-($main*2)
+        $created=(Get-Item -LiteralPath ($mockFlag.Substring('--user-data-dir='.Length))).CreationTime
+        [pscustomobject]@{
+            SessionId=$session; ExecutablePath=$exe; ProcessId=$id; ParentProcessId=0; CreationDate=$created
+            CommandLine='"'+$exe+'" "'+$mockFlag+'" --remote-debugging-pipe'
+        }
+        [pscustomobject]@{
+            SessionId=$session; ExecutablePath=$exe; ProcessId=($id-1); ParentProcessId=$id
+            CreationDate=$created.AddMilliseconds(1); CommandLine='"'+$exe+'" --type=renderer'
+        }
+        $main++
+    }
     foreach ($p in Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'") {
         if (!$p.CommandLine -or $p.SessionId -ne $session -or $p.ExecutablePath -ne $exe) { continue }
         if ($p.CommandLine -cmatch $fixturePrefix) {
@@ -81,7 +110,9 @@ function Get-FixtureInventory {
         if ($p.CommandLine -notmatch '(?:^|\s)--type=') { $main++ }
         $p
     }
-    if ($peerFlags -and $main -eq 3) { [IO.File]::WriteAllText((Join-Path $root 'three.seen'),'3') }
+    if (($peerFlags -or $mockFlags) -and $main -eq 3 -and !(Test-Path -LiteralPath (Join-Path $root 'three.seen'))) {
+        [IO.File]::WriteAllText((Join-Path $root 'three.seen'),'3')
+    }
 }
 function Get-PowertoolsActivation(
 '@
@@ -142,7 +173,7 @@ if ($spec.file -ne (Join-Path $dir 'Codex Powertools.lnk') -or $spec.directory -
 if (!(Get-Command Get-PowertoolsFollowEvent).Definition.Contains("Local\${name}FollowStop")) { throw 'Unexpected stop event' }
 if ((Add-PowertoolsLoginLink $spec) -ne 'installed') { throw 'Test link not installed' }
 Add-Type -Path (Join-Path $scripts 'DesktopQuit.cs')
-Add-Type -Path (Join-Path $PSScriptRoot 'input-fixture.cs')
+if (!$PeerIds -and !$PeerRoots) { Add-Type -Path (Join-Path $PSScriptRoot 'input-fixture.cs') }
 function Get-FixtureClients {
     Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'" | Where-Object {
         $_.ExecutablePath -eq $Executable -and $_.CommandLine -cmatch $expectedPrefix -and $_.CommandLine -notmatch '(?:^|\s)--type='
@@ -151,6 +182,11 @@ function Get-FixtureClients {
 function Wait-ForFixture([string]$stage,[scriptblock]$check,[int]$seconds=20) {
     $end=[DateTime]::UtcNow.AddSeconds($seconds)
     do {
+        if ($PeerRoots -and $stage -in 'automatic reopen','composer and binding') {
+            $free=(Get-CimInstance -ClassName Win32_OperatingSystem).FreePhysicalMemory
+            if ($free -lt 3328*1024) { throw 'Fixture stopped to preserve memory headroom' }
+            $script:minimumMiB=[Math]::Min([long]$script:minimumMiB,[long]($free/1024))
+        }
         if (& $check) { return }
         Start-Sleep -Milliseconds 250
     } while ([DateTime]::UtcNow -lt $end)
@@ -193,6 +229,7 @@ function Invoke-Scenario([string]$scenario) {
     $retry=$scenario -eq 'first-exit-failed'
     $activation=if ($scenario -in 'update','input-active','outside-input' -or $retry) { '--codex-update-attempt='+[guid]::NewGuid().ToString() } else { '' }
     [IO.File]::WriteAllText((Join-Path $dir 'scenario.txt'),$scenario)
+    $script:minimumMiB=[long]::MaxValue
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $initial=& node.exe $helper $dir $Executable $activation
     if ($LASTEXITCODE -or $initial -notmatch '^[1-9][0-9]*$') { throw 'Native launch failed' }
@@ -262,9 +299,28 @@ function Invoke-Scenario([string]$scenario) {
         $status.bound -ne 1 -or $status.release -ne $release -or $status.contextVisible -ne 1 -or $status.speedVisible -ne 1) {
         throw ('Unexpected mount: '+($status | ConvertTo-Json -Compress))
     }
+    if ($PeerIds -or $PeerRoots) {
+        $run=(Read-FixtureState).run
+        $owner=$next[0].ParentProcessId
+        $guardian=Get-CimInstance Win32_Process -Filter "Name='node.exe' AND ProcessId=$owner"
+        $service=@(Get-CimInstance Win32_Process -Filter "Name='node.exe' AND ParentProcessId=$owner" |
+            Where-Object { $_.CommandLine.Contains((Join-Path $scripts 'desktop-service.ts')) -and $_.CommandLine.Contains($run) })
+        if (!$guardian -or !$guardian.CommandLine.Contains((Join-Path $scripts 'desktop-plugin-host.ts')) -or
+            $guardian.CreationDate -gt $next[0].CreationDate -or $service.Count -ne 1 -or
+            $service[0].CreationDate -lt $guardian.CreationDate -or (Get-Process -Id $newId).MainWindowHandle -ne 0) {
+            throw 'Expected one hidden desktop with a matching guardian and service'
+        }
+        [pscustomobject]@{guardian=$owner;service=$service[0].ProcessId;targetHidden=$true} | ConvertTo-Json -Compress
+    }
     $steps=@(Get-Content $events | Select-Object -Skip $before)
     $attempts=@(Get-Content $exits | Select-Object -Skip $exitCount | ConvertFrom-Json)
     $diagnostic=Get-Content -LiteralPath (Join-Path $desktopStateDir 'follow.json') -Raw | ConvertFrom-Json
+    $selection=$diagnostic.detection
+    if (!$selection.selectedAt -or $selection.selectedAt -gt $diagnostic.time -or
+        $null -eq $selection.ageMs -or $selection.ageMs -lt 0 -or $selection.ageMs -gt 120000 -or
+        (($PeerIds -or $PeerRoots) -and $selection.multipleSince)) {
+        throw 'Missing detection timing or test peers treated as competing icon launches'
+    }
     $codes=if ($retry) { '351,0' } else { '0' }
     $stages=if ($retry) { 'shutdown,closed' } else { 'closed' }
     if (($steps -join ',') -notmatch '^(waiting,)?checking,repaired$' -or
@@ -276,19 +332,24 @@ function Invoke-Scenario([string]$scenario) {
         throw "Unexpected repair for $scenario, attempts=$($attempts.code -join ','), stages=$($diagnostic.exits.stage -join ',')"
     }
     [pscustomobject]@{scenario=$scenario; initial=$first.Id; replacement=$newId; seconds=[Math]::Round($timer.Elapsed.TotalSeconds,1)
-        follow=$steps; release=$release; privatePipe=$status.privatePipe; mount=$status.mount; bound=$status.bound
+        follow=$steps; selectedAfterMs=$selection.ageMs; release=$release; privatePipe=$status.privatePipe; mount=$status.mount; bound=$status.bound
         context=$status.contextVisible; speed=$status.speedVisible; inline=$true; git=$true; draftIntact=$true
         packageIdentity=$true; onlyPipeAfterRestart=$true; automaticExits=$attempts.Where({$_.code -eq 0}).Count
         exitCodes=@($attempts.code); requestMs=@($attempts.requestMs); simulatedReadinessMs=$attempts[0].probeMs} | ConvertTo-Json -Compress
 }
 try {
-    if ($PeerIds) {
+    if ($PeerIds -or $PeerRoots) {
         Start-TestLogin
         Wait-ForFixture 'watcher first' { (Get-PowertoolsFollowStatus).last -eq 'waiting' }
-        Invoke-Scenario 'coexist'
-        if (!(Test-Path -LiteralPath (Join-Path $dir 'three.seen')) -or
-            (Compare-Object $peers @(Get-FixturePeers) -Property id,birth,flag)) { throw 'Missing or replaced sibling' }
-        [pscustomobject]@{concurrentClients=3;peerIdentitiesPreserved=2} | ConvertTo-Json -Compress
+        $scenarioName=if ($PeerRoots) { 'coexist-lite' } else { 'coexist' }
+        Invoke-Scenario $scenarioName
+        if (!(Test-Path -LiteralPath (Join-Path $dir 'three.seen'))) { throw 'Missing sibling records' }
+        if ($PeerRoots) {
+            [pscustomobject]@{concurrentClients=1;simulatedPeers=2;minimumFreeMiB=$script:minimumMiB} | ConvertTo-Json -Compress
+        } else {
+            if (Compare-Object $peers @(Get-FixturePeers) -Property id,birth,flag) { throw 'Replaced sibling' }
+            [pscustomobject]@{concurrentClients=3;peerIdentitiesPreserved=2} | ConvertTo-Json -Compress
+        }
         return
     }
     Invoke-Scenario 'app-first'
@@ -311,5 +372,15 @@ try {
     throw
 } finally {
     try { Stop-TestLogin } finally { Close-Fixture }
-    Start-Sleep -Seconds 2
+    if ($PeerIds -or $PeerRoots) {
+        # The guardian may spend up to three seconds draining the service.
+        # Never delete its private state while either process is still alive.
+        Wait-ForFixture 'guardian and service exit' {
+            $remaining=@(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object {
+                $_.CommandLine -and ($_.CommandLine.Contains((Join-Path $scripts 'desktop-plugin-host.ts')) -or
+                    $_.CommandLine.Contains((Join-Path $scripts 'desktop-service.ts')))
+            })
+            return !$remaining.Count
+        }
+    } else { Start-Sleep -Seconds 2 }
 }
