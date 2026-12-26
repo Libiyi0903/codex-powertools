@@ -9,7 +9,7 @@
   <img src="src/resource/readme/overview.svg" alt="输入框上方是 atlas 项目和 main 分支，批准按钮右侧依次显示上下文已用 54%、生成速度 48.0 tok/s 和剩余额度 88% / 74%">
 </picture>
 
-**免安装预览**　下载 [输入框工具栏](src/resource/previews/composer-panel.html) 或 [周期概览与重置雷达](src/resource/previews/usage-overview-and-reset-radar.html) 的 HTML 文件，用浏览器打开。预览和图解均使用模拟数据。
+**免安装预览**　下载 [输入框工具栏](src/resource/previews/composer-panel.html) 或 [用量概览与重置雷达](src/resource/previews/usage-overview-and-reset-radar.html) 的 HTML 文件，用浏览器打开。预览和图解均使用模拟数据。
 
 ## 安装与启动
 
@@ -141,15 +141,23 @@ Get-FileHash -Algorithm SHA256 -LiteralPath $zip
   </picture>
 </p>
 
-### 3、周期概览
+### 3、用量概览
 
-点击侧栏「更多」下方的 **Powertools**，查看本轮周限额内的请求数、Token、用量热力图和模型运行情况。无法确认重置时间时，可切换到「近 7 日（含今天）」。参考费用按[标准 API 费率](https://developers.openai.com/api/docs/pricing)估算，实际扣费以账单为准。
+点击侧栏「更多」下方的 **Powertools**，默认查看「本轮周限额内用量」。顶部显示数据更新时间、距周限额重置的时间和统计起止时间。切换统计范围时，周限额倒计时保持可见，重置时间无法核实时显示「—」。最近 24 小时从数据更新时间往前推算，近 7 日和近 30 日按本地日历统计，均含今天。参考费用按[标准 API 费率](https://developers.openai.com/api/docs/pricing)估算，实际扣费以账单为准。
 
-桌面概览按所选周期汇总当前成员在本机的全部用量，包括桌面、CLI 和来源未知的记录。点击周期右侧的圆形按钮即可刷新，已选周期保持不变。重置雷达的同步按钮在「上次同步」旁，只更新公共预告和历史记录，仍遵守数据源的缓存周期。查看个人额度和重置卡请点「核验账号」，查询插件新版本请在设置页点「检查更新」。
+桌面概览汇总当前成员在本机的桌面、CLI 和来源未知的记录。**模型请求次数**按有用量记录的响应 ID 去重，以千分位显示完整次数。一轮对话可包含多次响应，**轮次结果**按结束时间单独统计完成、失败和中断。Token 用量从 1,000 起用 K、M、B 缩写，悬停可查看完整数值。
+
+点击概览顶部更新时间右侧的圆形按钮即可刷新，已选周期保持不变。重置雷达的同步按钮在「上次同步」旁，只更新公共预告和历史记录，仍遵守数据源的缓存周期。查看个人额度和重置卡请点「核验账号」，查询插件新版本请在设置页点「检查更新」。
+
+在「模型健康时间线」下方，**Token 分布**和**费用分布**按模型显示用量及占比，费用占比只计算已定价的响应。点击图例可查看模型明细。
+
+**按工作目录统计**依据每轮记录的工作目录归组，包含未加入项目的会话。Windows 默认会话目录附上目录日期，例如「报告 · 2026/12/26」。仍有重名的目录用「同名目录 A、B」区分，无法确认的记录归入「未归属」。切换 Token、请求或费用后，可展开目录查看各模型的用量。
+
+**模型数据**还显示缓存命中率、平均首 Token 延迟和正文速度。概览只统计所选周期内可归属到单一模型的已完成轮次的计时样本，滚动窗口按会话分开计算。会话面板会即时计入当前轮已结束的回复片段。缺少可靠记录时显示「—」。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/usage-overview-dark.png">
-  <img src="src/resource/readme/usage-overview.png" alt="周期概览示例，本轮周限额内记录了 306 次请求、896.6 万 Token 和 34.92 美元参考费用，下方是用量热力图和模型健康时间线">
+  <img src="src/resource/readme/usage-overview.png" alt="用量概览示例，本轮周限额内记录了 306 次请求、8.97M Token 和 34.92 美元参考费用，下方是轮次结果、用量热力图和模型健康时间线">
 </picture>
 
 ### 4、重置雷达
@@ -285,7 +293,7 @@ npm.cmd run update
 
 ### 3、哪些数据会联网？
 
-- **本机统计**　插件通过私有管道连接客户端，在本机读取会话记录，不上传对话正文。周期概览只统计能确认属于当前工作空间和成员的记录。
+- **本机统计**　插件通过私有管道连接客户端，在本机读取会话记录，不上传对话正文。用量概览只统计能确认属于当前工作空间和成员的记录。
 - **账号额度**　优先使用客户端读数，必要时向官方服务查询。
 - **版本检查**　请求项目的 GitHub 公开发行信息和 Windows 清单。手动确认或满足已授权的空闲更新条件后才下载 ZIP。检查不附带对话、项目路径和用户凭据。
 - **公开预告**　默认从 [Codex Resets](https://codex-resets.com/) 同步，异常时使用 [Reset Beacon](https://resetbeacon.com/)。第三方请求不含账号、会话或额度信息。
@@ -298,7 +306,7 @@ npm.cmd run update
 
 ## 致谢
 
-- 感谢 WhiteBr1ck 和 [agy-powertools](https://github.com/WhiteBr1ck/agy-powertools) 的贡献者。输入框的上下文圆环、速度表和配色规则改编自该项目的[原始实现](https://github.com/WhiteBr1ck/agy-powertools/blob/74a9856010c0d826a5d5f77bfba29b2582c54fb4/lib/native-ui.js#L8151-L8204)，周期概览也参考了它的用量统计方式。
+- 感谢 WhiteBr1ck 和 [agy-powertools](https://github.com/WhiteBr1ck/agy-powertools) 的贡献者。输入框的上下文圆环、速度表和配色规则改编自该项目的[原始实现](https://github.com/WhiteBr1ck/agy-powertools/blob/74a9856010c0d826a5d5f77bfba29b2582c54fb4/lib/native-ui.js#L8151-L8204)，用量概览也参考了它的用量统计方式。
 - 感谢 [Codex Resets](https://codex-resets.com/) 提供公开的额度重置预告和历史记录，供重置雷达展示。
 
 ## 许可证
