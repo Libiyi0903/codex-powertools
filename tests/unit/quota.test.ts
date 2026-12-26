@@ -40,6 +40,15 @@ test('keyed limits win, short is outside weekly, legacy single window and actual
   assert.equal(model({ ...short, usedPercent: 0 }).items[0]?.percent, '100%');
 });
 
+test('quota tone follows the unrounded balance for short and weekly windows', () => {
+  for (const source of [short, week]) {
+    assert.deepEqual([0, 50, 50.01, 81, 99.99, 100].map(usedPercent =>
+      model({ ...source, usedPercent }).items[0]?.tone),
+      ['healthy', 'healthy', 'warning', 'warning', 'warning', 'critical']);
+  }
+  assert.equal(describeQuota({ state: 'network' }, now).items.length, 0);
+});
+
 test('no quota is borrowed from other meters, history, malformed or conflicting records', () => {
   for (const bad of [null, {}, keyed(null), { rate_limits: { primary: week } },
     { rateLimitsByLimitId: { other: { primary: week } }, rateLimits: { primary: short } },

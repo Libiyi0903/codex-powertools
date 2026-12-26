@@ -12,22 +12,21 @@ export function createQuotaUI(describe: typeof describeQuota, request: () => voi
   const span = (cls: string, text = '') => el('span', cls, text);
   type Model = ReturnType<typeof describe>;
   type Item = Model['items'][number];
-  const isLow = (item: Item) => item.remaining < 20;
-  const chipColor = (item: Item) => isLow(item) ? 'var(--critical)' :
-    item.remaining < 50 ? 'var(--warning)' : 'var(--healthy)';
+  const chipColor = (item: Item) => 'var(--' + item.tone + ')';
   function rings(items: Item[], size: number) {
     const single = items.length === 1 ? items[0] : undefined;
     const center = items.length ? 9 : 24;
     const s = svg('svg', { viewBox: `0 0 ${center * 2} ${center * 2}`, width: size, height: size,
       fill: 'none', 'aria-hidden': 'true', class: 'quota-rings' });
     if (!items.length) {
-      s.append(svg('circle', { cx: 24, cy: 24, r: 19, stroke: 'var(--dim)',
+      s.append(svg('circle', { cx: 24, cy: 24, r: 19, stroke: 'currentColor',
         'stroke-width': 4, 'stroke-dasharray': '4 5', 'stroke-linecap': 'round' }));
     }
     items.forEach((item, i) => {
       const attrs = { cx: center, cy: center, r: single ? 6.5 : i ? 4.1 : 7.4,
         'stroke-width': single ? 1.9 : 2, stroke: chipColor(item) };
-      s.append(svg('circle', { ...attrs, opacity: i ? .22 : .2 }));
+      s.append(svg('circle', { ...attrs, opacity: item.remaining === 0 ? 1 : .2,
+        'stroke-dasharray': item.remaining === 0 ? '1.5 2' : 'none' }));
       if (item.remaining > 0) s.append(svg('circle', { ...attrs, pathLength: 100,
         transform: `rotate(-90 ${center} ${center})`, 'stroke-linecap': item.remaining < 3 ? 'butt' : 'round',
         'stroke-dasharray': item.remaining + ' 100', 'data-minutes': item.minutes }));
@@ -51,6 +50,7 @@ export function createQuotaUI(describe: typeof describeQuota, request: () => voi
   function drawChip(model: Model) {
     chip.replaceChildren(rings(model.items, model.items.length > 1 ? 17 : 16));
     chip.dataset.state = model.state;
+    chip.toggleAttribute('data-failed', ['network', 'timeout', 'failed', 'unavailable'].includes(model.state));
     if (model.items.length) {
       model.items.forEach((item, i) => {
         if (i) chip.append(span('quota-divider', '/'));
@@ -186,7 +186,7 @@ export function createQuotaUI(describe: typeof describeQuota, request: () => voi
       for (const item of items) {
         const block = html('quota-period');
         block.dataset.minutes = String(item.minutes);
-        if (isLow(item)) block.classList.add('quota-low');
+        block.style.setProperty('--quota-tone', chipColor(item));
         const heading = html('quota-line quota-heading');
         const remaining = span('quota-balance', '剩余 ');
         const percent = span('quota-percent', item.percent);
@@ -211,6 +211,7 @@ export function createQuotaUI(describe: typeof describeQuota, request: () => voi
       for (const refreshClock of updateClocks) refreshClock(model);
     } else {
       const notice = html('quota-notice');
+      notice.toggleAttribute('data-failed', chip.hasAttribute('data-failed'));
       notice.setAttribute('role', 'status');
       notice.append(rings([], 32), html('muted', model.message));
       main.append(notice);

@@ -30,18 +30,19 @@ svg{display:block;flex:none}
   pointer-events:auto;-webkit-app-region:no-drag;
   font:550 12px/16px Bahnschrift,"Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
   font-variant-numeric:tabular-nums;border-radius:7px;height:26px;padding:0 5px;min-width:26px}
+.chip.quota-chip,.quota-notice .quota-rings {color:var(--neutral)}
 .chip[data-tone=healthy] {color:var(--healthy)}
 .chip[data-tone=warning] {color:var(--warning)}
-.chip[data-tone=critical] {color:var(--critical)}
+.chip[data-tone=critical],[data-failed] .quota-rings {color:var(--critical)}
 .quota-chip:has(.quota-chip-label:only-of-type) {gap:4px}
 .chip[data-metric=session] line {transform-origin:12px 12.2px}
 @media (prefers-reduced-motion:no-preference) {
   .chip[data-metric=session] line {transition:transform 220ms ease-out}
 }
 .quota-chip-label {display:inline-flex;align-items:baseline;gap:3px}
-.quota-divider {margin:0 -2px;color:var(--neutral);opacity:.5;font-size:.85em}
+.quota-divider {margin:0 -2px;color:var(--neutral);font-size:.85em}
 .quota-short {font-size:11px}
-.quota-panel {--quota-blue:light-dark(#2675c9,#71b6ff)}
+.quota-panel {--quota-blue:var(--blue)}
 .quota-line,.quota-source,.quota-refresh,.quota-notice {display:flex;align-items:center}
 .quota-line {justify-content:space-between;gap:2px 6px;flex-wrap:wrap;overflow-wrap:anywhere}
 .quota-group {border-top:1px solid var(--line);padding-top:7px;font-size:11px}
@@ -49,12 +50,11 @@ svg{display:block;flex:none}
 .quota-period {margin-top:8px}
 .quota-heading {font-weight:550}
 .quota-balance {font-size:11.5px;font-weight:400;color:var(--muted)}
-.quota-percent {font-size:14px;font-weight:650;color:var(--ink)}
-.quota-low .quota-percent,.quota-delta[data-status=depleted] {color:var(--critical)}
+.quota-percent {font-size:14px;font-weight:600;color:var(--quota-tone)}
+.quota-delta[data-status=depleted] {color:var(--critical)}
 .quota-reset {font-size:11.5px;color:var(--muted)}
 .quota-meter {height:6px;position:relative;border-radius:4px;margin:4px 0 5px;background:var(--line)}
-.quota-meter i {display:block;height:100%;min-width:1px;border-radius:inherit;background:var(--quota-blue)}
-.quota-low .quota-meter i {background:var(--critical)}
+.quota-meter i {display:block;height:100%;min-width:1px;border-radius:inherit;background:var(--quota-tone)}
 .quota-mark {position:absolute;top:-2px;transform:translateX(-1px);overflow:visible;color:var(--muted)}
 .quota-pace {font-size:12px;line-height:1.65;margin-top:9px;background:var(--tint);border-radius:9px;padding:6px 9px}
 .quota-legend {font-size:11px;color:var(--muted);margin-bottom:2px}
@@ -65,9 +65,10 @@ svg{display:block;flex:none}
 .quota-forecast {color:var(--muted)}
 .quota-notice {gap:12px;padding:12px 0;line-height:1.6}
 .quota-refresh {gap:5px;font-size:11.5px;padding:4px 6px;margin-left:auto;color:var(--muted);border-radius:7px}
-.quota-refresh:disabled {opacity:.65;cursor:default}
+.quota-refresh:disabled {cursor:default;color:var(--muted);background:none}
 :host([data-dense]) {--powertools-chip-gap:1px}
 :host([data-dense]) .chip {gap:4px;padding:0 4px;font-size:11px}
+:host([data-dense]) .quota-chip-label {gap:1px}
 :host([data-dense]) .quota-divider {margin:0 -1px}
 :host([data-compact]) .chip span {display:none}
 .panel {

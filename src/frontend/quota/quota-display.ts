@@ -40,12 +40,16 @@ export function describeQuota(view: QuotaView, now: number) {
     if (minutes < 60) return Math.floor(minutes) + ' 分钟';
     return Number((days * 24).toFixed(1)) + ' 小时';
   }
+  // The footer, quota popover and radar share the unrounded balance.
+  function tone(remaining: number): 'healthy' | 'warning' | 'critical' {
+    return remaining === 0 ? 'critical' : remaining < 50 ? 'warning' : 'healthy';
+  }
   const items = (view.state === 'ready' ? view.windows : [])
     .filter(w => w.resetsAt === null || w.resetsAt * 1000 > now)
     .map(w => {
       const until = w.resetsAt === null ? null : w.resetsAt * 1000 - now;
       return {
-        ...w, ...label(w.minutes), percent: pct(w.remaining, true),
+        ...w, ...label(w.minutes), percent: pct(w.remaining, true), tone: tone(w.remaining),
         reset: w.resetsAt === null ? '未提供重置时间' : dateTime(w.resetsAt),
         countdown: until === null ? null : duration(Math.ceil(until / 1000)),
       };
