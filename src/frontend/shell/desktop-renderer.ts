@@ -453,13 +453,13 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
   }
   addEventListener('pagehide', dispose, { once: true });
   let account: ReturnType<typeof watchDesktopQuota> | undefined;
-  function resetAccount() {
+  function resetAccount(rechecking = false) {
     refreshQuota = false;
     for (const action of ['verify', 'usage', 'local'] as const) {
       const index = trackerActions.indexOf(action);
       if (index !== -1) trackerActions.splice(index, 1);
     }
-    tracker?.clearAccount();
+    tracker?.clearAccount(rechecking);
     for (const pane of panes.values()) pane.resetAccount();
   }
   function startEnhancements() {

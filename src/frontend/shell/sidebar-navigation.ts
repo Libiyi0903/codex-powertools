@@ -506,6 +506,11 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
         nativePopupOpen()) return;
     e.preventDefault();
     e.stopImmediatePropagation();
+    const dragging = root.querySelector('.pill[data-dragging]');
+    if (dragging) {
+      dragging.dispatchEvent(new Event('cancel'));
+      return;
+    }
     close();
   }, { signal, capture: true });
   // Only a deliberate destination change leaves this page. A split handle

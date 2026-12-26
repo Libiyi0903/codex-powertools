@@ -1,5 +1,6 @@
 import { createDom } from './dom.ts';
 import { dashboardControls } from './dashboard-controls.ts';
+import { segmentedControl } from './segmented-control.ts';
 import { mountSettings } from './settings.ts';
 import { mountRadar } from '../reset-radar/radar-panel.ts';
 import type { DashboardAction, DashboardView } from '../../contracts/dashboard.ts';
@@ -17,19 +18,18 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
     changed: () => void, settingsOnly = false) {
   const { el, box } = createDom();
   const controls = dashboardControls();
-  const { icon, button } = controls;
+  const { icon } = controls;
   let radar = settingsOnly ? undefined : mountRadar(describe, dispatch, controls);
   let timer: number | undefined;
   let quota: QuotaView = { state: 'loading' };
-  const pages = ['overview', 'radar', 'settings'] as const;
+  const navigation = segmentedControl('Powertools 视图', { overview:'概览', radar:'重置雷达', settings:'设置' },
+    key => switchPage(key), 'tablist');
+  const { node:tabs, keys:pages } = navigation;
   let page: typeof pages[number] = 'overview';
   let requestedVersion: string | undefined;
   let overview: ReturnType<typeof mountOverview> | undefined;
   let usageRevision: number | undefined;
   let localRevision: number | undefined, supportsLocal = false;
-  const tabs = box('pill tabs');
-  tabs.setAttribute('role', 'tablist');
-  tabs.setAttribute('aria-label', 'Powertools 视图');
   const toolbar = box('toolbar', box('brand', box('tile', icon('logo')), 'Powertools'),
     box('controls', tabs));
   const overviewPane = box('overview');
@@ -37,16 +37,27 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
   const settings = mountSettings(dispatch, controls);
   const scroll = box('scroll', box('content', overviewPane, radarPane, settings.pane));
   const views = { overview: overviewPane, radar: radarPane, settings: settings.pane };
-  for (const key of pages) {
-    const tab = button(({overview:'概览',radar:'重置雷达',settings:'设置'})[key], '', () => switchPage(key));
+  const positions = new Map<typeof pages[number], number>();
+  let pendingTop: number | undefined;
+  let revoked = false;
+  // Settings are rebuilt after their snapshot arrives. A hidden overview may
+  // also have withdrawn a stale board while the same account refreshes.
+  function restorePosition(loaded: boolean) {
+    if (pendingTop === undefined) return;
+    scroll.scrollTop = pendingTop;
+    if (loaded || Math.abs(scroll.scrollTop - pendingTop) < 1) pendingTop = undefined;
+  }
+  for (const event of ['wheel', 'pointerdown', 'keydown', 'touchstart']) {
+    scroll.addEventListener(event, () => { pendingTop = undefined; }, { passive: true });
+  }
+  for (const [index, key] of pages.entries()) {
+    const tab = navigation.buttons[index]!;
     const pane = views[key];
     pane.id = 'pt-' + key;
     tab.id = pane.id + '-tab';
     pane.setAttribute('role', 'tabpanel');
     pane.setAttribute('aria-labelledby', tab.id);
-    tab.setAttribute('role', 'tab');
     tab.setAttribute('aria-controls', pane.id);
-    tabs.append(tab);
   }
   tabs.onkeydown = event => {
     if (settingsOnly || !event.isTrusted || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -58,6 +69,7 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
   };
   function switchPage(next: typeof page, opening = false) {
     if ((settingsOnly && next !== 'settings') || (!opening && page === next)) return;
+    if (!opening) positions.set(page, pendingTop ?? scroll.scrollTop);
     page = next;
     root.dataset.page = page;
     overviewPane.hidden = page !== 'overview';
@@ -67,15 +79,12 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
       requestedVersion = undefined;
       settings.clear();
     }
-    for (const tab of tabs.querySelectorAll('button')) {
-      const active = tab.getAttribute('aria-controls') === views[page].id;
-      tab.setAttribute('aria-selected', String(active));
-      tab.tabIndex = active ? 0 : -1;
-    }
+    navigation.set(page);
     if (page === 'radar') radar?.show();
     if (page === 'overview') overview?.update(quota);
     tick();
-    scroll.scrollTop = 0;
+    pendingTop = opening || requestedVersion ? 0 : positions.get(page) ?? 0;
+    restorePosition(false);
     if (!opening) changed();
   }
   root.append(el('style', '', css), box('head', toolbar), scroll);
@@ -85,7 +94,23 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
     if (page === 'overview') overview?.tick(new Date());
     else if (page === 'radar') radar?.tick();
   }
-  function clearAccount() {
+  function resetPreferences() {
+    pendingTop = undefined;
+    positions.clear();
+    scroll.scrollTop = 0;
+    radar?.resetSelection();
+    if (overview) {
+      overviewPane.replaceChildren();
+      overview = overviewMount(overviewPane, controls, dispatch);
+    }
+  }
+  function clearAccount(rechecking = false) {
+    // A repeated account/read withdraws private data immediately. Discard
+    // selection keys on actual revocation, including an unsuccessful check.
+    if (!rechecking) {
+      revoked = true;
+      resetPreferences();
+    } else if (page === 'overview') pendingTop ??= scroll.scrollTop;
     radar?.clearAccount(timer != null);
     quota = { state: 'loading' };
     usageRevision = localRevision = undefined;
@@ -96,6 +121,9 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
     timer = undefined;
     quota = { state: 'loading' };
     if (!open) {
+      pendingTop = undefined;
+      positions.clear();
+      revoked = false;
       requestedVersion = undefined;
       if (!keepSettings && !settingsOnly) settings.clear();
       overview = undefined;
@@ -165,17 +193,26 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
       usageRevision = view.usageRevision;
       usage = view.usage;
     }
+    const data = local ?? usage;
+    if (data) {
+      const invalid = data.state === 'identity' || data.state === 'signed-out' || data.state === 'expired';
+      if (invalid && !revoked) resetPreferences();
+      revoked = invalid;
+    }
     if (usage || local || page === 'overview') overview?.update(quota, usage, local, view.overviewRefreshing);
     if (view.radar) preload(view.radar);
     else tick();
+    restorePosition(page === 'settings' ? !!view.settings : page === 'radar' ? radar?.revision() != null :
+      !!data && data.state !== 'loading' && data.state !== 'idle');
   }
   return { update, toggle, setMode, clearAccount, remember: (next?: PersonalPreview) => radar?.remember(next),
     preload, revision: () => radar?.revision(),
     showUpdate(version: string) {
+      pendingTop = undefined;
       requestedVersion = version;
       switchPage('settings');
     },
     page: () => page,
     usageRevision: () => usageRevision, localRevision: () => localRevision,
-    dispose() { window.clearInterval(timer); root.replaceChildren(); } };
+    dispose() { window.clearInterval(timer); radar?.close(); root.replaceChildren(); } };
 }

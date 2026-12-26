@@ -1,3 +1,4 @@
+import { segmentedControl } from '../shell/segmented-control.ts';
 import { createDom } from '../shell/dom.ts';
 import { createRadarLinks } from './radar-links.ts';
 import type { dashboardControls } from '../shell/dashboard-controls.ts';
@@ -310,7 +311,12 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
     return { head, scroller, legend };
   }
 
-  let postKind: ResetEvent['kind'] | 'all' = 'all';
+  let postKind: 'regular' | 'banked' | 'all' = 'all';
+  // Keep the controls mounted so filtering preserves focus and the moving selection.
+  const choices = segmentedControl('公告类型', { all:'全部', regular:'自动重置', banked:'重置卡' }, filterPosts);
+  const posts = box('posts');
+  timeline.append(box('row', el('h2', 'fill', '重置公告'), choices.node), posts);
+
   function select(key: string) {
     selected = key;
     limit = announcements = 3;
@@ -357,25 +363,18 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
     const plan = data.scheduled;
     if (plan) items.push(plan);
     items.sort((a, b) => b.at - a.at);
-    const choices = box('pill');
-    choices.setAttribute('aria-label', '公告类型');
-    choices.setAttribute('role', 'group');
-    for (const [key, text] of [['all', '全部'], ['regular', '自动重置'], ['banked', '重置卡']] as const) {
-      const pick = button(text, '', () => filterPosts(key));
-      pick.setAttribute('aria-pressed', String(postKind === key));
-      choices.append(pick);
-    }
+    choices.set(postKind);
     const filtered = items.filter(item => (!selected || dateKey(item.at) === selected) &&
       (postKind === 'all' || postKind === item.kind));
-    timeline.replaceChildren(box('row', el('h2', 'fill', '重置公告'), choices));
-    if (selected) timeline.append(box('row', selected, button('清除日期', 'flat', () => select(''))));
+    posts.replaceChildren();
+    if (selected) posts.append(box('row', selected, button('清除日期', 'flat', () => select(''))));
     for (const item of filtered.slice(0, announcements)) {
       const tag = item === plan ? '预告' : item.observed ? '第三方观测' : '公告记录';
       const meta = box('meta', el('b', '', kind(item)), span(tag), span(dateTime(item.at), 'fill'));
       if (item.url) meta.append(post(item));
       const text = announcementText(item.text);
       const entry = box('post ' + item.kind, dot(eventColor[item.kind]), meta);
-      timeline.append(entry);
+      posts.append(entry);
       if (!text && item.url) continue;
       const body = el('p', '', text || (item.observed ? '来源仅提供观测时间。' : '请查看来源记录。'));
       entry.append(body);
@@ -390,9 +389,9 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
         entry.append(expand);
       }
     }
-    if (!filtered.length) timeline.append(el('p', '', '暂无公告或观测记录。'));
+    if (!filtered.length) posts.append(el('p', '', '暂无公告或观测记录。'));
     if (filtered.length > announcements || announcements > 3) {
-      timeline.append(button(filtered.length > announcements ? '查看更多公告' : '收起公告', 'more',
+      posts.append(button(filtered.length > announcements ? '查看更多公告' : '收起公告', 'more',
         () => { announcements = filtered.length > announcements ? announcements + 10 : 3; renderTimeline(data); }));
     }
   }
@@ -428,15 +427,22 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
     lastHero = lastStatus = lastStats = '';
     countdown = undefined;
     history.replaceChildren();
-    timeline.replaceChildren();
+    posts.replaceChildren();
     stats.replaceChildren();
     hero.replaceChildren();
   }
-  function open() {
+  function resetSelection() {
     selected = '';
     postKind = 'all';
     limit = announcements = 3;
     year = new Date().getFullYear();
+    if (history.childElementCount) {
+      history.replaceChildren();
+      renderPublic();
+    }
+  }
+  function open() {
+    resetSelection();
     quota = { state: 'loading' };
     personal = saved && { ...saved, credits: [], details: 'missing', recovered: [], countChange: null };
   }
@@ -455,7 +461,7 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
     if (visible || hero.childElementCount) renderPublic(previous);
   }
   return {
-    pane, tick, open, close, clearAccount, preload, revision: () => radar?.revision,
+    pane, tick, open, close, clearAccount, resetSelection, preload, revision: () => radar?.revision,
     show() { if (!hero.childElementCount) renderPublic(); },
     remember(next?: PersonalPreview) {
       saved = next;

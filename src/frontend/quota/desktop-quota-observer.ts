@@ -2,7 +2,7 @@ import type { DesktopQuota, QuotaOwner, QuotaView, QuotaWindow } from '../../con
 
 // Serialized into the isolated world. No requests, raw account fields or
 // response objects cross the bridge. The worker must still verify the binding.
-export function watchDesktopQuota(salt: string | undefined, reset: () => void, notify: () => void) {
+export function watchDesktopQuota(salt: string | undefined, reset: (rechecking?: boolean) => void, notify: () => void) {
   let epoch = 0, sequence = 0, accountFence = 0;
   let ownerRevision = 0;
   let checking: Promise<void> | undefined;
@@ -193,7 +193,7 @@ export function watchDesktopQuota(salt: string | undefined, reset: () => void, n
     // this digest started but delivered after it completed.
     ownerRevision++;
     revoke();
-    reset();
+    reset(!!identity);
     sequence++;
     try {
       // Hash concurrently but apply account changes in arrival order. An

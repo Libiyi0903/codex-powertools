@@ -1,5 +1,6 @@
 import { createDom } from '../../frontend/shell/dom.ts';
 import { dashboardControls } from '../../frontend/shell/dashboard-controls.ts';
+import { segmentedControl } from '../../frontend/shell/segmented-control.ts';
 import { mountRadar } from '../../frontend/reset-radar/radar-panel.ts';
 import { createRadarLinks } from '../../frontend/reset-radar/radar-links.ts';
 import { metricsStyle, metricsTemplate, gitStyle, dashboardStyle } from './desktop-ui-assets.ts';
@@ -36,7 +37,8 @@ export function bridgeScript(leaseMs: number, bindingSalt?: string, publicRadar?
   const args = [leaseMs, mountMetrics, positionMetrics, metricsStyle, createQuotaUI, describeQuota,
     mountGit, gitStyle, overlapsNative, watchDesktopQuota, bindingSalt, mountNavigation, mountDashboard,
     dashboardStyle, publicRadar, mountOverview, watchDesktopTask, metricsTemplate, settingsOnly];
-  const helpers = [createDom, dashboardControls, createRadarLinks, mountRadar, mountSettings].map(fn => fn.toString()).join('\n');
+  const helpers = [createDom, dashboardControls, segmentedControl, createRadarLinks, mountRadar, mountSettings]
+    .map(fn => fn.toString()).join('\n');
   return '(() => {\n' + helpers + '\nreturn (' + installBridge.toString() + ')(' + args.map(value =>
     typeof value === 'function' ? value.toString() : JSON.stringify(value) ?? 'undefined').join(',') + '); })();true';
 }
