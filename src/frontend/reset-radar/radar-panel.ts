@@ -1,5 +1,5 @@
-import { segmentedControl } from '../shell/segmented-control.ts';
 import { createDom } from '../shell/dom.ts';
+import { segmentedControl } from '../shell/segmented-control.ts';
 import { createRadarLinks } from './radar-links.ts';
 import type { dashboardControls } from '../shell/dashboard-controls.ts';
 import type { DashboardAction, DashboardView } from '../../contracts/dashboard.ts';
@@ -12,7 +12,7 @@ import type { RadarView, ResetEvent } from '../../contracts/reset-radar.ts';
 export function mountRadar(describe: typeof describeQuota, dispatch: (action: DashboardAction) => void,
     controls: ReturnType<typeof dashboardControls>) {
   const { el, box, span, svg } = createDom();
-  const { icon, dial, button } = controls;
+  const { icon, button } = controls;
   function dot(fill: string, square = false) {
     const mark = svg('svg', { class: 'dot', width: 8, height: 8, fill, 'aria-hidden': 'true' });
     mark.append(square ? svg('rect', { width: 8, height: 8, rx: 2 }) : svg('circle', { cx: 4, cy: 4, r: 4 }));
@@ -74,7 +74,133 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
   const pane = box('radar', cacheError, error, hero, stats, history, timeline, account);
   const browser = createRadarLinks(pane);
 
-  let countdown: HTMLElement | undefined;
+  let countdown: ((now: number) => void) | undefined;
+  const shortDate = (ms: number, now: number) => {
+    const d = new Date(ms);
+    return (d.getFullYear() === new Date(now).getFullYear() ? '' : d.getFullYear() + '年') +
+      (d.getMonth() + 1) + '月' + d.getDate() + '日';
+  };
+
+  function timeAgo(ms: number) {
+    if (ms < 60000) return '刚刚';
+    if (ms < 3600000) return Math.floor(ms / 60000) + ' 分钟前';
+    if (ms < day) return '约 ' + Math.round(ms / 3600000) + ' 小时前';
+    return Math.floor(ms / day) + ' 天前';
+  }
+
+  function recentReset(item: ResetEvent | undefined, age: string, now: number, sample: boolean) {
+    const label = box('reset-label', icon('history'), '最近一次 Codex 额度重置');
+    if (sample) label.append(span('样本', 'tag'));
+    const recent = box('recent-reset', label);
+    if (!item) {
+      recent.append(el('strong', 'plan-state', '暂无自动重置记录'));
+      return recent;
+    }
+    const mark = el('strong', 'reset-age', age.startsWith('约 ') ? el('small', '', '约') : '', span(age.replace(/^约 /, '')));
+    const at = el('time', 'reset-note', (item.observed ? '观测时间' : '公告时间') + ' · ' +
+      shortDate(item.at, now) + ' ' + clock(item.at));
+    at.dateTime = new Date(item.at).toISOString();
+    recent.append(mark, at);
+    return recent;
+  }
+
+  function scheduledClock(plan: NonNullable<RadarView['scheduled']>, due: number, now: number) {
+    const date = new Date(due);
+    const by = /\bby\s+(?:\d|noon|midnight|end of|eod|tomorrow|today|the end)|最晚|之前|前完成/i.test(plan.text);
+    const when = el('time', 'plan-date', '预计 ' + shortDate(due, now) + '周' + '日一二三四五六'[date.getDay()] +
+      ' ' + clock(due) + (by ? ' 前完成' : '') + ' (' + zone(due) + ')');
+    when.dateTime = date.toISOString();
+    const parts = ['时', '分', '秒'];
+    const fields = parts.map(() => el('b'));
+    const digits = box('digits');
+    digits.setAttribute('role', 'timer');
+    digits.setAttribute('aria-live', 'off');
+    for (const [i, field] of fields.entries()) {
+      if (i) digits.append(span(':'));
+      digits.append(field);
+    }
+    digits.append(...parts.map(unit => el('small', '', unit)));
+    const bar = el('i');
+    const track = box('plan-track', bar);
+    track.title = '从发布公告到预计重置时间，已经过去的时长';
+    track.hidden = plan.at >= due || plan.at > now;
+    const panel = box('reset-plan', span('距离预告的重置还有', 'reset-label'), digits, when, track);
+    // The dashboard's clock also runs between public snapshots. Keep all nodes
+    // (including the focused refresh button and announcement text) stable.
+    let last = -1;
+    countdown = time => {
+      const seconds = Math.ceil((due - time) / 1000);
+      if (seconds === last) return;
+      last = seconds;
+      const values = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(pad);
+      digits.classList.toggle('long', values[0]!.length > 2);
+      fields.forEach((field, i) => {
+        if (field.textContent !== values[i]) field.textContent = values[i]!;
+      });
+      digits.setAttribute('aria-label', values.map((v, i) => v + parts[i]).join(' '));
+      if (!track.hidden) bar.style.width = (time - plan.at) / (due - plan.at) * 100 + '%';
+    };
+    return panel;
+  }
+
+  function planNotice(label: string, title: string, note?: string) {
+    const plan = box('reset-plan', span(label, 'reset-label'), el('strong', 'plan-state', title));
+    if (note) plan.append(span(note, 'reset-note'));
+    return plan;
+  }
+
+  function nextReset(data: RadarView, stale: boolean, now: number) {
+    const s = data.scheduled;
+    const card = s?.kind === 'banked';
+    const label = card ? '下一次发放重置卡' : '下一次额度重置';
+    if (stale || data.updatedAt == null) return planNotice(label, '等待更新', '公共消息已过期，暂无法确认安排。');
+    if (s?.conflict) return planNotice(label, '时间待核实', '不同来源给出的时间不一致。');
+    if (s) {
+      const due = s.deadline;
+      if (due == null) return planNotice(label, '具体时间未定');
+      if (now >= due) return planNotice(label, '等待确认', '原计划 ' + dateTime(due) + ' (' + zone(due) + ')，尚无新记录。');
+      if (card) return planNotice(label, '预计 ' + local(due, now) + ' 发放', '重置卡需要自行使用，额度不会自动恢复。');
+      return scheduledClock(s, due, now);
+    }
+    const watch = data.watch;
+    if (watch && watch.expiresAt > now) return planNotice(label, '尚未确认',
+      watch.text + (watch.chance == null ? '' : ' · 来源估计 ' + watch.chance + '%'));
+    return planNotice(label, '暂未公布', data.history[0]?.kind === 'banked' ?
+      '最新记录为发放重置卡，需自行使用。' : undefined);
+  }
+
+  let bulletinObserver: ResizeObserver | undefined;
+  let expandedBulletin = '';
+  function renderBulletin(item: ResetEvent, links: HTMLElement) {
+    const raw = announcementText(item.text) || '请查看来源记录。';
+    const title = item.observed ? '第三方观测' : '最新公告';
+    if (item.url) links.append(post(item));
+    const key = JSON.stringify([item.source, item.id, raw]);
+    const lines = 3;
+    const body = el('p', 'bulletin', raw);
+    body.id = 'pt-radar-bulletin';
+    const toggle = button('', 'bulletin-toggle', () => expand(expandedBulletin !== key));
+    toggle.setAttribute('aria-controls', body.id);
+    toggle.hidden = true;
+    function expand(open: boolean) {
+      expandedBulletin = open ? key : '';
+      body.style.webkitLineClamp = open ? 'unset' : String(lines);
+      toggle.textContent = open ? '收起' : '展开全文';
+      toggle.setAttribute('aria-expanded', String(open));
+    }
+    expand(expandedBulletin === key);
+    // The text spans the entire row, so showing the toggle cannot change its wrapping.
+    bulletinObserver = new ResizeObserver(() => {
+      if (!body.clientWidth) return;
+      const limit = lines * parseFloat(getComputedStyle(body).lineHeight);
+      toggle.hidden = body.scrollHeight <= Math.ceil(limit);
+      if (toggle.hidden && expandedBulletin === key) expand(false);
+    });
+    bulletinObserver.observe(body);
+    return box('bulletin-row', el('span', 'bulletin-title', icon('announcement'), title),
+      toggle, body, links);
+  }
+
   function renderHero(now: number) {
     const s = radar?.scheduled;
     const watch = radar?.watch && radar.watch.expiresAt > now ? radar.watch : null;
@@ -94,72 +220,40 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
       error.textContent = stale && radar?.updatedAt != null ? '' : radar?.error ?? '';
       error.hidden = !error.textContent;
     }
-    const latest = radar?.history[0], average = radar?.stats.averageMs;
-    const until = s && due != null && !late && !stale && !s.conflict ? due : null;
-    const elapsed = latest && latest.at <= now ? now - latest.at : null;
-    const fraction = until && s && until > s.at && s.at <= now ? (now - s.at) / (until - s.at) :
-      !s && elapsed != null && average ? elapsed / average : null;
-    const signature = JSON.stringify([!!radar, radar?.source, radar?.updatedAt != null,
-      radar?.updatedAt == null && radar?.loading, s, stale, late, watch, dateKey(now), latest, radar?.announcement,
-      fraction != null && Math.round(fraction * 100), (!s || late) && Math.floor(now / 60000)]);
+    const latest = radar?.history[0];
+    // History is newest first. A card grant or a separate backup announcement
+    // is not evidence that an automatic reset has taken place.
+    const recent = radar?.history.find(event => event.kind === 'regular' && event.at <= now);
+    const age = recent ? timeAgo(now - recent.at) : '';
+    const signature = JSON.stringify([!!radar, radar?.source, radar?.updatedAt != null, radar?.complete,
+      radar?.updatedAt == null && radar?.loading, s, stale, late, watch, dateKey(now), latest, recent, age,
+      radar?.announcement, s && s.at <= now]);
     if (signature !== lastHero) {
       lastHero = signature;
       countdown = undefined;
+      bulletinObserver?.disconnect();
+      bulletinObserver = undefined;
+      const card = s?.kind === 'banked';
       const status = !radar ? '正在加载预告…' :
         radar.updatedAt == null ? radar.loading ? '正在同步预告…' : '暂无可用数据' :
         stale ? '公共数据已过期，等待同步' : s?.conflict ? '时间待核实' : late ? '预告时间已过，等待确认' :
-        s ? s.kind === 'banked' ? '已安排发卡' : '已安排重置' : watch ? '可能重置' : '暂无预告';
-      const detail = !radar ? '等待预告和历史记录。' :
-        s && stale ? (late ? '原预告时间已过，尚未确认是否执行。' : '以下为上次同步的预告，当前安排待核实。') :
-        s ? (late ? '尚未收到执行记录。' : '公开计划尚待执行。') + '个人到账情况以账号核验为准。' :
-        watch && !stale ? watch.text + (watch.chance == null ? '' : ' · 上游估计 ' + watch.chance + '%') :
-        '';
-      const intro = box('intro', box('signal', status, box('sync-time', stamp, sync.node)),
-        el('h2', '', span('Codex'), ' 重置雷达'));
-      if (detail) intro.append(el('p', '', detail));
-      hero.replaceChildren(intro);
+        s ? card ? '已安排发卡' : '已安排重置' : watch ? '可能重置' : '暂无预告';
+      const intro = box('intro signal', el('h2', '', span('Codex'), ' 重置雷达'),
+        span(status, 'tag' + (card ? ' banked' : '')), box('sync-time', stamp, sync.node));
       hero.classList.toggle('pending', !!(stale || s?.conflict || late));
-      if (!radar) return;
-      const deadline = s && /\bby\s+(?:\d|noon|midnight|end of|eod)/i.test(s.text);
-      const title = s ? s.conflict ? '来源时间不一致' : due == null ? '时间未定' :
-        (stale ? '原预告 ' : '预告 ') + dateTime(due) + ' · ' + zone(due) : latest ? '上次重置 ' + dateTime(latest.at) : '暂无执行记录';
-      const label = !s ? '距上次重置已过' : late ? '已超过预告时间' : deadline ? '距预告截止' : '距预告时间';
-      const digits = box('timer');
-      if (until) {
-        countdown = el('strong', 'digits');
-        countdown.setAttribute('role', 'timer');
-        digits.append(countdown);
-      } else {
-        const ms = !s ? elapsed : late && due && !s.conflict && !stale ? now - due : null;
-        if (ms == null) digits.append('—');
-        else {
-          const days = Math.floor(ms / day);
-          const hours = Math.floor(ms / 3600000) % 24;
-          if (days) digits.append(String(days), el('small', '', '天'));
-          digits.append(days ? pad(hours) : String(hours), el('small', '', '时'),
-            pad(Math.floor(ms / 60000) % 60), el('small', '', '分'));
-        }
+      if (!radar || radar.updatedAt == null && !radar.history.length) {
+        expandedBulletin = '';
+        hero.replaceChildren(intro);
+        return;
       }
-      hero.append(box('dialbox', box('dial-time', span(label), digits, el('p', '', title)),
-        dial(fraction, s ? '预告进度' : '占平均间隔')));
-      const item = s ?? (radar?.announcement && radar.announcement.at > (latest?.at ?? 0) ? radar.announcement : latest);
-      const links = box('sources', provider(radar?.source ?? null));
+      const duo = box('reset-duo', recentReset(recent, age, now, !radar.complete), nextReset(radar, stale, now));
+      const item = s ?? (radar.announcement && radar.announcement.at > (latest?.at ?? 0) ? radar.announcement : latest);
+      if (!item) expandedBulletin = '';
+      const links = box('sources', provider(item?.source ?? radar.source));
       if (watch?.url && !stale) links.append(link('线索原帖', watch.url));
-      if (item?.url) links.append(post(item));
-      if (item) {
-        const jump = button('查看公告', 'flat', () => {
-          filterPosts('all');
-          timeline.scrollIntoView({ block: 'start' });
-        });
-        const tag = item === s ? '重置预告' : item === radar?.announcement ? '公告' : kind(item);
-        hero.append(box('bulletin', box('row', span(tag, 'tag ' + item.kind), span(local(item.at, now)), links, jump),
-          el('p', '', announcementText(item.text) || '请查看来源记录。')));
-      } else intro.append(links);
+      hero.replaceChildren(intro, duo, item ? renderBulletin(item, links) : links);
     }
-    if (countdown && until) {
-      const sec = Math.ceil((until - now) / 1000);
-      countdown.textContent = [Math.floor(sec / 3600), Math.floor(sec / 60) % 60, sec % 60].map(pad).join(':');
-    }
+    countdown?.(now);
   }
 
   function renderProfile(now: number) {
@@ -171,14 +265,15 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
     const signature = JSON.stringify([quota, personal, model.items.length, expired, dateKey(now)]);
     if (lastAccount === signature) return;
     lastAccount = signature;
+    const showCredits = profile.querySelector<HTMLDetailsElement>('.credit')?.open;
     profile.replaceChildren();
     const changes: string[] = [];
     if (card?.countChange) changes.push('可用卡' + (card.countChange > 0 ? '增加 ' : '减少 ') + Math.abs(card.countChange) + ' 张');
     const gauge = svg('svg', { class: 'gauge', viewBox: '0 0 80 80', fill: 'none', 'aria-hidden': 'true' });
     const windows = box('windows');
     model.items.forEach((item, i) => {
-      const color = item.remaining < 20 ? 'var(--red)' :
-        item.minutes === 10080 ? 'var(--weekly-quota)' : i ? 'var(--blue)' : 'var(--auto)';
+      const color = item.tone === 'critical' ? 'var(--red)' : item.tone === 'warning' ? 'var(--warning)' :
+        item.minutes === 10080 ? 'var(--weekly-quota)' : 'var(--auto)';
       const circle = svg('circle', { cx: 40, cy: 40, r: 35 - i * 12, 'stroke-width': 7, stroke: color,
         pathLength: 100, transform: 'rotate(-90 40 40)' });
       circle.setAttribute('opacity', '.17');
@@ -190,14 +285,15 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
         arc.setAttribute('stroke-dasharray', item.remaining + ' 100');
         gauge.append(arc);
       }
-      const percent = el('b', item.remaining < 20 ? 'red' : '', item.percent);
+      const percent = el('b', item.tone, item.percent);
       const date = item.resetsAt == null ? item.reset : local(item.resetsAt * 1000, now) + ' 刷新';
       windows.append(box('window', dot(color), el('b', '', item.title), span(date), percent));
       if (card?.recovered.includes(item.minutes)) changes.push(item.title + '已回升');
     });
     if (model.items.length) profile.append(gauge, windows);
     else profile.append(box('windows', model.message));
-    const failed = card && !['ready', 'loading', 'idle', 'expired'].includes(card.state);
+    const failed = !!card && !['ready', 'loading', 'idle', 'expired', 'identity'].includes(card.state);
+    checked.classList.toggle('failed', failed && !expired);
     const status = expired ? '已过期' : card?.state === 'network' ? '网络异常' :
       card?.state === 'identity' ? '待核验' : failed ? '核验失败' : card?.state === 'loading' ? '核验中…' : '';
     checked.textContent = [status, personal?.checkedAt == null ? '' :
@@ -213,6 +309,7 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
       const arrow = svg('svg', { class: 'disclosure', width: 4.75, height: 15, fill: 'currentColor', 'aria-hidden': 'true' });
       arrow.append(svg('path', { d: 'M.7 7h1.5l2.4 2.5L2.2 12H.7l2.4-2.5Z' }));
       const details = el('details', 'credit', el('summary', '', icon('card'), expiry || '发放明细', arrow));
+      if (showCredits) details.open = true;
       for (const entry of card.credits) details.append(el('p', '', dateTime(entry.grantedAt * 1000) + ' 发放 · ' +
         (entry.expiresAt === null ? '无到期日' : dateTime(entry.expiresAt * 1000) + ' 到期')));
       info.append(details);
@@ -226,18 +323,12 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
     const cards = rows.filter(item => item.kind === 'banked').length;
     const known = data.complete || rows.length > 0;
     const days = (ms: number | null) => ms == null ? '—' : (ms / day).toFixed(1);
-    const elapsed = rows[0] && rows[0].at <= now ? now - rows[0].at : null;
     const interval = box('card stat',
-      box('row', span('平均重置间隔', 'fill'), span('最长等待 ' + days(values.longestMs) + ' 天')),
-      box('value', el('strong', '', days(values.averageMs)), '天'));
-    if (values.averageMs && elapsed != null) {
-      const passed = el('i');
-      passed.style.width = Math.min(100, elapsed / values.averageMs * 66.667) + '%';
-      interval.append(box('ruler', box('track', passed), span('平均', 'tick')));
-    }
-    interval.append(span(elapsed == null ? '暂无记录' : '距上次已过 ' + days(elapsed) + ' 天'));
+      box('row', el('h2', 'fill', '平均记录间隔' + (data.complete ? '' : ' · 样本')), icon('clock')),
+      box('value', el('strong', values.averageMs == null ? 'missing-value' : '', days(values.averageMs)), '天'),
+      span('最长间隔 ' + days(values.longestMs) + ' 天', 'bottom'));
     const track = box('track'), legend = box('legend');
-    for (const [name, n, color] of [['自动重置', auto, eventColor.regular], ['重置卡', cards, eventColor.banked],
+    for (const [name, n, color] of [['自动重置', auto, eventColor.regular], ['发放重置卡', cards, eventColor.banked],
       ['类型未明', rows.length - auto - cards, eventColor.unknown]] as const) {
       if (!known || (name === '类型未明' && !n)) continue;
       if (n) {
@@ -246,17 +337,18 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
         part.style.background = color;
         track.append(part);
       }
-      legend.append(el('span', '', dot(color), name + ' ' + n));
+      legend.append(el('span', '', dot(color, color === eventColor.banked), name + ' ' + n));
     }
-    const total = box('card stat', span(data.complete ? '累计重置' : '累计重置 · 样本'),
-      box('value', el('strong', '', known ? String(values.count) : '—'), '次'),
+    const total = box('card stat', box('row', el('h2', 'fill', data.complete ? '累计记录' : '累计记录 · 样本'), icon('layers')),
+      box('value', el('strong', known ? '' : 'missing-value', known ? String(values.count) : '—'), '条'),
       box('bottom', track, legend));
     const countMonth = (end: number) => rows.filter(item => item.at <= end && item.at > end - 30 * day).length;
-    const previous = countMonth(now - 30 * day);
-    const month = box('card stat', span(data.complete ? '近 30 天' : '近 30 天 · 样本'),
-      box('value', el('strong', '', known ? String(countMonth(now)) : '—'), '次'),
-      span(data.complete ? '再往前 30 天是 ' + previous + ' 次' :
-        '再往前 30 天记录 ' + (previous || '—') + ' 次', 'bottom'));
+    const current = countMonth(now), previous = countMonth(now - 30 * day);
+    const value = box('value', el('strong', known ? '' : 'missing-value', known ? String(current) : '—'), '条');
+    if (data.complete) value.append(span(current === previous ? '与上期持平' :
+      '比上期' + (current > previous ? '多 ' : '少 ') + Math.abs(current - previous) + ' 条', 'period-change'));
+    const month = box('card stat', box('row', el('h2', 'fill', data.complete ? '近 30 天' : '近 30 天 · 样本'), icon('calendar')),
+      value, span(data.complete ? '前 30 天共 ' + previous + ' 条' : '前 30 天记录 ' + (previous || '—') + ' 条', 'bottom'));
     stats.replaceChildren(interval, total, month);
   }
 
@@ -274,7 +366,7 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
     next.setAttribute('aria-label', '下一年');
     prev.disabled = !rows.length || year <= new Date(rows.at(-1)!.at).getFullYear();
     next.disabled = year >= new Date().getFullYear();
-    const head = box('row', el('h2', 'fill', 'Codex 重置历史'), box('year', prev, el('b', '', year + ' 年'), next));
+    const yearPicker = box('year', prev, el('b', '', year + ' 年'), next);
     const grid = box('grid');
     const weekdays = box('weekdays', ...['', '一', '', '三', '', '五', '', '日'].map(s => span(s)));
     const start = new Date(year, 0, 1, 12);
@@ -308,7 +400,7 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
     if (rows.some(e => e.kind === 'unknown')) legend.append(label('unknown', '类型未明'));
     const wrapper = box('calendar', weekdays, grid);
     const scroller = box('heatmap', wrapper);
-    return { head, scroller, legend };
+    return { yearPicker, scroller, legend };
   }
 
   let postKind: 'regular' | 'banked' | 'all' = 'all';
@@ -335,10 +427,12 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
   function renderHistory(data: RadarView) {
     const rows = data.history;
     const previous = history.querySelector('.heatmap')?.scrollLeft;
-    const { head, scroller, legend } = calendar(rows);
-    const source = box('sources', span(data.complete ? '完整历史' : '已收录样本 · 非全量'));
-    for (const item of new Set(rows.map(e => e.source))) source.append(provider(item));
-    const note = box('note', source, span('公告与观测时间已转为本地时间。统计含发卡，不含预告。'));
+    const { yearPicker, scroller, legend } = calendar(rows);
+    const sources = box('sources');
+    for (const item of new Set(rows.map(e => e.source))) sources.append(provider(item));
+    const title = box('row fill', el('h2', '', 'Codex 重置历史'), sources);
+    if (!data.complete) title.append(span('已收录样本 · 非全量', 'muted'));
+    const head = box('row history-head', title, yearPicker);
     const entries = selected ? rows.filter(item => dateKey(item.at) === selected) : rows;
     const list = box('list');
     if (selected) list.append(box('row', el('b', 'fill', selected), button('清除筛选', 'flat', () => select(''))));
@@ -349,10 +443,10 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
     if (!entries.length) list.append(span('暂无记录'));
     if (entries.length > limit || limit > 3) list.append(button(entries.length > limit ? '查看更多记录' : '收起记录', 'more',
       () => { limit = entries.length > limit ? limit + 10 : 3; renderHistory(data); }));
-    history.replaceChildren(head, note, scroller, legend, list);
+    history.replaceChildren(head, scroller, legend, list);
     scroller.scrollLeft = previous ?? scroller.scrollWidth;
   }
-  // Filter at display time so cached announcements use the same text when expanded.
+  // Apply the same cleanup to cached and fresh text in the hero and timeline.
   function announcementText(text: string) {
     return text.replace(/https?:\/\/t\.co\/[\w-]*\/?(?:[?#][\w%&=+#/-]+)?/gi, '')
       .replace(/[ \t]{2,}/g, ' ').replace(/ +([，。！？、；：,.!;:])/g, '$1').trim();
@@ -421,6 +515,9 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
   }
   function close() {
     browser.reset();
+    bulletinObserver?.disconnect();
+    bulletinObserver = undefined;
+    expandedBulletin = '';
     const summary = saved;
     clearAccount(false);
     saved = summary;
@@ -436,6 +533,10 @@ export function mountRadar(describe: typeof describeQuota, dispatch: (action: Da
     postKind = 'all';
     limit = announcements = 3;
     year = new Date().getFullYear();
+    if (expandedBulletin) {
+      expandedBulletin = lastHero = '';
+      renderHero(Date.now());
+    }
     if (history.childElementCount) {
       history.replaceChildren();
       renderPublic();

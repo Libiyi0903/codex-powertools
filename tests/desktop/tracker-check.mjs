@@ -59,6 +59,15 @@ async function run() {
     return;
   }
   const contains = async (selector, phrase) => assert.ok((await page.locator(selector).innerText()).includes(phrase), phrase);
+  const plan = panel.locator('.hero .reset-plan');
+  const recent = panel.locator('.hero .recent-reset');
+  const timer = plan.locator('.digits[role=timer]');
+  const checkTime = async expected => {
+    assert.equal(await timer.isVisible(), true);
+    assert.deepEqual(await timer.locator('b').allTextContents(), expected.split(':'));
+    assert.deepEqual(await timer.locator('small').allTextContents(), ['时','分','秒']);
+    assert.equal((await timer.textContent()).match(/:/g)?.length, 2);
+  };
   await page.clock.setFixedTime(new Date('2026-12-20T03:04:00+08:00'));
   // Run the actual, closed-shadow production installer in a named Chromium
   // world. Do not call sample/present or start a mock transport before paint.
@@ -187,7 +196,7 @@ async function run() {
         window.firstPaint = {
           hero: root.querySelector('.hero').innerText,
           countdown: visible('.digits'),
-          stats: visible('.stats') && root.querySelector('.stats').innerText.includes('平均重置间隔'),
+          stats: visible('.stats') && root.querySelector('.stats').innerText.includes('平均记录间隔'),
           history: visible('.record'),
           timeline: visible('.post'),
         };
@@ -206,6 +215,134 @@ async function run() {
   assert.match(installed.hero,/已安排重置/);
   assert.equal(installed.history,true,'warm installation needs no prior sample or present');
   await page.keyboard.press('Escape');
+  // One announcement can report a completed reset and give a deadline for
+  // another. Newer card grants, future entries and unknown events must not
+  // displace the last public automatic reset or imply account recovery.
+  const start = Date.parse('2026-12-26T10:59:49+08:00');
+  await page.clock.setFixedTime(new Date(start));
+  await page.goto(url + '?manual');
+  await page.evaluate(() => {
+    install();
+    pulse();
+  });
+  await openOverview();
+  await radarTab.click();
+  const fixture = async (mode, text = 'Next reset by 4pm PST.') => page.evaluate(({mode, text}) => {
+    version++;
+    const message = demo(__codexPowertoolsBridge.sample());
+    const radar = message.tracker.radar;
+    const at = Date.parse('2026-12-26T06:49:00+08:00');
+    const event = {...radar.scheduled, at, text, url:'https://x.com/thsottiaux/status/123'};
+    radar.scheduled = {...event, deadline:Date.parse('2026-12-27T08:00:00+08:00')};
+    radar.history = [
+      mock(1, now + 30000, 'regular', 'Future record'),
+      mock(2, now - hour, 'banked', 'Card issued'),
+      mock(4, now - 2*hour, 'unknown', 'Unknown record'),
+    ];
+    if (mode !== 'missing') radar.history.push({...event, observed:mode==='observed'});
+    radar.stats = resetStatistics(radar.history);
+    __codexPowertoolsBridge.present(message);
+  }, {mode, text});
+  await fixture('announced');
+  assert.doesNotMatch(await panel.locator('.hero .intro').innerText(), /公开消息|个人额度见/);
+  assert.equal(await panel.locator('.history-head .sources').innerText(), 'Codex Resets');
+  assert.match(await recent.innerText(), /最近一次 Codex 额度重置/);
+  assert.match(await recent.innerText(), /约\s*4\s*小时前/);
+  assert.match(await recent.innerText(), /公告时间.*12\s*月\s*26\s*日\s*06:49/);
+  assert.match(await plan.innerText(), /距离预告的重置还有/);
+  assert.match((await plan.locator('.plan-date').innerText()).replace(/\s/g,''), /预计12月27日周日08:00前完成\(UTC\+8\)/);
+  await checkTime('21:00:11');
+  const fraction = await plan.locator('.plan-track > i').evaluate(line =>
+    line.getBoundingClientRect().width / line.parentElement.getBoundingClientRect().width);
+  assert.ok(Math.abs(fraction - (start - Date.parse('2026-12-26T06:49:00+08:00')) / (25*3600000 + 11*60000)) < .001);
+  assert.doesNotMatch(await plan.innerText(), /%|距预告截止|预告进度/);
+  const bulletin = panel.locator('.hero .bulletin-row');
+  const bulletinText = bulletin.locator('.bulletin');
+  assert.ok(await bulletinText.isVisible());
+  assert.equal(await bulletinText.innerText(), 'Next reset by 4pm PST.');
+  const toggleBulletin = bulletin.locator('.bulletin-toggle');
+  const visibleLines = () => bulletinText.evaluate(p =>
+    Math.round(p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight)));
+  assert.equal(await bulletin.locator('details, summary, button:visible').count(), 0);
+  assert.doesNotMatch(await bulletin.innerText(), /查看原文|收起|上轮重置和下一轮安排|查看公告/);
+  assert.deepEqual(await bulletin.locator('.sources a').allTextContents(), ['Codex Resets', '原帖']);
+  const checkBulletinLayout = async () => {
+    const [title, links, body, stats] = await Promise.all(
+      ['.bulletin-title', '.bulletin-row .sources', '.bulletin', '.stats'].map(s => panel.locator(s).boundingBox()));
+    assert.ok(body.y >= Math.max(title.y + title.height, links.y + links.height), 'body below title and sources');
+    assert.ok(Math.abs(body.x - title.x) <= 1 && body.x + body.width >= links.x + links.width - 1,
+      'body spans the full width of the bulletin');
+    assert.ok(body.y + body.height < stats.y, 'announcement does not overlap statistics');
+  };
+  await checkBulletinLayout();
+  // Keep the calendar within the first screen without cropping the announcement or timer.
+  const compact = await panel.locator('.radar').evaluate(radar => {
+    const rect = selector => radar.querySelector(selector).getBoundingClientRect();
+    const hero = rect('.hero'), timer = rect('.digits'), announcement = rect('.bulletin-row');
+    return {height:hero.height, calendar:rect('.calendar').top,
+      fits:rect('.intro').bottom <= timer.top && rect('.plan-track').bottom <= announcement.top &&
+        announcement.bottom <= hero.bottom};
+  });
+  assert.ok(compact.height <= 270 && compact.calendar <= 650 && compact.fits, JSON.stringify(compact));
+  await shot('scheduled-reset');
+  await page.clock.setFixedTime(new Date(start + 12000));
+  await page.evaluate(() => pulse());
+  await checkTime('20:59:59');
+  assert.equal(await bulletinText.innerText(), 'Next reset by 4pm PST.');
+  const longText = 'This reset is rolling out to accounts in batches. '.repeat(15).trim();
+  await fixture('announced', longText);
+  await toggleBulletin.waitFor({state:'visible'});
+  await checkBulletinLayout();
+  assert.equal(await visibleLines(), 3);
+  assert.equal(await toggleBulletin.innerText(), '展开全文');
+  assert.equal(await toggleBulletin.getAttribute('aria-expanded'), 'false');
+  assert.equal(await toggleBulletin.getAttribute('aria-controls'), await bulletinText.getAttribute('id'));
+  assert.ok(await bulletinText.evaluate(p => p.scrollHeight > p.clientHeight));
+  await toggleBulletin.click();
+  assert.equal(await toggleBulletin.innerText(), '收起');
+  assert.ok(await visibleLines() > 3);
+  assert.equal(await bulletinText.textContent(), longText);
+  assert.ok(await bulletinText.evaluate(p => p.scrollHeight <= p.clientHeight && p.scrollWidth <= p.clientWidth));
+  await panel.getByRole('tab', {name:'概览'}).click();
+  await radarTab.click();
+  assert.equal(await toggleBulletin.getAttribute('aria-expanded'), 'true', 'tab navigation keeps the same announcement open');
+  await fixture('observed', longText);
+  await toggleBulletin.waitFor({state:'visible'});
+  assert.equal(await toggleBulletin.getAttribute('aria-expanded'), 'true', 'same post survives hero refresh');
+  await toggleBulletin.press('Enter');
+  assert.equal(await visibleLines(), 3);
+  await toggleBulletin.click();
+  await fixture('announced', longText + ' New announcement.');
+  await toggleBulletin.waitFor({state:'visible'});
+  assert.equal(await toggleBulletin.getAttribute('aria-expanded'), 'false', 'changed post starts collapsed');
+  await fixture('announced', '本轮额度已经重置。'.repeat(18));
+  await toggleBulletin.waitFor({state:'hidden'});
+  assert.equal(await visibleLines(), 3, 'three full lines do not need a toggle');
+  await page.setViewportSize({width:840, height:options.viewport.height});
+  await toggleBulletin.waitFor({state:'visible'});
+  assert.equal(await visibleLines(), 3);
+  await toggleBulletin.click();
+  assert.ok(await visibleLines() > 3);
+  await page.setViewportSize(options.viewport);
+  await toggleBulletin.waitFor({state:'hidden'});
+  assert.equal(await visibleLines(), 3);
+  await fixture('observed');
+  assert.match(await recent.innerText(), /观测时间.*06:49/);
+  assert.doesNotMatch(await recent.innerText(), /公告时间/);
+  await fixture('missing');
+  assert.match(await recent.innerText(), /暂无(?:自动重置)?记录/);
+  assert.doesNotMatch(await recent.innerText(), /小时前|公告时间|观测时间/);
+  await fixture('announced', longText);
+  await toggleBulletin.click();
+  assert.equal(await toggleBulletin.getAttribute('aria-expanded'), 'true');
+  await page.evaluate(() => {
+    const bridge = __codexPowertoolsBridge;
+    const {revision, threadId} = bridge.sample();
+    bridge.present({revision, threadId, quotaGeneration:2, quota:{state:'loading'}});
+  });
+  await toggleBulletin.waitFor({state:'visible'});
+  assert.equal(await toggleBulletin.getAttribute('aria-expanded'), 'false', 'account change resets announcement expansion');
+  await page.clock.setFixedTime(new Date('2026-12-20T03:04:00+08:00'));
   // Inject only a synthetic, post-sample projection. Inspect the first paint
   // before any open-panel response, including on a generation-only change.
   await page.goto(url + '?manual');
@@ -304,7 +441,7 @@ async function run() {
     __codexPowertoolsBridge.present(next);
   });
   await contains('.radar .hero .signal', '公共数据已过期，等待同步');
-  await contains('.radar .hero', '距上次重置已过');
+  assert.match(await recent.innerText(), /8\s*天前/);
   assert.doesNotMatch(await panel.locator('.radar').innerText(), /预告已过期|公共消息暂时无法核实|预告时间已过/);
   assert.equal(await panel.locator('.radar > .warning:visible, .radar .digits').count(), 0);
   await page.keyboard.press('Escape');
@@ -448,7 +585,7 @@ async function run() {
     msg.tracker.radar.loading = true;
     __codexPowertoolsBridge.present(msg);
   });
-  await contains('.radar .hero','00:00:01');
+  await checkTime('00:00:01');
   const posts = page.locator('.timeline .post');
   assert.deepEqual(await posts.locator('p').allTextContents(), [
     '已重置，详情见 https://t.co.example.org/path。', 'Reset landed.', 'X'.repeat(220) + '…',
@@ -485,25 +622,30 @@ async function run() {
   assert.ok(await sync.isDisabled());
   assert.deepEqual(await page.evaluate(() => [__codexPowertoolsBridge.sample().tracker.action,
     __codexPowertoolsBridge.sample().tracker.action]), ['refresh',undefined]);
+  const beforeDeadline = await recent.innerText();
   await page.clock.setFixedTime(new Date('2026-12-20T03:04:01+08:00'));
   await page.evaluate(() => pulse());
   await contains('.radar .hero .signal','预告时间已过，等待确认');
   assert.doesNotMatch(await panel.locator('.radar').innerText(), /公共数据已过期|公共消息暂时无法核实/);
-  assert.equal(await panel.locator('.radar .digits').count(), 0);
+  assert.equal(await panel.locator('.radar .digits, .radar .plan-track').count(), 0);
+  assert.match(await plan.innerText(), /等待确认/);
+  assert.equal(await recent.innerText(), beforeDeadline,'reaching a deadline must not create a new reset');
   await contains('.profile','88%');
   const quotaColors = () => panel.locator('.profile').evaluate(profile => [
     ...Array.from(profile.querySelectorAll('.gauge [stroke-dasharray]'), arc => getComputedStyle(arc).stroke),
     ...Array.from(profile.querySelectorAll('.window .dot'), dot => getComputedStyle(dot).fill),
   ]);
-  const weekly = 'rgb(120, 200, 161)', short = 'rgb(20, 118, 65)', low = 'rgb(191, 52, 69)';
+  const weekly = 'rgb(120, 200, 161)', short = 'rgb(20, 118, 65)', low = 'rgb(153, 85, 16)', depleted = 'rgb(191, 52, 69)';
   assert.deepEqual(await quotaColors(), [short, weekly, short, weekly]);
-  for (const [remaining, color] of [[83, weekly], [19, low]]) {
+  for (const [remaining, color] of [[83, weekly], [50, weekly], [49, low], [19, low], [0, depleted]]) {
     await page.evaluate(remaining => {
       const message = demo(__codexPowertoolsBridge.sample());
       message.tracker.quota.windows = [{...message.tracker.quota.windows.find(w => w.minutes === 10080), remaining}];
       __codexPowertoolsBridge.present(message);
     }, remaining);
-    assert.deepEqual(await quotaColors(), [color, color]);
+    assert.deepEqual(await quotaColors(), remaining ? [color, color] : [color]);
+    assert.equal(await panel.locator('.window b:last-child').evaluate(el=>getComputedStyle(el).color),
+      remaining >= 50 ? 'rgb(17, 109, 62)' : color);
     if (remaining === 83) await panel.locator('.account').screenshot({ path: join(output,'weekly.png') });
   }
   await page.evaluate(() => pulse());
@@ -553,19 +695,27 @@ async function run() {
   await page.mouse.move(1,1);
   await contains('.radar .hero','已安排重置');
   assert.equal(await panel.getByText(/启用.*雷达/).count(), 0);
-  await contains('.radar .hero','04:56:00');
-  await contains('.stats','平均重置间隔');
-  await contains('.stats','最长等待');
+  await checkTime('04:56:00');
+  assert.doesNotMatch(await plan.locator('.plan-date').innerText(),/前完成/);
+  await contains('.stats','平均记录间隔');
+  await contains('.stats','最长间隔');
+  await contains('.stats','累计记录');
+  assert.doesNotMatch(await panel.locator('.stats').innerText(),/距上次已过/);
   const month = panel.locator('.stats .stat').last();
-  assert.equal(await month.textContent(),'近 30 天5次再往前 30 天是 4 次');
+  const monthText = async () => (await month.textContent()).replace(/\s/g,'');
+  assert.equal(await monthText(),'近30天5条比上期多1条前30天共4条');
   assert.equal(await panel.locator('.stats .bars').count(),0);
   await contains('.profile','88%');
   await contains('.profile','1 张');
   await contains('.history','Codex 重置历史');
   await contains('.timeline','重置公告');
+  await checkDashboardStyle(page,panel);
   await shot('light');
   await page.click('#theme');
   await page.mouse.move(1,1);
+  await frame();
+  await checkDashboardStyle(page,panel);
+  await page.emulateMedia({ reducedMotion:'no-preference' });
   await shot('dark');
   await page.locator('.credit summary').click();
   await contains('.credit','发放');
@@ -578,17 +728,27 @@ async function run() {
   assert.equal(await page.locator('.record').count(),13);
   await page.getByRole('button',{name:'上一年'}).click();
   await contains('.year','2025');
+  await panel.getByRole('tab',{name:'概览'}).click();
+  await radarTab.click();
+  await contains('.year','2025');
   await page.getByRole('button',{name:'下一年'}).click();
   await contains('.year','2026');
   await page.getByText('查看更多公告').click();
   assert.equal(await page.locator('.post').count(),13);
   const kinds = panel.getByRole('group',{name:'公告类型'});
   for (const [label,kind] of [['重置卡','banked'],['自动重置','regular']]) {
-    await kinds.getByRole('button',{name:label}).click();
+    const choice = kinds.getByRole('button',{name:label});
+    await choice.click();
+    assert.ok(await choice.evaluate(node => node.matches(':focus[aria-pressed=true]')),
+      'filtering keeps the selected announcement type focused');
     assert.equal(await panel.locator('.post.'+kind).count(),3);
     assert.equal(await panel.locator('.post:not(.'+kind+')').count(),0);
+    await panel.getByRole('tab',{name:'概览'}).click();
+    await radarTab.click();
+    assert.equal(await choice.getAttribute('aria-pressed'),'true');
+    assert.equal(await panel.locator('.post.'+kind).count(),3);
   }
-  await panel.getByRole('button',{name:'查看公告'}).click();
+  await kinds.getByRole('button',{name:'全部'}).click();
   assert.equal(await kinds.getByRole('button',{name:'全部'}).getAttribute('aria-pressed'),'true');
   await contains('.timeline','预告');
   await entry.click();
@@ -603,28 +763,41 @@ async function run() {
   for(const [mode, selector, text] of [
     ['empty','.hero','暂无预告'],['banked','.hero','已安排发卡'],['watch','.hero','可能重置'],
     ['offline','.hero .signal','公共数据已过期，等待同步'],['conflict','.hero','时间待核实'],['unknown','.hero','时间未定'],
-    ['logout','.profile','未登录'],['partial','.credit','部分明细'],['backup','.note','非全量'],
+    ['logout','.profile','未登录'],['partial','.credit','部分明细'],['backup','.history-head','非全量'],
     ['late','.hero .signal','预告时间已过，等待确认']
   ]){
     await scene(mode);
     await contains('.radar '+selector,text);
     if (mode==='empty') {
-      assert.equal(await panel.locator('.hero .intro p').count(),0);
+      assert.match(await plan.innerText(), /暂未公布/);
+      assert.equal(await plan.locator('.reset-note').count(),0);
+      assert.match(await recent.innerText(), /8\s*天前/);
+      assert.ok(await bulletinText.isVisible());
+      assert.equal(await bulletinText.innerText(), await page.evaluate(() => historyRows[0].text));
+      assert.equal(await bulletin.locator('.sources a').count(), 1);
+      await checkBulletinLayout();
       const gap = await panel.locator('.hero').evaluate(hero =>
-        hero.querySelector('.bulletin').getBoundingClientRect().top - hero.querySelector('h2').getBoundingClientRect().bottom);
-      assert.ok(gap >= 10 && gap <= 22,'title to bulletin gap: '+gap);
+        hero.querySelector('.bulletin-row').getBoundingClientRect().top -
+        Math.max(...[...hero.querySelectorAll('.recent-reset,.reset-plan')].map(n=>n.getBoundingClientRect().bottom)));
+      assert.ok(gap >= 10 && gap <= 36,'reset details to bulletin gap: '+gap);
       await shot('no-forecast');
     }
-    if (mode==='watch') await contains('.hero .intro','出现公开线索');
-    if (mode==='backup') assert.match(await month.textContent(),/样本.*再往前 30 天记录 4 次/);
-    if (!['banked','logout','partial','backup'].includes(mode)) assert.equal(await page.locator('.radar .digits').count(),0);
-    if (mode==='backup') await contains('.note','Reset Beacon');
+    if (mode==='watch') await contains('.hero .reset-plan','出现公开线索');
+    if (mode==='backup') {
+      assert.match(await monthText(),/样本.*前30天记录4条/);
+      assert.match(await recent.innerText(), /样本/);
+      await contains('.history-head .sources','Reset Beacon');
+    }
+    if (mode==='banked') assert.match(await plan.innerText(), /重置卡需要自行使用/);
+    if (!['logout','partial','backup'].includes(mode)) {
+      assert.equal(await panel.locator('.radar .digits, .radar .plan-track').count(),0);
+    }
   }
   const latest = await page.evaluate(() => historyRows[0].at);
-  for (const [minutes, text] of [[1439,'23时59分'],[1440,'1天00时00分'],[1663,'1天03时43分']]) {
+  for (const [minutes, text] of [[1439,'约24小时前'],[1440,'1天前'],[1663,'1天前']]) {
     await page.evaluate(m => { historyRows[0] = { ...historyRows[0], at: now - m * 60000 }; }, minutes);
     await scene('empty');
-    assert.equal(await panel.locator('.hero .timer').textContent(),text);
+    assert.ok((await recent.innerText()).replace(/\s/g,'').includes(text),text);
   }
   await shot('elapsed-days');
   await page.evaluate(at => { historyRows[0] = { ...historyRows[0], at }; }, latest);
@@ -635,7 +808,7 @@ async function run() {
     return original;
   });
   await scene('empty');
-  assert.equal(await month.textContent(),'近 30 天2次再往前 30 天是 2 次');
+  assert.match(await monthText(),/^近30天2条(?:与上期持平)?前30天共2条$/);
   await page.evaluate(rows => historyRows.splice(0,historyRows.length,...rows),original);
   await scene('scheduled');
   await contains('.radar .hero','已安排重置');
@@ -680,11 +853,16 @@ async function run() {
   for(const width of [460,546,620,680,820,980,1080,1260]){
     await page.setViewportSize({width,height:920});
     await frame();
+    const [title, link] = await Promise.all(['h2', '.sources a'].map(selector =>
+      panel.locator('.history-head ' + selector).boundingBox()));
+    const gap = link.x - (title.x + title.width);
+    assert.ok(gap > 0 && gap <= 12 && Math.abs(title.y + title.height/2 - link.y - link.height/2) < 1,
+      'Codex Resets sits directly beside the history title at width ' + width);
     for (const mode of ['empty','scheduled']) {
       await scene(mode);
       const layout = await page.locator('.scroll').evaluate(el => ({
         clipped: el.scrollWidth-el.clientWidth,
-        overflow:[...el.querySelectorAll('.profile,.hero,.stats,.record,.post,.timer,.stat')].filter(n => n.scrollWidth>n.clientWidth+1).map(n=>n.className)
+        overflow:[...el.querySelectorAll('.profile,.hero,.stats,.record,.post,.recent-reset,.reset-plan,.digits,.plan-date,.stat')].filter(n => n.scrollWidth>n.clientWidth+1).map(n=>n.className)
       }));
       assert.deepEqual(layout,{clipped:0,overflow:[]}, mode+' width '+width+' '+JSON.stringify(layout));
     }
