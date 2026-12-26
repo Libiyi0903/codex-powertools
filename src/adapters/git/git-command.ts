@@ -2,8 +2,9 @@ import { execFile } from 'node:child_process';
 import { showExplorer } from './explorer.ts';
 import { existsSync } from 'node:fs';
 import { lstat, opendir, realpath, stat } from 'node:fs/promises';
-import { basename, delimiter, join, parse, relative } from 'node:path';
+import { basename, join, parse, relative } from 'node:path';
 import { localPath } from '../../backend/session/session-activity.ts';
+import { gitExecutable as git } from './git-executable.ts';
 
 export type Repository = { root: string; dir: string; common: string; identity: string };
 export type Discovery = { directory: string; repos: Repository[]; incomplete: boolean };
@@ -16,11 +17,7 @@ const windows = process.platform === 'win32';
 function environment(name: string) {
   return Object.entries(process.env).find(([key]) => key.toUpperCase() === name)?.[1];
 }
-// Never resolve executables from the conversation directory or inherit a
-// GIT_DIR / GIT_INDEX_FILE supplied by a different project.
-const git = (environment('PATH') ?? '').split(delimiter)
-  .map(dir => localPath(dir.replace(/^"|"$/g, '')))
-  .find(dir => !!dir && existsSync(join(dir, windows ? 'git.exe' : 'git')));
+// Never inherit GIT_DIR / GIT_INDEX_FILE from another project.
 const env = {
   ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k))),
   GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '', GIT_LFS_SKIP_SMUDGE: '1',
@@ -35,7 +32,7 @@ function run(cwd: string, args: string[], allowEmpty = false, signal?: AbortSign
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
     if (!git) return reject(new Error('Git unavailable'));
-    const child = execFile(join(git, windows ? 'git.exe' : 'git'), [...options, '-C', cwd, ...args],
+    const child = execFile(git, [...options, '-C', cwd, ...args],
       { windowsHide: true, shell: false, env, signal, timeout: args[0] === 'switch' ? 0 : 5000,
         encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }, (error, out, stderr) => {
         if (allowEmpty && error?.code === 1 && !out && !stderr) return resolve('');
@@ -214,4 +211,16 @@ export async function switchBranch(repo: Repository, branch: Branch) {
   await run(repo.root, ['switch', '--no-guess', '--no-overwrite-ignore', '--no-recurse-submodules', '--', branch.name]);
   const [head, oid] = await Promise.all([branchLabel(repo), run(repo.root, ['rev-parse', '--verify', 'HEAD'])]);
   if (head !== branch.name || oid.trim() !== branch.oid) throw new Error('Branch verification failed');
+}
+
+// Only used for the explicit handoff preview. No hooks, submodule traversal,
+// lazy downloads, optional locks or repository-defined clean filters.
+export async function projectStatus(repo: Repository, signal?: AbortSignal): Promise<string> {
+  const filters = await run(repo.root, ['config', '--show-scope', '--name-only', '--get-regexp', '^filter\\.'], true, signal);
+  if (filters.split(/\r?\n/).some(line => line && !/^(system|global)\s+filter\.lfs\./i.test(line))) {
+    throw new Error('Custom filters prevent a read-only status');
+  }
+  return run(repo.root, ['-c', 'filter.lfs.process=', '-c', 'filter.lfs.clean=', '-c', 'filter.lfs.required=false',
+    'status', '--porcelain=v2', '--branch', '-z', '--no-renames', '--untracked-files=all',
+    '--ignore-submodules=all', '--no-ahead-behind', '--', '.'], false, signal);
 }
