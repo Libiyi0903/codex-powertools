@@ -5,6 +5,7 @@ export function dashboardControls() {
   const paths = {
     back: 'm14 5-7 7 7 7', next: 'm10 5 7 7-7 7',
     logo: 'M3 5h9m5 0h4M3 12h4m5 0h9M3 19h10m5 0h3M16 2v6M8 9v6M14 16v6',
+    sidebar: 'M7 4h10q4 0 4 4v8q0 4-4 4H7q-4 0-4-4V8q0-4 4-4ZM15 4v16',
     refresh: 'M20.5 15a9 9 0 1 1-2.14-9.36L21 8M21 2.5V8h-5.5',
     clock: 'M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9 M12 7v5l3 2',
     history: 'M3 11a9 9 0 1 1 2.4 7.1M3 5v6h6m3-4v5l3.5 2',

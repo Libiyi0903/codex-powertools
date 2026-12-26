@@ -69,6 +69,7 @@ a svg{width:13px;height:13px}
 .head{flex:none;padding:24px var(--page-padding) 14px}
 .toolbar,.content{width:100%;max-width:1088px;margin-inline:auto}
 .controls,.pair b{margin-left:auto}
+[data-pt-root]:not([data-pt-show-tools]) .pt-show-tools{display:none}
 .brand{font-size:22px;line-height:1.3;letter-spacing:-.65px}
 .tile{width:29px;height:29px;display:grid;place-items:center;color:var(--accent);background:var(--mint);border-radius:8px}
 .tile svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}

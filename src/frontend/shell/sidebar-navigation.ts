@@ -48,8 +48,13 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
       color:var(--color-text-primary,var(--pt-row));font-weight:500!important;
     }
     button[data-codex-powertools-nav]:focus-visible {outline:2px solid Highlight;outline-offset:-2px}
+    body:has(> [data-codex-powertools-page][data-pt-cover-right]:not([hidden]))
+      :is([data-app-shell-focus-area=right-panel],[data-browser-sidebar-webview]) {
+      visibility:hidden!important;pointer-events:none!important;
+    }
     :is(aside,[data-sidebar-navigation-root]):has(button[data-codex-powertools-nav][aria-current=page])
-      :is([data-app-action-sidebar-thread-active=true],[data-sidebar-destination][aria-current=page]):not(:hover):not(:focus-visible) {
+      :is([data-app-action-sidebar-thread-active=true],[data-sidebar-destination][aria-current=page],
+          [data-sidebar-primary-navigation] [aria-current=page]):not([data-codex-powertools-nav],:hover,:focus-visible) {
       background-color:transparent!important;
     }
   `;
@@ -59,6 +64,9 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
   const panes = ['[data-app-shell-main-pane]', '[data-app-shell-main-surface]', 'main,[role=main]'];
   const mainArea = '[data-app-shell-focus-area=main]';
   const rightArea = '[data-app-shell-focus-area=right-panel]';
+  const panelToggle = 'button[data-app-shell-workspace-layout-toggle=main]';
+  const resumeEvent = 'pt-resume-' + crypto.getRandomValues(new Uint32Array(4)).join('-');
+  let independent = false;
   // Codex also sets tab-row on plain page toolbars. Only the shell's
   // full tab strip or a row with actual tab controls needs reserved space.
   const tabControls = '[role=tab],[data-app-shell-tab-strip-controller],[data-app-shell-titlebar-strip]';
@@ -204,13 +212,16 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     const surface = pane.closest<HTMLElement>('[data-app-shell-main-surface]');
     let top = Math.max(0, surface && visible(surface) ? surface.getBoundingClientRect().top : rect.top);
     const left = Math.max(0, rect.left);
-    const right = Math.min(innerWidth, rect.right), bottom = Math.min(innerHeight, rect.bottom);
+    const covering = host.hasAttribute('data-pt-cover-right');
+    const right = covering ? innerWidth : Math.min(innerWidth, rect.right);
+    const bottom = Math.min(innerHeight, rect.bottom);
     for (const title of document.querySelectorAll<HTMLElement>(windowBars)) {
       if (!visible(title)) continue;
       // With a separate Windows menu, the shell header itself can span
       // the page toolbar. Only a real tab strip needs space in that row.
       if (title.matches('[data-app-shell-application-menu-bar=true]') &&
           !title.matches(tabRow) && title.querySelector(pageTitle)) continue;
+      if (title.closest(rightArea)) continue;
       const r = title.getBoundingClientRect();
       if (r.right > left && r.left < right && r.top <= top) top = Math.max(top, r.bottom);
     }
@@ -224,6 +235,13 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     // of the divider. Only make controls under this page inert.
     const covered = new Set<HTMLElement>();
     protect(pane, covered);
+    if (covering) {
+      for (const node of document.querySelectorAll<HTMLElement>(rightArea + ',[data-browser-sidebar-webview]')) {
+        if (!node.parentElement?.closest(rightArea)) covered.add(node);
+      }
+    }
+    const show = independent && !!closedPanelToggle();
+    root.toggleAttribute('data-pt-show-tools', show);
     function coverTitle(title: HTMLElement) {
       if (!visible(title) || title.closest(tabRow + ',' + rightArea)) return;
       const r = title.getBoundingClientRect();
@@ -290,6 +308,10 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     resize.unobserve(pane);
     host.hidden = true;
     host.style.display = 'none';
+    host.style.visibility = '';
+    host.removeAttribute('data-pt-cover-right');
+    independent = false;
+    host.dispatchEvent(new Event(restoreFocus ? 'pt-workspace-back' : 'pt-workspace-leave'));
     button.removeAttribute('aria-current');
     button.setAttribute('aria-expanded', 'false');
     for (const node of blocked) release(node);
@@ -307,11 +329,15 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     openPage(event);
   }
 
-  function openPage(event: MouseEvent) {
-    if (findMore()?.row.nextElementSibling !== button) return;
+  function openPage(event?: MouseEvent) {
+    if (event && findMore()?.row.nextElementSibling !== button) return;
     const pane = mainPane();
     if (!pane || pane.inert) return;
     const focus = saveFocus(pane);
+    // Never expose a conversation's summary, tabs or portalled webview
+    // while the native renderer switches to the dashboard workspace.
+    host.toggleAttribute('data-pt-cover-right', location.protocol === 'app:' ||
+      [...document.querySelectorAll<HTMLElement>(rightArea)].some(el => visible(el)));
     if (!position(pane)) return;
     syncTheme(pane);
     restore = focus;
@@ -321,8 +347,9 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     host.hidden = false;
     host.style.display = 'block';
     onToggle(true);
+    host.dispatchEvent(new CustomEvent('pt-workspace-enter', { detail: resumeEvent }));
     // 鼠标打开时聚焦页面容器，避免把选中的标签绘制成键盘焦点。
-    const selectedTab = event.detail === 0 ? root.querySelector<HTMLElement>(
+    const selectedTab = event?.detail === 0 ? root.querySelector<HTMLElement>(
       '[role=tablist]:not([hidden]) [role=tab][aria-selected=true]') : null;
     (selectedTab ?? root).focus({ preventScroll: true });
     resize.observe(pane);
@@ -331,6 +358,24 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
 
   const controller = new AbortController();
   const { signal } = controller;
+  function closedPanelToggle() {
+    const toggles = [...document.querySelectorAll<HTMLButtonElement>(panelToggle + '[aria-pressed=false]:enabled')]
+      .filter(el => !el.closest('[data-app-shell-active-page=false]') && visible(el));
+    return toggles.length === 1 ? toggles[0] : undefined;
+  }
+  host.addEventListener('pt-workspace-ready', () => {
+    if (!active) return;
+    independent = true;
+    host.removeAttribute('data-pt-cover-right');
+    reconcile();
+  }, { signal });
+  host.addEventListener('pt-workspace-exit', () => close(false), { signal });
+  host.addEventListener(resumeEvent, () => {
+    if (!active && !stopped) openPage();
+  }, { signal });
+  root.addEventListener('pt-show-tools', () => {
+    if (independent && active) closedPanelToggle()?.click();
+  }, { signal });
   // A non-modal menu can leave focus on its trigger. Check visible native
   // surfaces on Escape only, including portals outside the sidebar.
   const nativePopup = '[role=menu],[role=dialog],[role=alertdialog],[role=listbox],dialog[open],:popover-open';
@@ -516,7 +561,7 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
   // Only a deliberate destination change leaves this page. A split handle
   // can emit a trusted click on release, as can controls in the right pane.
   addEventListener('click', e => {
-    if (!active || !e.isTrusted || !(e.target instanceof Element) || e.target === host || button.contains(e.target) ||
+    if (!active || independent || !e.isTrusted || !(e.target instanceof Element) || e.target === host || button.contains(e.target) ||
         e.target.closest(rightArea + ',[role=separator]')) return;
     const tab = e.target.closest('[role=tab]');
     if (e.target.closest(destinations) || e.target.closest(rowSelector)?.closest(groups) ||
@@ -554,7 +599,7 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     attributeFilter: ['aria-hidden', 'hidden', 'inert', 'aria-label', 'data-sidebar-collapsed',
       'data-app-shell-sidebar-open', 'data-app-shell-focus-area',
       'data-sidebar-primary-navigation', 'data-sidebar-destination', 'data-app-shell-tab-row',
-      'data-app-shell-application-menu-bar', 'data-theme', 'style', 'class'],
+      'data-app-shell-application-menu-bar', 'data-app-shell-right-panel-full-width', 'data-theme', 'style', 'class'],
   });
 
   let anchor: HTMLElement | undefined;
@@ -580,6 +625,10 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     }
     if (card) syncNotice();
     if (!active) return;
+    const full = independent && !!document.querySelector(
+      '[data-app-shell-main-pane][data-app-shell-right-panel-full-width=true]:not([data-app-shell-active-page=false] *)');
+    host.style.visibility = full ? 'hidden' : '';
+    if (full) return;
     // A missing/zero-width anchor during layout is not a close request.
     // Keep the same shadow tree, scroll position, tab and request serial.
     const pane = mainPane();
@@ -599,6 +648,7 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     changes.disconnect();
     resize.disconnect();
     close();
+    host.dispatchEvent(new Event('pt-workspace-dispose'));
     button.remove();
     host.remove();
     style.remove();

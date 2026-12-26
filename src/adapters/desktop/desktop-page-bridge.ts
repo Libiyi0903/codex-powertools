@@ -15,6 +15,7 @@ import { createQuotaUI } from '../../frontend/quota/quota-panel.ts';
 import { describeQuota } from '../../frontend/quota/quota-display.ts';
 import { mountGit } from '../../frontend/git/branch-menu.ts';
 import { mountNavigation } from '../../frontend/shell/sidebar-navigation.ts';
+import { attachPanelWorkspace } from './panel-workspace.ts';
 import { mountDashboard } from '../../frontend/shell/dashboard.ts';
 import { mountSettings } from '../../frontend/shell/settings.ts';
 import { mountOverview } from '../../frontend/overview/usage-overview.ts';
@@ -81,6 +82,12 @@ export function desktop(rpc: Rpc, leaseMs = 8000, changed?: () => void, bindingS
           return answer.result.value;
         }
         await evaluate(bridgeScript(leaseMs, bindingSalt, settingsOnly ? undefined : initialRadar?.(), settingsOnly));
+        // Only the main desktop page owns a router. The listener lives on
+        // this install's host and becomes unreachable when it is removed.
+        if (new URL(frame.url).pathname === '/index.html') {
+          await rpc('Runtime.evaluate', { expression: '(' + attachPanelWorkspace.toString() + ')();true',
+            returnByValue: true, silent: true }, sessionId).catch(() => {});
+        }
         const bridge = BRIDGE_HANDLE;
         // The app owns this QueryClient. Keep its read-only subscription
         // scoped to the current document and separate from the UI world.

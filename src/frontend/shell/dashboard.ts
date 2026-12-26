@@ -30,8 +30,11 @@ export function mountDashboard(root: HTMLElement, css: string, describe: typeof 
   let overview: ReturnType<typeof mountOverview> | undefined;
   let usageRevision: number | undefined;
   let localRevision: number | undefined, supportsLocal = false;
+  const tools = controls.button('', 'round pt-show-tools', () => root.dispatchEvent(new Event('pt-show-tools')), 'sidebar');
+  tools.title = '打开右侧栏';
+  tools.setAttribute('aria-label', tools.title);
   const toolbar = box('toolbar', box('brand', box('tile', icon('logo')), 'Powertools'),
-    box('controls', tabs));
+    box('controls', tabs, tools));
   const overviewPane = box('overview');
   const radarPane = radar?.pane ?? box('radar');
   const settings = mountSettings(dispatch, controls);

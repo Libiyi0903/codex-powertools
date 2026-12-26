@@ -51,6 +51,7 @@ export function createRadarLinks(pane: HTMLElement) {
   }
   function open(url: string) {
     if (pending === url || !pane.isConnected || pane.hidden) return;
+    if ((pane.getRootNode() as ShadowRoot).host?.hasAttribute('data-pt-cover-right')) return failed();
     reset();
     const previous = tabs.get(url);
     const local = previous ? view(previous) : undefined;

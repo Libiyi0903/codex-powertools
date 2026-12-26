@@ -2,6 +2,7 @@
 // native navigation attributes and nested wrappers, not an authenticated app.
 import assert from 'node:assert/strict';
 import { mountNavigation } from '../../src/frontend/shell/sidebar-navigation.ts';
+import { attachPanelWorkspace } from '../../src/adapters/desktop/panel-workspace.ts';
 
 export async function checkNavigation(page) {
   const entry = page.locator('[data-codex-powertools-nav]');
@@ -76,6 +77,25 @@ export async function checkNavigation(page) {
     else await page.keyboard.press(exit);
     assert.deepEqual(await state(), initial, 'restore after ' + exit);
   }
+  // Entering from an already split chat used to leave the conversation
+  // summary interactive. Even an unsupported shell must isolate that panel.
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML('beforeend',
+      '<aside id="summary" data-app-shell-focus-area="right-panel"><button>Changes</button></aside>');
+  });
+  const summary = page.locator('#summary');
+  await drain();
+  await entry.click();
+  assert.equal(await summary.isVisible(), false, 'conversation summary carried over into Powertools');
+  assert.ok(await summary.evaluate(el => el.inert));
+  const bounds = await panel.boundingBox();
+  assert.equal(bounds.x + bounds.width, page.viewportSize().width);
+  await page.keyboard.press('Escape');
+  assert.equal(await summary.isVisible(), true);
+  assert.equal(await summary.evaluate(el => el.inert), false);
+  await summary.evaluate(el => el.remove());
+  await drain();
+  assert.deepEqual(await state(), initial, 'summary, cursor, attachment and draft survive the round trip');
   await entry.click();
   await page.locator('#new-chat').click();
   assert.equal((await state()).active, 'new-chat', 'native navigation retains focus');
@@ -341,5 +361,111 @@ export async function checkNavigation(page) {
   assert.equal((await panel.boundingBox()).y, 82, 'keep the native tab strip accessible');
   await page.getByRole('button', { name: 'Conversation title' }).click({ trial: true });
   await page.evaluate(() => windowsNav.dispose());
+  await checkPanelWorkspace(page);
   assert.deepEqual(errors, []);
+}
+
+async function checkPanelWorkspace(page) {
+  // Separate JS worlds, as on Desktop. Delay the native view commit so a
+  // location change alone cannot authorize opening a tab in the old chat.
+  const url = 'https://workspace.test/';
+  await page.route(url, route => route.fulfill({ contentType: 'text/html', body: `
+    <style>body{display:flex;margin:0}aside{width:200px}button{display:block;width:100%}
+    main{flex:1}#center,#right{height:100vh}#right{width:320px}</style>
+    <aside data-sidebar-navigation-root><div data-sidebar-primary-navigation>
+      <button>New chat</button><button>More</button>
+    </div></aside>
+    <main data-app-shell-main-pane><div id="center" data-app-shell-focus-area="main">Chat</div></main>
+    <aside id="right" data-app-shell-focus-area="right-panel">
+      <button data-thread-summary-panel-toggle aria-pressed="true">Summary</button>
+    </aside>` }));
+  await page.goto(url);
+  await page.evaluate(() => {
+    const chat = {key:'a',pathname:'/local/a'};
+    const state = {location:chat,navigation:{state:'idle'}};
+    const subscriptions = new Set();
+    const panel = document.querySelector('#right');
+    const summary = panel.firstElementChild;
+    const scope = {token:{__scopeBrand:'ThreadScope'},value:{clientThreadId:'original'}};
+    const tab = document.createElement('input');
+    tab.placeholder = 'Search files or enter a URL';
+    const router = {
+      state,
+      subscribe(handler) { subscriptions.add(handler); return () => subscriptions.delete(handler); },
+      async navigate(path, options) {
+        window.calls.push(path);
+        if (window.delayed && path === '/') await new Promise(resolve => {window.finish = resolve;});
+        if (path === '/') window.destination = {key:'tools',pathname:path,state:options.state};
+        state.location = path === -1 ? chat : window.destination;
+        for (const handler of subscriptions) handler();
+        if (path === -1) {
+          scope.value.clientThreadId = 'original';
+          panel.replaceChildren(summary);
+        }
+      },
+    };
+    window.calls = [];
+    window.opens = [];
+    window.commit = () => {
+      scope.value.clientThreadId = state.location.state.homeDraftClientThreadId;
+      panel.replaceChildren(...(window.opens.includes(scope.value.clientThreadId) ? [tab] : []));
+    };
+    window.back = () => router.navigate(-1);
+    window.forward = () => router.navigate(1);
+    window.count = () => subscriptions.size;
+    document.querySelector('#center').__reactFiber$fixture = {
+      memoizedProps:{value:new Map([[1,scope]])},return:{memoizedProps:{value:{router}}}
+    };
+    window.addEventListener('message', e => {
+      if (e.data?.type !== 'open-browser-tab') return;
+      window.opens.push(e.data.conversationId);
+      if (scope.value.clientThreadId === e.data.conversationId) panel.replaceChildren(tab);
+    });
+  });
+  const session = await page.context().newCDPSession(page);
+  const {frameTree} = await session.send('Page.getFrameTree');
+  const {executionContextId:contextId} = await session.send('Page.createIsolatedWorld', {
+    frameId:frameTree.frame.id,worldName:'CodexPowertools.DesktopBridge'
+  });
+  const result = await session.send('Runtime.evaluate', {contextId, expression:`
+    const nav = (${mountNavigation})(()=>{},()=>nav.reconcile());
+    nav.root.textContent = 'Powertools';
+    nav.reconcile();
+  `});
+  assert.ok(!result.exceptionDetails);
+  await page.evaluate(attachPanelWorkspace);
+  const entry = page.locator('[data-codex-powertools-nav]');
+  const summary = page.getByRole('button',{name:'Summary'});
+  const search = page.getByPlaceholder('Search files or enter a URL');
+  for (const exit of ['Escape','Back']) {
+    await entry.click();
+    assert.equal(await summary.isVisible(), false);
+    assert.equal(await page.evaluate(() => opens.length),exit === 'Escape' ? 0 : 1);
+    await page.evaluate(() => commit());
+    await search.waitFor({state:'visible'});
+    const requests = await page.evaluate(() => opens);
+    assert.equal(requests.length,1,'reuse the existing workspace and tab');
+    assert.match(requests[0],/^client-new-thread:[0-9a-f-]{36}$/);
+    if (exit === 'Escape') await page.keyboard.press('Escape');
+    else await page.evaluate(() => back());
+    assert.equal(await entry.getAttribute('aria-expanded'),'false',exit);
+    assert.equal(await summary.isVisible(),true);
+  }
+  assert.deepEqual(await page.evaluate(() => calls),['/',-1,'/',-1]);
+  await page.evaluate(async () => { await forward(); commit(); });
+  await page.locator('[data-codex-powertools-page]').waitFor({state:'visible'});
+  await search.waitFor({state:'visible'});
+  await page.getByRole('button',{name:'More'}).click();
+  assert.equal(await entry.getAttribute('aria-expanded'),'true','a menu did not change the native route');
+  await entry.click();
+  assert.equal(await summary.isVisible(),true);
+  await page.evaluate(() => {window.delayed = true;});
+  await entry.click();
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => finish());
+  await page.waitForFunction(() => window.calls.at(-1) === -1);
+  assert.equal(await entry.getAttribute('aria-expanded'),'false','late native commit after Escape');
+  await session.send('Runtime.evaluate',{contextId,expression:'nav.dispose()'});
+  assert.equal(await page.evaluate(() => count()),0);
+  await session.detach();
 }
