@@ -1,4 +1,5 @@
 import { Worker } from 'node:worker_threads';
+import { WorkerFailure } from './desktop-faults.ts';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { Summary } from '../src/backend/session/session-binding-controller.ts';
 import { releaseChannel } from './desktop-pipe.ts';
@@ -16,7 +17,11 @@ export type Connection = { port: number; expectedPath: string; home: string } |
   { pipe: DesktopPipe; home?: string };
 
 export function workerRuntime(entry: URL, connection: Connection, updates?: UpdateCenter): Runtime & { alive(): boolean } {
-  const channel = 'pipe' in connection ? releaseChannel(connection.pipe) : undefined;
+  // Module initialization and prepare may enumerate targets, but must not
+  // attach to a window or run UI checks in the user's active renderer.
+  let prepared = false;
+  const channel = 'pipe' in connection ? releaseChannel(connection.pipe,
+    method => prepared || method === 'Target.getTargets') : undefined;
   let worker: Worker;
   try {
     worker = new Worker(entry, {
@@ -40,6 +45,7 @@ export function workerRuntime(entry: URL, connection: Connection, updates?: Upda
     if (dead) return;
     if (!message || typeof message !== 'object') return died();
     if (updates && typeof message.maintenance === 'string') {
+      if (!prepared) return;
       void updates.act(message.maintenance);
       return;
     }
@@ -50,10 +56,11 @@ export function workerRuntime(entry: URL, connection: Connection, updates?: Upda
     }
   });
   async function request(op: 'prepare' | 'tick' | 'pause', mounted?: Set<string>) {
-    if (dead || pending) throw new Error('Worker unavailable');
+    if (dead || pending) throw new WorkerFailure(op, dead ? 'exit' : 'rejected');
     return new Promise<Summary | undefined>((resolve, reject) => {
       const id = ++sequence;
-      const timer = setTimeout(() => { died(); }, 9000);
+      let expired = false;
+      const timer = setTimeout(() => { expired = true; died(); }, 9000);
       let settingsOnly: boolean | undefined;
       function finish(ok: boolean, summary?: Summary, receipts?: unknown) {
         clearTimeout(timer);
@@ -61,7 +68,7 @@ export function workerRuntime(entry: URL, connection: Connection, updates?: Upda
         // Capability alone is insufficient. A paused host must never accept
         // a worker still running the full desktop session (or vice versa).
         if (ok !== true || (settingsOnly !== undefined && settingsOnly !== (summary?.settingsOnly !== undefined))) {
-          reject(new Error('Worker not ready'));
+          reject(new WorkerFailure(op, expired ? 'timeout' : dead ? 'exit' : 'rejected'));
           return;
         }
         if (mounted && supportsSettingsOnly && Array.isArray(receipts) && receipts.length === summary?.windows &&
@@ -88,6 +95,7 @@ export function workerRuntime(entry: URL, connection: Connection, updates?: Upda
       await request('prepare');
       if (!supportsSettingsOnly && updates?.view().preferences?.enabled===false)
         throw new Error('Worker has no settings-only mode');
+      prepared = true;
     },
     async tick(mounted) {
       const result = await request('tick', mounted);
@@ -96,7 +104,7 @@ export function workerRuntime(entry: URL, connection: Connection, updates?: Upda
     },
     async pause() { await request('pause'); },
     async close() {
-      if (!dead && !pending) await request('pause').catch(() => {});
+      if (prepared && !dead && !pending) await request('pause').catch(() => {});
       died();
       await worker.terminate();
     },
