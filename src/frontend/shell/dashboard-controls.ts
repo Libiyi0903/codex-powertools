@@ -9,6 +9,8 @@ export function dashboardControls() {
     clock: 'M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9 M12 7v5l3 2',
     history: 'M3 11a9 9 0 1 1 2.4 7.1M3 5v6h6m3-4v5l3.5 2',
     layers: 'm12 3 10 5-10 5L2 8ZM2 12l10 5 10-5M2 16l10 5 10-5',
+    requests: 'M2 16h9m-4-4 4 4-4 4M22 8H11m4-4-4 4 4 4',
+    receipt: 'M5 20V3l2 1 2-1 3 1 3-1 2 1 2-1v16q0 2-2 2H5q-2 0-2-2v-2h12v2q0 2 2 2M8 8h8M8 12h5',
     calendar: 'M6 5h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3V8q0-3 3-3M7 3v4M17 3v4M3 10h18M8 14h.5m3.5 0h.5m3.5 0h.5M8 17.5h.5m3.5 0h.5',
     announcement: 'm3 9 4-.5 12-5v16l-12-5-4-.5Z M7 9v5.5l1.8 6h3l-1.4-4.6 M22 10v3',
     card: 'M5 5h14q3 0 3 3v8q0 3-3 3H5q-3 0-3-3V8q0-3 3-3 M2 10h20M6 15h4',

@@ -189,7 +189,7 @@ a svg{width:13px;height:13px}
 .cycle{--grey:light-dark(#3d506a,#c4d2e6);--muted:var(--grey);
   grid-template-columns:minmax(0,1fr) auto;gap:14px 24px;border-radius:20px;padding:18px 28px;
   background:radial-gradient(480px at 80% 42%,var(--moss),transparent 72%),radial-gradient(52% 92% at 84% 50%,var(--moss),transparent 74%),radial-gradient(44% 89% at 0% 0%,var(--mint),transparent 78%),var(--paper)}
-.cycle .filters{grid-column:1/-1;gap:10px 14px;padding-top:14px;border-top:1px solid var(--edge)}
+.cycle .filters{grid-column:1/-1;flex-wrap:wrap;gap:10px 14px;padding-top:14px;border-top:1px solid var(--edge)}
 .cycle .range{margin-left:auto;text-align:right;text-wrap:balance}
 .cycle .signal{display:flex;align-items:center;gap:7px;flex-wrap:wrap;color:var(--grey);font-size:12px}
 .cycle .signal:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--fern);box-shadow:0 0 0 3px var(--moss)}
@@ -246,7 +246,6 @@ a svg{width:13px;height:13px}
 .dial{width:106px;flex:none;text-align:center;font-size:12px;color:var(--grey)}
 .dial svg{display:block;width:100%;margin-bottom:-6px}
 .dial text{font:600 19px var(--face);font-variant-numeric:tabular-nums;fill:var(--ink)}
-.filters{gap:8px;flex-wrap:wrap}
 .field{display:flex;position:relative;align-items:center}
 .field select{font:inherit;font-size:13px;color:inherit;appearance:none;border-radius:40px;border:1px solid var(--line);
   height:37px;padding:0 32px 0 12px;background:color-mix(in srgb,var(--paper) 88%,transparent);max-width:100%;cursor:pointer}
@@ -515,12 +514,11 @@ button.cell[data-kind]:hover{background:var(--ink)}
   .dial{width:102px}
   .timer{font-size:30px}
   .metric h2,.stat h2{font-size:var(--text-body)}
-  .stat{padding:14px}
+  .metric,.stat{padding:14px}
   .stat .legend{font-size:11px;gap:4px 8px}
-  .metric{padding:14px}
 }
 @container tracker (max-width:790px){
-  .card.hero{padding:14px 16px;gap:12px}
+  .card.hero{padding:14px 16px}
   .cycle{gap:12px}
   .timer{font-size:26px}
   .dial{width:88px}
@@ -569,7 +567,6 @@ button.cell[data-kind]:hover{background:var(--ink)}
   .stat .legend{margin:0}
   .stat .row svg,.stat .track,.period-change{display:none}
   .value strong{font-size:30px}
-  .filters{gap:6px}
   .field select{font-size:12px;height:33px;padding:0 26px 0 10px}
   .profile{flex-wrap:wrap}
   .info{width:100%;border-left:0;border-top:1px solid var(--line);padding:12px 0 0}
@@ -597,7 +594,7 @@ button.cell[data-kind]:hover{background:var(--ink)}
   .cycle .range{grid-column:1/-1;margin:0;text-align:left;font-size:12px}
   .field select,.field select:enabled{width:100%}
   .dialbox{gap:4px}
-  .dial{width:88px;font-size:11px}
+  .dial{font-size:11px}
   .timer{font-size:clamp(21px,7.1cqw,30px)}
   .timer small{margin-right:5px}
   .dial-time p{font-size:11px}
@@ -611,7 +608,7 @@ button.cell[data-kind]:hover{background:var(--ink)}
   .row.turn-summary{justify-content:space-between;gap:5px}
   .cycle .stamp:not(:empty):before{content:none}
   .card.hero{padding:12px}
-  .recent-reset{display:flex;align-items:center;text-align:center}
+  .recent-reset{display:flex;text-align:center}
   .reset-label{justify-content:center}
   .gauge{display:none}
   .head,.scroll{padding-inline:10px}

@@ -9,8 +9,8 @@ import type { LocalBucket, LocalPeriod, LocalSummary, LocalView } from '../../co
 // Serialized into the desktop world. Older hosts can supply daily usage only.
 export function mountOverview(root: HTMLElement, controls: ReturnType<typeof dashboardControls>,
     dispatch: (action: 'local' | 'usage') => void) {
-  const { el, box, span } = createDom();
-  const { dial, refreshButton } = controls;
+  const { el, box, span, svg } = createDom();
+  const { dial, refreshButton, icon } = controls;
   const pad = (n: number) => String(n).padStart(2, '0');
   const date = (d: Date) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
   const stamp = (d: Date) => date(d).replaceAll('-', '/') + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
@@ -42,25 +42,15 @@ export function mountOverview(root: HTMLElement, controls: ReturnType<typeof das
       el('h2', '', span('Codex'), ' 用量概览')),
     dialBox, box('filters', period.label, account.label, range));
 
-  function icon(path: string) {
-    const symbol = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    symbol.setAttribute('viewBox', '0 0 24 24');
-    symbol.setAttribute('aria-hidden', 'true');
-    const line = document.createElementNS(symbol.namespaceURI!, 'path');
-    line.setAttribute('d', path);
-    symbol.append(line);
-    return symbol;
-  }
-  function metric(label: string, path: string, detail: string) {
+  function metric(label: string, glyph: Parameters<typeof icon>[0], detail: string) {
     const title = el('h2', 'fill', label);
     const value = box('value', '—'), note = box('detail', detail);
-    const card = el('section', 'card metric', box('row', title, box('tile', icon(path))), value, note);
+    const card = el('section', 'card metric', box('row', title, box('tile', icon(glyph))), value, note);
     return { card, value, note, title, label, detail };
   }
-  const requests = metric('模型请求次数', 'M2 16h9m-4-4 4 4-4 4M22 8H11m4-4-4 4 4 4', '未提供逐次请求记录');
-  const tokens = metric('累计 Token', 'm2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5', '');
-  const fees = metric('费用', 'M5 20V3l2 1 2-1 3 1 3-1 2 1 2-1v16q0 2-2 2H5q-2 0-2-2v-2h12v2q0 2 2 2M8 8h8M8 12h5',
-    '未提供实际账单');
+  const requests = metric('模型请求次数', 'requests', '未提供逐次请求记录');
+  const tokens = metric('累计 Token', 'layers', '');
+  const fees = metric('费用', 'receipt', '未提供实际账单');
   const turnSummary = box('row turn-summary');
   turnSummary.hidden = true;
   const metrics = box('metrics', requests.card, tokens.card, fees.card, turnSummary);
@@ -234,11 +224,7 @@ export function mountOverview(root: HTMLElement, controls: ReturnType<typeof das
   function spark(card: HTMLElement, values: (number | null)[]) {
     const max = Math.max(0, ...values.map(v => v ?? 0));
     if (!max) return;
-    const chart = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    chart.setAttribute('viewBox', '0 0 300 36');
-    chart.setAttribute('preserveAspectRatio', 'none');
-    chart.setAttribute('aria-hidden', 'true');
-    chart.classList.add('spark');
+    const chart = svg('svg', { viewBox: '0 0 300 36', preserveAspectRatio: 'none', 'aria-hidden': 'true', class: 'spark' });
     const x = (i: number) => i * 300 / Math.max(1, values.length - 1);
     let coordinates: string[] = [];
     for (const [i, v] of values.entries()) {
@@ -246,11 +232,10 @@ export function mountOverview(root: HTMLElement, controls: ReturnType<typeof das
       coordinates.push(x(i) + ',' + (34 - 30 * v / max));
       if (values[i + 1] != null) continue;
       const run = coordinates.join(' ');
-      const fill = document.createElementNS(chart.namespaceURI!, 'polygon');
-      fill.setAttribute('points', x(i - coordinates.length + 1) + ',36 ' + run + ' ' + x(i) + ',36');
-      const line = document.createElementNS(chart.namespaceURI!, 'polyline');
-      line.setAttribute('points', coordinates.length === 1 ? run + ' ' + run : run);
-      chart.append(fill, line);
+      chart.append(
+        svg('polygon', { points: x(i - coordinates.length + 1) + ',36 ' + run + ' ' + x(i) + ',36' }),
+        svg('polyline', { points: coordinates.length === 1 ? run + ' ' + run : run }),
+      );
       coordinates = [];
     }
     card.append(chart);
@@ -497,7 +482,7 @@ export function mountOverview(root: HTMLElement, controls: ReturnType<typeof das
           view.partial ? '周限额重置后暂无可核验的用量记录' : '本轮暂无用量记录';
         const message = box('', el('strong', '', title));
         if (summary.pendingUsage) message.append(el('p', '', '本机已读到新记录，请稍后刷新。'));
-        cycleNotice.append(controls.icon('clock'), message);
+        cycleNotice.append(icon('clock'), message);
         if (view.ranges.week?.requests) cycleNotice.append(shortcut);
       } else if (view) localBoard(view, summary);
       else board(first, count);
