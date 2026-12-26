@@ -1,6 +1,6 @@
 {
   "name": "codex-powertools",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "license": "MIT",
   "private": true,
   "description": "Local Codex desktop and CLI companion for Windows",
