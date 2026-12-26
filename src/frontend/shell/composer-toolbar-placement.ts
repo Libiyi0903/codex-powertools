@@ -101,6 +101,36 @@ export function positionMetrics(host: HTMLElement, owner: HTMLElement, editor: H
     if (el.matches(buttons) && mid <= root.bottom && mid > edit.bottom) center = Math.max(center, mid);
   }
   const height = host.getBoundingClientRect().height;
+  // A request card can put the native buttons beside the editor instead
+  // of below it. Never use the draft's typing area as an empty button gap.
+  const card = !center && owner.querySelector('[data-composer-request-card]');
+  if (card && edit.height > 0 && getComputedStyle(card).display !== 'none') {
+    const sameRow = [...owner.querySelectorAll(buttons)].some(el => {
+      if (editor.contains(el) || el.contains(editor) || card.contains(el)) return false;
+      const box = bounds(el);
+      const mid = (box.top + box.bottom) / 2;
+      return box.width && box.height && mid > edit.top && mid < edit.bottom &&
+        (box.right <= edit.left || box.left >= edit.right) && getComputedStyle(el).visibility === 'visible';
+    });
+    if (sameRow) {
+      // Share the strip above the composer with Git. Leave its two buttons
+      // their minimum 80px and an 8px gap, even in the narrow chat pane.
+      const git = owner.querySelector(':scope > [data-codex-powertools-git]');
+      const left = Math.max(4, root.left + 4) + (git ? 88 : 0);
+      const right = Math.min(innerWidth - 4, root.right - 4);
+      const top = root.top - height - 5;
+      if (!height || top < 0 || root.top >= innerHeight || right <= left) return hide();
+      host.dataset.place = 'above';
+      host.style.zIndex = '2';
+      host.setAttribute('data-dense', '');
+      host.setAttribute('data-compact', '');
+      host.style.setProperty('--powertools-chip-room', Math.floor(right - left) + 'px');
+      const box = host.getBoundingClientRect();
+      if (!box.width || right - box.width < left) return hide();
+      return placeAt(right - box.width, top, box);
+    }
+  }
+  if (host.dataset.place !== 'inline') host.dataset.place = 'inline';
   const top = center - height / 2;
   if (!center || !height || top < Math.max(0, edit.bottom - 1) || top + height > Math.min(innerHeight, root.bottom + 1)) return hide();
 
@@ -125,24 +155,33 @@ export function positionMetrics(host: HTMLElement, owner: HTMLElement, editor: H
   if (x + host.getBoundingClientRect().width > right) {
     host.setAttribute('data-dense', '');
     x = startX();
-    if (x + host.getBoundingClientRect().width > right) host.setAttribute('data-compact', '');
+    if (x + host.getBoundingClientRect().width > right) {
+      host.style.setProperty('--powertools-chip-room', Math.floor(right - x) + 'px');
+      host.setAttribute('data-compact', '');
+      // Keep the metrics when the optional chat action would hide the entire row.
+      if (x + host.getBoundingClientRect().width > right) host.setAttribute('data-compact', 'metrics');
+    }
   }
   const before = host.getBoundingClientRect();
   if (!Number.isFinite(x) || !before.width || x + before.width > right) return hide();
-  // Adjust from the measured origin so a translated ancestor is harmless.
-  host.style.left = (parseFloat(host.style.left) || 0) + x - before.left + 'px';
-  host.style.top = Math.round((parseFloat(host.style.top) || 0) + top - before.top) + 'px';
-  const placed = host.getBoundingClientRect();
-  if (Math.abs(placed.left - x) > 1 || Math.abs(placed.top - top) > 1) return hide();
-  // Include the full row in the hit stack, even when initially hidden or
-  // sampling the gaps between chips. Restore click-through before painting.
-  host.style.visibility = 'visible';
-  const pointerEvents = host.style.pointerEvents;
-  host.style.pointerEvents = 'auto';
-  try {
-    if (overlap(host, owner, bounds)) return hide();
-  } finally {
-    host.style.pointerEvents = pointerEvents;
+  return placeAt(x, top, before);
+
+  function placeAt(x: number, top: number, before: DOMRect) {
+    // Adjust from the measured origin so a translated ancestor is harmless.
+    host.style.left = (parseFloat(host.style.left) || 0) + x - before.left + 'px';
+    host.style.top = Math.round((parseFloat(host.style.top) || 0) + top - before.top) + 'px';
+    const placed = host.getBoundingClientRect();
+    if (Math.abs(placed.left - x) > 1 || Math.abs(placed.top - top) > 1) return hide();
+    // Include the full row in the hit stack, even when initially hidden or
+    // sampling the gaps between chips. Restore click-through before painting.
+    host.style.visibility = 'visible';
+    const pointerEvents = host.style.pointerEvents;
+    host.style.pointerEvents = 'auto';
+    try {
+      if (overlap(host, owner, bounds)) return hide();
+    } finally {
+      host.style.pointerEvents = pointerEvents;
+    }
+    return true;
   }
-  return true;
 }

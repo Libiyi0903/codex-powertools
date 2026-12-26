@@ -69,7 +69,18 @@ svg{display:block;flex:none}
 :host([data-dense]) .chip {gap:4px;padding:0 4px;font-size:11px}
 :host([data-dense]) .quota-chip-label {gap:1px}
 :host([data-dense]) .quota-divider {margin:0 -1px}
+/* Share the measured gap equally. Keep a real minimum so placement can
+   detect when even the icon buttons would overlap the native controls. */
+:host([data-compact]) .bar {
+  display:grid;grid-auto-flow:column;grid-auto-columns:minmax(18px,26px);
+  width:var(--powertools-chip-room);min-width:min-content;max-width:max-content
+}
+:host([data-compact]) .chip {min-width:0;padding:0}
 :host([data-compact]) .chip span {display:none}
+:host([data-compact=metrics]) .bar > .chip:not([data-metric]) {display:none}
+:host([data-place=above]) .bar {
+  background:var(--paper);border-radius:9px;box-shadow:0 0 0 1px var(--line),0 1px 4px #12172208
+}
 .panel {
   position:fixed;inset:auto;margin:0;padding:0;border-radius:18px;border:1px solid var(--line);
   width:min(304px, calc(100vw - 20px));overflow:auto;overscroll-behavior:contain;

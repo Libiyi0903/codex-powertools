@@ -225,7 +225,9 @@ export function mountGit(owner: HTMLElement, metrics: HTMLElement, css: string,
     host.dataset.theme = metrics.dataset.theme ?? 'light';
     const rect = owner.getBoundingClientRect();
     const left = Math.max(4, rect.left + 4);
-    const right = Math.min(innerWidth - 4, rect.right - 4);
+    const besideMetrics = metrics.dataset.place === 'above' && metrics.style.visibility === 'visible';
+    const right = Math.min(innerWidth - 4, rect.right - 4,
+      besideMetrics ? metrics.getBoundingClientRect().left - 8 : Infinity);
     const width = Math.floor(right - left);
     host.style.maxWidth = Math.max(1, width) + 'px';
     host.toggleAttribute('data-mini', width < 204);
