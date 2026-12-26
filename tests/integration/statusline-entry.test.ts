@@ -17,14 +17,15 @@ test('installed CLI entry routes only MCP frames, startup hint stays inside the 
   const workspace = join(temp, 'synthetic repo');
   const git = await makeRepo(workspace);
   git('switch', '-c', 'feature/robot-arm/calibrate-left-joint');
-  await mkdir(home);
+  await mkdir(home, { mode: 0o700 });
   // Copy only runtime files. A fixture replaces fetch in the isolated entry
   // and is inherited by its child checking for updates. No account is used.
   const files = [
-    'codex-pt.cmd', 'scripts/codex-pt.ts', 'scripts/statusline', 'scripts/installer',
+    'scripts/codex-pt.ts', 'scripts/statusline', 'scripts/installer', 'scripts/cli',
     'scripts/local-release-store.ts', 'scripts/watch-branch.ts', 'src/backend/maintenance',
-    'src/backend/quota/quota-model.ts', 'src/backend/session/session-activity.ts',
+    'src/backend/quota/quota-model.ts', 'src/backend/session/session-activity.ts', 'src/adapters/git/git-executable.ts',
   ];
+  if (process.platform === 'win32') files.push('codex-pt.cmd');
   for (const path of files) await cp(join(source, path), join(root, path), { recursive: true });
   await writeFile(join(root, 'package.json'), '{"type":"module","version":"0.1.0"}');
   const mock = join(temp, 'offline.mjs');
@@ -59,8 +60,22 @@ test('installed CLI entry routes only MCP frames, startup hint stays inside the 
   assert.equal(summary.schemaVersion, 1);
   assert.equal(summary.state, 'ready');
   assert.equal(summary.data.registration, 'available');
-  const child = spawn(process.execPath, [entry, 'statusline', 'serve'], {
-    cwd: root, env, windowsHide: true, stdio: 'pipe', timeout: 25000,
+  const configure = (action: string) => {
+    const output = spawnSync(process.execPath, [entry, 'statusline', action, '--json'],
+      { cwd: workspace, env, windowsHide: true, encoding: 'utf8', timeout: 12000 });
+    assert.equal(output.status, 0, output.stderr || output.stdout);
+    return JSON.parse(output.stdout).data.registration;
+  };
+  assert.equal(configure('enable'), 'registered');
+  const config = join(home, 'config.toml');
+  const registered = await readFile(config, 'utf8');
+  const command = JSON.parse(/^command = (.*)$/m.exec(registered)![1]!);
+  const args = JSON.parse(/^args = (.*)$/m.exec(registered)![1]!);
+  assert.equal(command, process.execPath);
+  assert.deepEqual(args, [entry, 'statusline', 'serve']);
+  // Start the exact registered MCP command from an unrelated working directory.
+  const child = spawn(command, args, {
+    cwd: workspace, env, windowsHide: true, stdio: 'pipe', timeout: 25000,
   });
   const exit = once(child, 'exit');
   t.after(async () => { if (child.exitCode == null) child.kill(); await exit; });
@@ -82,10 +97,15 @@ test('installed CLI entry routes only MCP frames, startup hint stays inside the 
   await send('initialize', { protocolVersion: '2025-06-18' });
   const tools = await send('tools/list', {});
   assert.equal(tools.tools[0]._meta['openai/ui'].entrypoints[0].resourceUri, footer);
+  assert(registered.includes('[mcp_servers.codex_powertools]'));
+  assert(registered.includes('server = "codex_powertools"'));
+  assert(registered.includes('tool = ' + JSON.stringify(tools.tools[0].name)));
   const calls = join(temp, 'calls.log');
   await assert.rejects(readFile(calls), { code: 'ENOENT' });
   const read = async () => {
-    const meta = { app: { display_mode: 'standard' }, thread: { id: 'fake', workspace: { cwd: workspace },
+    const meta = { app: { display_mode: 'standard' },
+      account: { rate_limits: [{ limit_id: 'codex', primary_limit: { window_minutes: 300, used_percent: 19 } }] },
+      thread: { id: 'fake', workspace: { cwd: workspace },
       model: { display_name: 'synthetic' }, usage: { context: { used_percentage: 40 } } } };
     const result = await send('resources/read', { uri: footer, _meta: { 'com.openai/codex-statusline-state': meta } });
     assert.equal(result.contents.length, 1);
@@ -94,15 +114,28 @@ test('installed CLI entry routes only MCP frames, startup hint stays inside the 
     return JSON.stringify(JSON.parse(resource.text));
   };
   let tree = await read();
-  const until = Date.now() + 7000;
-  while (!tree.includes('v0.5.2') && Date.now() < until) { await wait(100); tree = await read(); }
-  assert.equal(tree.match(/v0\.5\.2/g)?.length, 1, tree);
+  if (process.platform === 'linux') {
+    assert.doesNotMatch(tree, /v0\.5\.2/);
+  } else {
+    const until = Date.now() + 7000;
+    while (!tree.includes('v0.5.2') && Date.now() < until) { await wait(100); tree = await read(); }
+    assert.equal(tree.match(/v0\.5\.2/g)?.length, 1, tree);
+  }
   assert.match(tree, /featu.*….*joint/);
+  assert.match(tree, /5h 余 81%/);
   assert.doesNotMatch(tree, /synthetic|additionalContext/);
-  await read();
+  const switched = await send('resources/read', { uri: footer, _meta: {
+    'com.openai/codex-statusline-state': { thread: { id: 'other' }, app: { display_mode: 'standard' } },
+  } });
+  assert.match(switched.contents[0].text, /上下文 —/);
+  assert.doesNotMatch(switched.contents[0].text, /joint|40%|5h 余|tok\/s/);
+  assert.match(await read(), /featu.*….*joint/);
   child.stdin.end();
   assert.equal((await exit)[0], 0);
   assert.equal((await stream.next()).done, true);
   assert.equal(errors, '');
-  assert.equal(await readFile(calls, 'utf8'), 'M'); // Only the stable manifest, no REST listing or package.
+  if (process.platform === 'linux') await assert.rejects(readFile(calls), { code: 'ENOENT' });
+  else assert.equal(await readFile(calls, 'utf8'), 'M'); // Only the stable manifest, no REST listing or package.
+  assert.equal(configure('disable'), 'available');
+  assert.equal(await readFile(config, 'utf8'), '');
 });

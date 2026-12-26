@@ -7,6 +7,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { tempdir } from '../fixtures/metrics-fixtures.ts';
 import { gitAt, makeRepo } from '../fixtures/git-fixtures.ts';
 import { Workspace } from '../../scripts/statusline/workspace.ts';
+import { gitCapability } from '../../scripts/cli/git.ts';
 import { footer, provider } from '../../scripts/statusline/provider.ts';
 import { disableStatusline, enableStatusline, inspectStatusline } from '../../scripts/statusline/index.ts';
 
@@ -26,6 +27,20 @@ test('footer follows external changes without checkout of the source project, cl
   const source = new Workspace(), secondary = new Workspace();
   t.after(() => { source.close(); secondary.close(); });
   const head = () => source.read('A', first);
+  if (process.platform === 'linux' && await gitCapability() === 'branch-only') {
+    await until(head, { kind: 'branch', name: 'main' });
+    await until(() => secondary.read('B', other), { kind: 'branch', name: 'occupied' });
+    await mkdir(join(first, 'inner'));
+    await writeFile(join(first, 'inner', 'one'), 'new');
+    command('switch', 'feature/search');
+    await until(head, { kind: 'branch', name: 'feature/search' });
+    assert.deepEqual(await source.read('C', join(first, 'inner')), { kind: 'branch', name: 'feature/search' });
+    command('switch', '--detach');
+    assert.deepEqual(await source.read('C', first), { kind: 'unknown' });
+    assert.equal(await source.read('D', dir), null);
+    assert.deepEqual(await source.read('E', join(dir, 'missing')), { kind: 'unknown' });
+    return;
+  }
   await until(head, { kind: 'branch', name: 'main', changed: 0 });
   await until(() => secondary.read('B', other), { kind: 'branch', name: 'occupied', changed: 0 });
   await writeFile(join(first, 'base.txt'), 'changed');
@@ -52,7 +67,9 @@ test('new repositories, slow/unsafe filters and unavailable Git status never syn
   const root = await tempdir(t), workspace = new Workspace();
   t.after(() => workspace.close());
   gitAt(root, 'init', '--initial-branch=sample');
-  assert.deepEqual(await workspace.read('a', root), { kind: 'branch', name: 'sample', changed: 0 });
+  const legacy = process.platform === 'linux' && await gitCapability() === 'branch-only';
+  assert.deepEqual(await workspace.read('a', root), legacy ? { kind: 'branch', name: 'sample' } :
+    { kind: 'branch', name: 'sample', changed: 0 });
   gitAt(root, 'config', '--local', 'filter.custom.clean', 'never-invoke');
   assert.deepEqual(await workspace.read('b', root), { kind: 'branch', name: 'sample' });
 });
@@ -124,8 +141,8 @@ test('isolated home only, idempotent registration, choice restore, owner protect
   t.after(() => { if (before === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = before; });
   const file = join(home, 'config.toml');
   const original = '[tui]\nstatus_line_provider = { server = "old", tool = "foo" }\n';
-  await mkdir(home);
-  await writeFile(file, original);
+  await mkdir(home, { mode: 0o700 });
+  await writeFile(file, original, { mode: 0o600 });
   assert.equal((await inspectStatusline(root)).state, 'custom');
   assert.equal((await enableStatusline(root)).state, 'custom');
   assert.equal(await readFile(file, 'utf8'), original);

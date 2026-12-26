@@ -19,6 +19,8 @@ const entrypoint = {
 // The first actual TUI footer read is the startup signal. SessionStart hooks
 // also run during non-interactive tasks, so never emit text from those hooks.
 function requestHint(root: string): Promise<string> {
+  // Linux source installs have no release feed yet.
+  if (process.platform === 'linux') return Promise.resolve('');
   return new Promise(resolve => {
     const child = execFile(process.execPath, [join(root, 'scripts', 'codex-pt.ts'), 'update', '--hint'], {
       cwd: root, encoding: 'utf8', timeout: 8000, maxBuffer: 2048, windowsHide: true, shell: false,

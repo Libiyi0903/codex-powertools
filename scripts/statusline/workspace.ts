@@ -1,31 +1,21 @@
 import { execFile } from 'node:child_process';
-import { existsSync, watch, type FSWatcher } from 'node:fs';
-import { realpath } from 'node:fs/promises';
-import { delimiter, join, relative, sep } from 'node:path';
+import { watch, type FSWatcher } from 'node:fs';
+import { relative, sep } from 'node:path';
+import { gitExecutable as git } from '../../src/adapters/git/git-executable.ts';
 import { localPath } from '../../src/backend/session/session-activity.ts';
+import { gitCapability, gitEnv, gitGuards, legacyBranch, localGitPath, localWorktree } from '../cli/git.ts';
 
 export type BranchInfo = { kind: 'branch'; name: string; changed?: number } |
   { kind: 'detached'; oid: string } | { kind: 'unknown' } | null;
 const unknown = { kind: 'unknown' } as const;
 const windows = process.platform === 'win32';
-const gitName = windows ? 'git.exe' : 'git';
-const env = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key))),
-  LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '', GIT_LFS_SKIP_SMUDGE: '1',
-};
-// Resolve a trusted binary before handling data from the displayed thread.
-const git = (process.env.PATH ?? '').split(delimiter)
-  .map(dir => localPath(dir.replace(/^"|"$/g, '')))
-  .find(dir => dir && existsSync(join(dir, gitName)));
-const flags = ['--no-optional-locks', '--no-lazy-fetch', '-c', 'core.fsmonitor=false',
-  '-c', 'core.hooksPath=/dev/null', '-c', 'submodule.recurse=false', '-c', 'protocol.allow=never',
-  '-c', 'color.ui=false', '-c', 'core.untrackedCache=false'];
+const flags = ['--no-lazy-fetch', ...gitGuards];
 
 function readGit(cwd: string, args: string[], signal: AbortSignal): Promise<string | null> {
   return new Promise((resolve, reject) => {
     if (!git || signal.aborted) return reject(new Error('Unavailable'));
-    const child = execFile(join(git, gitName), [...flags, '-C', cwd, ...args], {
-      shell: false, windowsHide: true, encoding: 'utf8', env, signal, timeout: 1000, maxBuffer: 2 * 1024 * 1024,
+    const child = execFile(git, [...flags, '-C', cwd, ...args], {
+      shell: false, windowsHide: true, encoding: 'utf8', env: gitEnv, signal, timeout: 1000, maxBuffer: 2 * 1024 * 1024,
     }, (error, out, stderr) => {
       if (error?.code === 128 && args[0] === 'rev-parse' && /^fatal: not a git repository\b/.test(stderr)) return resolve(null);
       if (error?.code === 1 && ['config', 'symbolic-ref'].includes(args[0]!) && !out && !stderr) return resolve('');
@@ -52,11 +42,15 @@ export function changedFiles(raw: string): number | undefined {
 
 type Tree = { root: string; dir: string };
 async function lookup(cwd: string, signal: AbortSignal): Promise<Tree | null> {
+  const tree = process.platform === 'linux' ? await localWorktree(cwd, signal) : undefined;
+  if (tree === null) return null;
+  cwd = tree?.root ?? await localGitPath(cwd);
   const raw = await readGit(cwd, ['rev-parse', '--show-toplevel', '--absolute-git-dir', '--is-inside-work-tree'], signal);
   if (raw === null) return null;
   const fields = raw.trimEnd().split(/\r?\n/);
   const root = localPath(fields[0]), dir = localPath(fields[1]);
   if (!root || !dir || fields.length !== 3 || fields[2] !== 'true') throw new Error('Not a local working tree');
+  if (tree && (tree.root !== root || tree.dir !== dir)) throw new Error('Git worktree changed');
   const sub = relative(root, cwd);
   if (sub === '..' || sub.startsWith('..' + sep) || localPath(sub)) throw new Error('Different working tree');
   return { root, dir };
@@ -145,15 +139,19 @@ export class Workspace {
     const revision = this.#revision;
     const task = async (): Promise<BranchInfo> => {
       try {
-        const absolute = localPath(await realpath(cwd));
-        if (!absolute) return unknown;
-        const tree = await lookup(absolute, abort.signal);
+        const mode = await gitCapability();
+        if (mode !== 'full' && mode !== 'branch-only') return unknown;
+        const tree: (Tree & { name?: string }) | null = mode === 'branch-only' ? await legacyBranch(cwd, abort.signal)
+          : await lookup(cwd, abort.signal);
         if (revision !== this.#revision || abort.signal.aborted) return unknown;
         if (tree) this.#observe(tree);
         else this.#disconnect();
-        const info = tree && await inspect(tree, abort.signal);
+        const info: BranchInfo = !tree ? null : tree.name ? { kind: 'branch', name: tree.name }
+          : await inspect(tree, abort.signal);
         if (revision !== this.#revision || abort.signal.aborted) return unknown;
-        const reliable = info && info.kind !== 'unknown' && this.#watchers.length === 2;
+        // A non-recursive inotify watch cannot see nested file changes. Bound
+        // the stale interval without installing a watch per project folder.
+        const reliable = windows && info && info.kind !== 'unknown' && this.#watchers.length === 2;
         this.#cache = { value: info, expires: Date.now() + (reliable ? 12_000 : 2500) };
         return info;
       } catch { return unknown; }
