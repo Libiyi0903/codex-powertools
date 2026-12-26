@@ -44,7 +44,7 @@ Edit-FixtureScript 'control-desktop-plugin.ps1' '--user-data-dir|--remote-debugg
 $repair='repair-desktop-connection.ps1'
 Edit-FixtureScript $repair 'Get-PowertoolsActivation $info.CommandLine $exe' 'Get-PowertoolsActivation ($info.CommandLine -creplace $fixturePrefix,''$1'') $exe'
 Edit-FixtureScript $repair '$_.ExecutablePath -eq $exe }' '$_.ExecutablePath -eq $exe -and $_.CommandLine.Contains($fixtureFlag) }'
-Edit-FixtureScript $repair '$code=[CodexPowertools.DesktopQuit]::Request($sample.client,$exe,$sample.birth,[ref]$stage)' @'
+Edit-FixtureScript $repair '$code=[CodexPowertools.DesktopQuit]::Request($sample.client,$exe,$sample.birth,[ref]$stage,$guard)' @'
     $target=Get-CimInstance Win32_Process -Filter ("ProcessId="+$sample.client.Id)
     if (!$target -or $target.CommandLine -cnotmatch $fixturePrefix -or
         $target.ProcessId -ne [int][IO.File]::ReadAllText((Join-Path $root 'allowed.pid'))) { throw 'Not our fixture' }
@@ -54,6 +54,7 @@ Edit-FixtureScript $repair '$code=[CodexPowertools.DesktopQuit]::Request($sample
     $requestClock=[Diagnostics.Stopwatch]::StartNew()
     if ($scenario -eq 'first-exit-failed' -and !$script:injectedFailure) {
         $script:injectedFailure=$true
+        [IO.File]::WriteAllText((Join-Path $root 'first-exit-failed.ready'),'')
         # Keep this visible update instance alive for a full Restart Manager timeout.
         do { Start-Sleep -Milliseconds 250 } while ($requestClock.ElapsedMilliseconds -lt 30000)
         $sample.client.Refresh()
@@ -61,7 +62,7 @@ Edit-FixtureScript $repair '$code=[CodexPowertools.DesktopQuit]::Request($sample
         $stage='shutdown'
         $code=351
     } else {
-        $code=[CodexPowertools.DesktopQuit]::Request($sample.client,$exe,$sample.birth,[ref]$stage)
+        $code=[CodexPowertools.DesktopQuit]::Request($sample.client,$exe,$sample.birth,[ref]$stage,$guard)
     }
     $attempt=@{client=$target.ProcessId;code=$code;probeMs=$elapsed;requestMs=$requestClock.ElapsedMilliseconds} | ConvertTo-Json -Compress
     [IO.File]::AppendAllText((Join-Path $root 'exits.txt'),$attempt+[Environment]::NewLine)
@@ -75,13 +76,17 @@ function Test-PowertoolsDesktopReady($sample) {
         if ($script:slowClock.ElapsedMilliseconds -lt 6000) { return $false }
     }
 '@
-Edit-FixtureScript 'watch-desktop-launch.ps1' 'function Get-PowertoolsLastInputTick {' @'
-function Get-PowertoolsLastInputTick {
-    if ([IO.File]::ReadAllText((Join-Path $root 'scenario.txt')) -eq 'input-active') {
-        $script:simulatedInput++
-        return $script:simulatedInput
+# Synchronize the test driver only. Keep the real input observer, hit test,
+# process check, shutdown decision and retry active in the follower.
+Edit-FixtureScript 'watch-desktop-launch.ps1' 'if ($readiness -ne ''ready'') { return $readiness }' @'
+    if ($readiness -ne 'ready') { return $readiness }
+    $scenario=[IO.File]::ReadAllText((Join-Path $root 'scenario.txt'))
+    if ($scenario -in 'input-active','outside-input') {
+        [IO.File]::WriteAllText((Join-Path $root ($scenario+'.ready')),'')
+        $sent=Join-Path $root ($scenario+'.sent')
+        for ($i=0;$i -lt 200 -and !(Test-Path -LiteralPath $sent);$i++) { Start-Sleep -Milliseconds 50 }
+        if (!(Test-Path -LiteralPath $sent)) { throw 'No fixture input' }
     }
-    return 123
 '@
 Edit-FixtureScript 'watch-desktop-launch.ps1' '$script:followResult=$Result' @'
     [IO.File]::AppendAllText((Join-Path $root 'events.txt'),$Result+[Environment]::NewLine)
@@ -94,6 +99,7 @@ if ($spec.file -ne (Join-Path $dir 'Codex Powertools.lnk') -or $spec.directory -
 if (!(Get-Command Get-PowertoolsFollowEvent).Definition.Contains("Local\${name}FollowStop")) { throw 'Unexpected stop event' }
 if ((Add-PowertoolsLoginLink $spec) -ne 'installed') { throw 'Test link not installed' }
 Add-Type -Path (Join-Path $scripts 'DesktopQuit.cs')
+Add-Type -Path (Join-Path $PSScriptRoot 'input-fixture.cs')
 function Get-FixtureClients {
     Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'" | Where-Object {
         $_.ExecutablePath -eq $Executable -and $_.CommandLine -cmatch $expectedPrefix -and $_.CommandLine -notmatch '(?:^|\s)--type='
@@ -142,7 +148,7 @@ function Invoke-Scenario([string]$scenario) {
     $before=if (Test-Path $events) { @(Get-Content $events).Count } else { 0 }
     $exitCount=if (Test-Path $exits) { @(Get-Content $exits).Count } else { 0 }
     $retry=$scenario -eq 'first-exit-failed'
-    $activation=if ($scenario -in 'update','input-active' -or $retry) { '--codex-update-attempt='+[guid]::NewGuid().ToString() } else { '' }
+    $activation=if ($scenario -in 'update','input-active','outside-input' -or $retry) { '--codex-update-attempt='+[guid]::NewGuid().ToString() } else { '' }
     [IO.File]::WriteAllText((Join-Path $dir 'scenario.txt'),$scenario)
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $initial=& node.exe $helper $dir $Executable $activation
@@ -158,6 +164,22 @@ function Invoke-Scenario([string]$scenario) {
     if ($scenario -eq 'app-first') {
         Start-Sleep -Seconds 4
         Start-TestLogin
+    }
+    if ($scenario -in 'outside-input','input-active' -or $retry) {
+        Wait-ForFixture 'window input' {
+            $first.Refresh()
+            (Test-Path -LiteralPath (Join-Path $dir ($scenario+'.ready'))) -and $first.MainWindowHandle -ne 0
+        }
+        $outside=$scenario -ne 'input-active'
+        $witness=if ($outside) { [Diagnostics.Process]::GetCurrentProcess() } else { $first }
+        $receipt=[CodexPowertools.DesktopInput]::new($witness)
+        try {
+            if ($receipt.Check()) { throw 'Input probe unavailable' }
+            [InputFixture]::Wheel($first,$outside)
+            if ($receipt.Check() -ne 'input-active') { throw 'Native wheel event not attributed to the test window' }
+        } finally { $receipt.Dispose() }
+        [IO.File]::WriteAllText((Join-Path $dir ($scenario+'.sent')),'')
+        Write-Host "Confirmed native wheel input (outside=$outside)"
     }
     if ($scenario -eq 'input-active') {
         Wait-ForFixture 'input protection' { (Get-PowertoolsFollowStatus).last -eq 'input-active' }
@@ -227,7 +249,7 @@ try {
     Start-TestLogin
     Wait-ForFixture 'watcher first' { (Get-PowertoolsFollowStatus).last -eq 'waiting' }
     Invoke-Scenario 'follower-first'
-    foreach ($case in 'slow-start','first-exit-failed','input-active') {
+    foreach ($case in 'outside-input','slow-start','first-exit-failed','input-active') {
         Close-Fixture
         Wait-ForFixture 'host shutdown' { (Read-FixtureState).phase -eq 'client-closed' }
         Invoke-Scenario $case

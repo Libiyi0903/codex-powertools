@@ -53,18 +53,32 @@ function Test-PowertoolsDesktopReady($sample) {
     $script:probes++
     return $script:probes -gt [int]$case.slow -and !($case.lostReady -and $script:closed)
 }
-function Get-PowertoolsLastInputTick {
-    $script:reads++
-    if ($case.noInputInfo) { return -1 }
-    if ($case.input -and $script:closed) { return 11 }
-    if ($case.earlyInput -and $script:reads -gt 1) { return 11 }
-    if ($case.lateInput -and $script:delays -ge 2) { return 11 }
-    return 10
+function New-PowertoolsInputGuard($sample) {
+    if ($sample.identity -ne 'A' -or $script:guardOpen) { throw 'Wrong guard lifetime' }
+    $script:guardOpen=$true
+    $guard=[pscustomobject]@{identity=$sample.identity}
+    $guard | Add-Member -MemberType ScriptMethod -Name Check -Value {
+        if (!$script:guardOpen) { throw 'Guard already closed' }
+        if ($case.noInputInfo -or ($case.lostInput -and $script:closed)) { return 'input-unavailable' }
+        if ($case.input -and $script:closed) { return 'input-active' }
+        if ($case.earlyInput -and $script:probes) { return 'input-active' }
+        if ($case.lateInput -and $script:delays -ge 2) { return 'input-active' }
+        if ($case.otherWindow -and $script:probes) { $script:otherEvents++ }
+    }
+    $guard | Add-Member -MemberType ScriptMethod -Name Dispose -Value {
+        if (!$script:guardOpen) { throw 'Guard already closed' }
+        $script:guardOpen=$false
+    }
+    return $guard
 }
 function Confirm-PowertoolsRepair { throw 'Unexpected confirmation' }
 function Set-PowertoolsFollowResult($Result) { if ($Result -ne 'checking') { throw 'Unexpected progress' } }
-function Request-PowertoolsDesktopExit($sample) {
-    if ($sample.identity -ne 'A') { throw 'Wrong process' }
+function Request-PowertoolsDesktopExit($sample,$guard) {
+    if ($sample.identity -ne 'A' -or !$script:guardOpen -or $guard.identity -ne $sample.identity) { throw 'Wrong process' }
+    if ($case.finalInput) {
+        $sample.exit=@{stage='input-active';code=-3}
+        return $false
+    }
     if ($case.slow -and $script:probes -le $case.slow) { throw 'Exit requested before startup completed' }
     $script:closed++
     if ($case.failure -and ($script:closed -eq 1 -or $case.permanent)) {
@@ -81,6 +95,7 @@ function Get-PowertoolsStatus {
     return @{assistantRunning=[bool]$case.otherHost; instances=[int]$case.otherClient}
 }
 function Invoke-PowertoolsDesktopStart([string]$NotificationTag) {
+    if ($script:guardOpen) { throw 'Input monitor outlived its target' }
     $script:forwarded=$NotificationTag
     $script:opened++
     $script:launched=$true
@@ -96,6 +111,10 @@ $signal | Add-Member -MemberType ScriptMethod -Name WaitOne -Value {
     return [bool]$case.lateCancel
 }
 $cases=@(
+    @{ list='A'; expected='repaired'; otherWindow=$true; visible=1; delay=1; close=1; open=1 },
+    @{ list='A'; expected='repaired'; otherWindow=$true; visible=1; failure=351; delay=2; close=2; open=1 },
+    @{ list='A'; expected='input-active'; earlyInput=$true; visible=1; delay=1 },
+    @{ list='A'; expected='input-active'; finalInput=$true; visible=1; delay=1 },
     @{ list='U'; expected='repaired'; failure=351; delay=2; close=2; open=1 },
     @{ list='U'; expected='repaired'; slow=12; delay=13; close=1; open=1 },
     @{ list='U'; expected='window-timeout'; slow=99; delay=40 },
@@ -105,7 +124,8 @@ $cases=@(
     @{ list='A'; expected='input-active'; failure=351; lateInput=$true; delay=2; close=1 },
     @{ list='U'; expected='input-active'; slow=9; earlyInput=$true; visible=1; delay=10 },
     @{ list='A'; expected='repaired'; failure=351; age=65; delay=2; close=2; open=1 },
-    @{ list='A'; expected='not-closed'; failure=351; noInputInfo=$true; delay=1; close=1 },
+    @{ list='A'; expected='input-unavailable'; noInputInfo=$true },
+    @{ list='A'; expected='input-unavailable'; failure=351; lostInput=$true; delay=1; close=1 },
     @{ list='A'; expected='not-closed'; failure=5; delay=1; close=1 },
     @{ list='A'; expected='not-closed'; failure=351; exitStage='register'; delay=1; close=1 },
     @{ list='A'; expected='stopped'; failure=351; stopRetry=$true; delay=1; close=1 },
@@ -169,13 +189,14 @@ $cases=@(
 )
 foreach ($case in $cases) {
     $script:steps=@($case.list -split ',')
-    $script:closed=$script:opened=$script:delays=$script:probes=$script:reads=0
+    $script:closed=$script:opened=$script:delays=$script:probes=$script:otherEvents=0
     $script:launched=$false
     $script:forwarded=''
     $script:birth=[DateTime]::UtcNow.AddSeconds(-[int]$case.age-1).ToFileTimeUtc()
     $notBefore=if ($case.existing) { $script:birth+1 } else { $script:birth-1 }
     $result=Invoke-PowertoolsAutomaticRepair $script:birth $notBefore $signal
-    if ($result -ne $case.expected -or $script:forwarded -cne [string]$case.tag -or $script:closed -ne [int]$case.close -or
+    if ($script:guardOpen -or ($case.otherWindow -and !$script:otherEvents) -or
+        $result -ne $case.expected -or $script:forwarded -cne [string]$case.tag -or $script:closed -ne [int]$case.close -or
         $script:opened -ne [int]$case.open -or $script:delays -ne [int]$case.delay) {
         throw ('Unexpected automatic repair '+$case.list+' expected '+$case.expected+' got '+$result+
             ' delays='+$script:delays+' closes='+$script:closed+' opens='+$script:opened)

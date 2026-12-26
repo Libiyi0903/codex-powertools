@@ -4,8 +4,195 @@ using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 namespace CodexPowertools {
+    // A short-lived, message-only window for one verified startup. Keep one
+    // bit across focus changes and a blocking Restart Manager call. No hooks,
+    // key codes, text, window titles or input history.
+    public sealed class DesktopInput : IDisposable {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Device {
+            public ushort Page, Usage;
+            public uint Flags;
+            public IntPtr Window;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Header {
+            public uint Type, Size;
+            public IntPtr Device, Param;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Mouse {
+            public Header Header;
+            public uint Flags;
+            public ushort Buttons, Data;
+            public uint RawButtons, X, Y, Extra;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Point { public int X, Y; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Message {
+            public IntPtr Window;
+            public uint Id;
+            public IntPtr WParam, LParam;
+            public uint Time;
+            public Point Position;
+            public uint Private;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Gui {
+            public int Size, Flags;
+            public IntPtr Active, Focus, Capture, Menu, Move, Caret;
+            public int Left, Top, Right, Bottom;
+        }
+        [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+        private static extern IntPtr CreateWindowEx(uint ex, string type, string title, uint style,
+            int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
+        [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool RegisterRawInputDevices(Device[] devices, uint count, uint size);
+        [DllImport("user32.dll")] private static extern uint GetRawInputData(IntPtr input, uint command, out Header result, ref uint size, uint header);
+        [DllImport("user32.dll")] private static extern uint GetRawInputData(IntPtr input, uint command, out Mouse result, ref uint size, uint header);
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref Gui info);
+        [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+        private static extern bool SystemParametersInfo(uint action, uint param, out uint value, uint flags);
+        [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point position);
+        [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern uint MsgWaitForMultipleObjectsEx(uint count, IntPtr[] handles, uint ms, uint mask, uint flags);
+        [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+        private static extern bool PeekMessage(out Message msg, IntPtr window, uint first, uint last, uint remove);
+        [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+        private static extern IntPtr DefWindowProc(IntPtr hwnd, uint id, IntPtr w, IntPtr l);
+
+        private readonly int pid;
+        private readonly Thread worker;
+        private readonly ManualResetEvent stop = new ManualResetEvent(false);
+        private readonly AutoResetEvent flush = new AutoResetEvent(false), done = new AutoResetEvent(false);
+        private volatile string reason;
+
+        public DesktopInput(Process client) {
+            pid = client.Id;
+            worker = new Thread(Watch) { IsBackground = true };
+            worker.Start();
+        }
+
+        // Wait for registration and drain pending input before each exit decision.
+        public string Check() {
+            if (reason != null) return reason;
+            flush.Set();
+            return done.WaitOne(1000) ? reason : "input-unavailable";
+        }
+
+        public void Dispose() {
+            stop.Set();
+            worker.Join();
+            stop.Dispose();
+            flush.Dispose();
+            done.Dispose();
+        }
+
+        private void CheckWindow(IntPtr window) {
+            IntPtr root = GetAncestor(window, 2 /* GA_ROOT */);
+            uint owner;
+            if (root == IntPtr.Zero || GetWindowThreadProcessId(root, out owner) == 0) {
+                reason = "input-unavailable";
+            } else if (owner == pid && IsWindowVisible(root)) {
+                reason = "input-active";
+            }
+        }
+
+        private void CheckFocus() {
+            IntPtr window = GetForegroundWindow();
+            if (window == IntPtr.Zero) {
+                var gui = new Gui { Size = Marshal.SizeOf(typeof(Gui)) };
+                if (GetGUIThreadInfo(0, ref gui))
+                    window = gui.Focus != IntPtr.Zero ? gui.Focus : gui.Active;
+            }
+            CheckWindow(window);
+        }
+
+        private void Observe(Message message) {
+            const uint RID_HEADER = 0x10000005, RID_INPUT = 0x10000003;
+            Header header;
+            uint bytes = (uint)Marshal.SizeOf(typeof(Header)), size = bytes;
+            if (GetRawInputData(message.LParam, RID_HEADER, out header, ref size, bytes) != bytes) {
+                reason = "input-unavailable";
+                return;
+            }
+            if (header.Type == 1 /* keyboard */) {
+                // Never request RID_INPUT for a keyboard.
+                CheckFocus();
+            } else if (header.Type == 0 /* mouse */) {
+                Mouse mouse;
+                size = (uint)Marshal.SizeOf(typeof(Mouse));
+                if (GetRawInputData(message.LParam, RID_INPUT, out mouse, ref size, bytes) != size) {
+                    reason = "input-unavailable";
+                    return;
+                }
+                // Button down (including side buttons) or vertical/horizontal
+                // wheel. Moving across the window alone is not interaction.
+                const int down = 0x155, wheel = 0xC00;
+                if ((mouse.Buttons & (down | wheel)) == 0) return;
+                var gui = new Gui { Size = Marshal.SizeOf(typeof(Gui)) };
+                if (GetGUIThreadInfo(0, ref gui) && gui.Capture != IntPtr.Zero) {
+                    CheckWindow(gui.Capture);
+                    return;
+                }
+                if ((mouse.Buttons & wheel) != 0) {
+                    uint routing;
+                    if (!SystemParametersInfo(0x201C /* SPI_GETMOUSEWHEELROUTING */, 0, out routing, 0)) {
+                        reason = "input-unavailable";
+                        return;
+                    }
+                    // Both focus and legacy hybrid routing use focus for desktop apps.
+                    if (routing < 2) { CheckFocus(); return; }
+                }
+                CheckWindow(WindowFromPoint(message.Position));
+            }
+        }
+
+        private static bool Register(IntPtr hwnd) {
+            uint flags = hwnd == IntPtr.Zero ? 1u /* REMOVE */ : 0x100u /* INPUTSINK */;
+            return RegisterRawInputDevices(new[] {
+                new Device { Page=1, Usage=2, Flags=flags, Window=hwnd },
+                new Device { Page=1, Usage=6, Flags=flags, Window=hwnd }
+            }, 2, (uint)Marshal.SizeOf(typeof(Device)));
+        }
+
+        private void Watch() {
+            IntPtr window = IntPtr.Zero;
+            bool registered = false;
+            try {
+                window = CreateWindowEx(0, "STATIC", null, 0, 0, 0, 0, 0,
+                    new IntPtr(-3) /* HWND_MESSAGE */, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+                if (window == IntPtr.Zero || !(registered = Register(window))) return;
+                var handles = new[] { stop.SafeWaitHandle.DangerousGetHandle(), flush.SafeWaitHandle.DangerousGetHandle() };
+                const uint WM_INPUT = 0xFF;
+                while (reason == null) {
+                    uint signal = MsgWaitForMultipleObjectsEx(2, handles, uint.MaxValue, 0x400 /* QS_RAWINPUT */, 4 /* MWMO_INPUTAVAILABLE */);
+                    if (signal == 0 || signal > 2) return;
+                    Message msg;
+                    while (reason == null && !stop.WaitOne(0) && PeekMessage(out msg, window, WM_INPUT, WM_INPUT, 1)) {
+                        if (msg.Id != WM_INPUT) return;
+                        Observe(msg);
+                        DefWindowProc(window, msg.Id, msg.WParam, msg.LParam);
+                    }
+                    if (signal == 1) done.Set();
+                }
+            } catch (Exception) {
+                reason = "input-unavailable";
+            } finally {
+                if (reason == null) reason = "input-unavailable";
+                done.Set();
+                if (registered) Register(IntPtr.Zero);
+                if (window != IntPtr.Zero) DestroyWindow(window);
+            }
+        }
+    }
+
     public static class DesktopQuit {
         // FILETIME is two consecutive 32-bit fields with 4-byte alignment.
         [StructLayout(LayoutKind.Sequential)]
@@ -32,17 +219,6 @@ namespace CodexPowertools {
         private static extern int RmShutdown(uint handle, uint flags, IntPtr callback);
         [DllImport("rstrtmgr.dll", ExactSpelling=true)]
         private static extern int RmEndSession(uint handle);
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct LastInput { public uint Size, Tick; }
-        [DllImport("user32.dll")]
-        private static extern bool GetLastInputInfo(ref LastInput input);
-
-        // Only compare session input timestamps. Never capture keys or window contents.
-        public static long LastInputTick() {
-            var input = new LastInput { Size = (uint)Marshal.SizeOf(typeof(LastInput)) };
-            return GetLastInputInfo(ref input) ? (long)input.Tick : -1L;
-        }
 
         private delegate bool WindowCallback(IntPtr hwnd, IntPtr unused);
         [DllImport("user32.dll")]
@@ -86,6 +262,10 @@ namespace CodexPowertools {
         }
 
         public static int Request(Process client, string path, long birth, out string stage) {
+            return Request(client, path, birth, out stage, null);
+        }
+
+        public static int Request(Process client, string path, long birth, out string stage, DesktopInput guard) {
             stage = "identity";
             if (client.HasExited || client.ProcessName != "ChatGPT" ||
                 !String.Equals(client.MainModule.FileName, path, StringComparison.OrdinalIgnoreCase) ||
@@ -111,6 +291,12 @@ namespace CodexPowertools {
                     found.Process.LowTime != target.LowTime || found.Process.HighTime != target.HighTime ||
                     found.Session != client.SessionId || !String.IsNullOrEmpty(found.Service) ||
                     client.HasExited) return -2;
+                // Registration and verification may take time. Recheck immediately
+                // before the first (or retried) automatic shutdown request.
+                if (guard != null) {
+                    string blocked = guard.Check();
+                    if (blocked != null) { stage = blocked; return -3; }
+                }
                 // Zero explicitly excludes RmForceShutdown.
                 stage = "shutdown";
                 return RmShutdown(session, 0, IntPtr.Zero);

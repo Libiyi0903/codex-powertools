@@ -22,19 +22,18 @@ function Test-PowertoolsNewClient($sample,[long]$NotBefore,[switch]$Retry) {
     $age=([DateTime]::UtcNow.ToFileTimeUtc()-$sample.birth)/[TimeSpan]::TicksPerSecond
     if ($age -lt 0 -or $age -gt 120) { return $false }
     # Only an already verified fresh startup can reach this branch. Windows
-    # can spend 30 seconds in RmShutdown. Recheck session input separately.
+    # can spend 30 seconds in RmShutdown. Keep the same window guard throughout.
     $visibleLimit=if ($Retry) { 60 } else { 30 }
     if ($age -gt $visibleLimit -and $sample.client.MainWindowHandle -ne 0) { return $false }
     return $true
 }
 
-function Test-PowertoolsDesktopReady($sample) {
-    if (!('CodexPowertools.DesktopQuit' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'DesktopQuit.cs') }
-    return [CodexPowertools.DesktopQuit]::WindowReady($sample.client)
+function New-PowertoolsInputGuard($sample) {
+    return [CodexPowertools.DesktopInput]::new($sample.client)
 }
 
-function Get-PowertoolsLastInputTick {
-    return [CodexPowertools.DesktopQuit]::LastInputTick()
+function Test-PowertoolsDesktopReady($sample) {
+    return [CodexPowertools.DesktopQuit]::WindowReady($sample.client)
 }
 
 function Test-PowertoolsSameLaunch($sample,$first) {
@@ -49,7 +48,6 @@ function Wait-PowertoolsDesktopReady($sample,$stop) {
     for ($i=0;$i -le 40;$i++) {
         if ($sample.client.HasExited) { return 'changed' }
         $ready=Test-PowertoolsDesktopReady $sample
-        if ($ready -and $null -eq $sample.readyInputTick) { $sample.readyInputTick=Get-PowertoolsLastInputTick }
         if ($previous -and $ready) { return 'ready' }
         $previous=$ready
         if ($i -lt 40 -and $stop.WaitOne(500)) { return 'stopped' }
@@ -60,6 +58,7 @@ function Wait-PowertoolsDesktopReady($sample,$stop) {
 function Invoke-PowertoolsAutomaticRepair([long]$Birth,[long]$NotBefore,$StopSignal) {
     $lock=[Threading.Mutex]::new($false,'Local\CodexPowertoolsRepair')
     $held=$false
+    $guard=$null
     try {
         try { $held=$lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held=$true }
         if (!$held) { return 'busy' }
@@ -75,6 +74,9 @@ function Invoke-PowertoolsAutomaticRepair([long]$Birth,[long]$NotBefore,$StopSig
         if ($first.kind -ne 'ordinary') { return 'unsafe' }
         if ($first.birth -ne $Birth -or !(Test-PowertoolsNewClient $first $NotBefore)) { return 'existing' }
         Set-PowertoolsFollowResult 'checking'
+        $guard=New-PowertoolsInputGuard $first
+        $blocked=$guard.Check()
+        if ($blocked) { return $blocked }
         $candidate=$first
         for ($attempt=0;$attempt -lt 2;$attempt++) {
             $retry=$attempt -eq 1
@@ -93,29 +95,30 @@ function Invoke-PowertoolsAutomaticRepair([long]$Birth,[long]$NotBefore,$StopSig
             if (!(Test-PowertoolsSameLaunch $final $first) -or
                 !(Test-PowertoolsNewClient $final $NotBefore -Retry:$retry) -or
                 !(Test-PowertoolsDesktopReady $final)) { return 'changed' }
-            if (!$retry) {
-                $inputTick=Get-PowertoolsLastInputTick
-                if ($final.client.MainWindowHandle -ne 0 -and $inputTick -ne $candidate.readyInputTick) {
-                    return 'input-active'
-                }
-            } elseif ((Get-PowertoolsLastInputTick) -ne $inputTick) { return 'input-active' }
+            $blocked=$guard.Check()
+            if ($blocked) { return $blocked }
             if ($StopSignal.WaitOne(0)) { return 'stopped' }
-            $closed=Request-PowertoolsDesktopExit $final
+            $closed=Request-PowertoolsDesktopExit $final $guard
+            if ($final.exit.stage -in 'input-active','input-unavailable') { return $final.exit.stage }
             $script:exitAttempts+=@($final.exit)
             if ($closed) { break }
             # ERROR_FAIL_SHUTDOWN only. Never retry an identity mismatch,
             # cancellation, drain failure, changed input or uncertain result.
             if ($retry -or $final.exit.stage -ne 'shutdown' -or $final.exit.code -ne 351 -or
-                $final.client.HasExited -or $inputTick -lt 0) {
+                $final.client.HasExited) {
                 return 'not-closed'
             }
-            if ((Get-PowertoolsLastInputTick) -ne $inputTick) { return 'input-active' }
+            $blocked=$guard.Check()
+            if ($blocked) { return $blocked }
         }
+        $guard.Dispose()
+        $guard=$null
         # Once the old client has closed, finish this single re-open even if
         # the watcher was disabled in the meantime.
         if (!(Start-PowertoolsAfterExit $final.notificationTag)) { return 'launch-failed' }
         return 'repaired'
     } finally {
+        if ($guard) { $guard.Dispose() }
         if ($held) { $lock.ReleaseMutex() }
         $lock.Dispose()
     }
@@ -198,6 +201,9 @@ function Start-PowertoolsFollow([bool]$SkipExisting) {
         try { $owned=$gate.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned=$true }
         if (!$owned -or !(Test-PowertoolsFollowEnabled)) { return }
         $spec=Get-PowertoolsLoginSpec
+        # Load the native checks before accepting a launch. The temporary
+        # input window itself exists only while checking a fresh client.
+        if (!('CodexPowertools.DesktopInput' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'DesktopQuit.cs') }
         $stop=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::ManualReset,'Local\CodexPowertoolsFollowStop')
         Invoke-PowertoolsFollowLoop $stop $spec $notBefore
     } finally {

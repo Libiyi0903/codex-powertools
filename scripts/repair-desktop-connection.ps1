@@ -86,11 +86,11 @@ function Get-PowertoolsProcessFamily {
         Where-Object { $_.SessionId -eq $session -and $_.ExecutablePath -eq $exe }
 }
 
-function Request-PowertoolsDesktopExit($sample) {
+function Request-PowertoolsDesktopExit($sample,$guard=$null) {
     $sample.exit=@{stage='exited';code=$null}
     if ($sample.client.HasExited) { return $false }
     $stage=''
-    $code=[CodexPowertools.DesktopQuit]::Request($sample.client,$exe,$sample.birth,[ref]$stage)
+    $code=[CodexPowertools.DesktopQuit]::Request($sample.client,$exe,$sample.birth,[ref]$stage,$guard)
     $sample.exit=@{stage=$stage;code=$code}
     if ($code -ne 0) { return $false }
     $sample.exit.stage='wait'
