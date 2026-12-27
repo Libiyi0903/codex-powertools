@@ -9,6 +9,8 @@
   <img src="src/resource/readme/overview.svg" alt="输入框上方是 atlas 项目和 main 分支，批准按钮右侧依次显示上下文已用 54%、生成速度 48.0 tok/s 和剩余额度 88% / 74%">
 </picture>
 
+**v0.6.0 新增**　[任务中心](#6任务中心) · [等待统计](#7等待统计) · [对话导出](#8对话导出) · [任务交接](#9任务交接)
+
 **免安装预览**　下载 [输入框工具栏](src/resource/previews/composer-panel.html) 或 [用量概览与重置雷达](src/resource/previews/usage-overview-and-reset-radar.html) 的 HTML 文件，用浏览器打开。预览和图解均使用模拟数据。
 
 ## 安装与启动
@@ -198,6 +200,70 @@ Get-FileHash -Algorithm SHA256 -LiteralPath $zip
 ![窄窗口深色布局，底栏依次保留上下文、速度和额度图标](src/resource/readme/small-dark.svg)
 
 </details>
+
+### 6、任务中心
+
+打开侧栏 **Powertools → 任务分析**，集中查看多个窗口里的任务。顶部显示本机和 Dot 的可见范围及最近核验时间。统计范围限于当前工作空间内已发现的、属于当前成员的任务。
+
+选择「进行中」「最近结束」或「需关注」，再按来源、项目和状态筛选。按「等待最长」排序可以先处理等你最久的任务，按「Token 最多」排序可以比较用量。筛选只改变列表，顶部汇总保持不变。
+
+图中的 Dot 任务显示「关联未核实」。你仍能看到它在运行，响应和 Token 显示 `—`，不计入顶部合计。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/task-center-dark.png">
+  <img src="src/resource/readme/task-center.png" alt="任务分析列出本机和 Dot 的任务，侧栏显示需关注 1，排在首位的 atlas 任务正在等待审批">
+</picture>
+
+### 7、等待统计
+
+点击任务名前的三角箭头，展开时间明细和子任务。图中的「本机任务 1」已历时 12 分钟，其中运行 4 分钟、等待子任务 2 分钟、等待审批 6 分钟。**等待用户**一栏只累计等你回复或审批的时间。
+
+开启「长时间等待提醒」后，插件会把已确认连续等待回复或审批满 5 分钟的任务标为「需关注」。点击侧栏的 **需关注 1** 可直接筛出图中的任务，点击蓝色任务名回到原会话处理。
+
+列表底部汇总**最近 30 天**已结束的等待，包含待回复、待审批和等待子任务。图中已记录 8 次，共 26 分钟。正在等待的这次审批结束后才会计入。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/wait-statistics-dark.png">
+  <img src="src/resource/readme/wait-statistics.png" alt="展开待审批任务，已历时 12 分钟，等待用户 6 分钟，底部显示近 30 天已记录等待 8 次、共 26 分钟">
+</picture>
+
+### 8、对话导出
+
+点击输入框底栏的**方框箭头 ↗**，打开「对话导出与任务交接」。选择 **导出 Markdown**，可以保存当前对话的全部可见轮次，也可以只选几轮问答。导出不调用 AI，只包含用户消息、最终回复和附件名称。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/chat-entry-dark.png">
+  <img src="src/resource/readme/chat-entry.png" alt="输入框底栏，额度 88% / 74% 右侧的方框箭头是对话导出与任务交接入口">
+</picture>
+
+1. 点「读取可见轮次」，默认全选。只想导出第 2 轮时，先点「清空选择」，再勾选「第 2 轮」。
+2. 准备发给别人时，将「用途」选为「外部分享」，点「预览 Markdown」。图中的网址已替换为 `〔链接〕`。请再检查正文和附件名中是否还有敏感信息。
+3. 修改过预览时，先点「复查编辑」。确认内容后勾选「我已逐项复核」，再点「复制 Markdown」。支持保存文件的窗口也可以点「另存为…」。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/chat-export-dark.png">
+    <img src="src/resource/readme/chat-export.png" alt="外部分享示例，3 轮对话中只选第 2 轮，Markdown 预览已隐藏网址，复核后可以复制或另存为文件" width="560">
+  </picture>
+</p>
+
+### 9、任务交接
+
+想在新对话里继续同一个任务，可以让原会话的 AI 整理一份交接稿。**v0.6.0 采用手动交接**，由你决定何时发送生成指令、把交接稿交给哪个对话。
+
+1. 点击输入框底栏的方框箭头，选「任务交接」→「查看生成指令」。核对后点「已复核，复制生成指令」，关闭弹窗，在**原会话**粘贴并发送。这会增加一轮对话，可能消耗额度。
+2. 复制 AI 的最终回复，重新打开「任务交接」，在「手动导入交接稿」中粘贴，点「导入并复查」。
+3. 核对「目标与约束」「工作进度」「项目现场」「验证与风险」「接续」五部分。如果改过内容，点「复查编辑」。
+4. 勾选「我已逐项复核」，点「复制交接内容」，再粘贴到**新对话**。关闭弹窗会放弃临时稿，请先复制。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/task-handoff-dark.png">
+    <img src="src/resource/readme/task-handoff.png" alt="搜索框键盘导航的交接稿预览，列出要保留的快捷键、方向键支持进度和待处理的空列表，复核后可复制交接内容" width="560">
+  </picture>
+</p>
+
+在 **Powertools → 设置 → 任务与对话** 中，可分别开关「多任务分析」「长时间等待提醒」「侧栏异常提示」「对话导出」和「AI 任务交接」。
 
 ## 日常操作
 
