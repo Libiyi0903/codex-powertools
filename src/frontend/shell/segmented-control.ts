@@ -24,11 +24,7 @@ export function segmentedControl<K extends string>(label: string, labels: Record
 
   function set(key: K) {
     const next = keys.indexOf(key);
-    if (buttons[next]?.hidden) return;
-    if (next === active) {
-      node.style.setProperty('--selection-index', String(buttons.filter(b=>!b.hidden).indexOf(buttons[next]!)));
-      return;
-    }
+    if (next === active) return;
     // A drag already stretches the glass. Let CSS settle it from its current shape.
     if (active >= 0 && !drag && node.getClientRects().length && matchMedia('(prefers-reduced-motion: no-preference)').matches) {
       stretch?.cancel();
@@ -42,7 +38,7 @@ export function segmentedControl<K extends string>(label: string, labels: Record
     }
     cancel();
     active = next;
-    node.style.setProperty('--selection-index', String(buttons.filter(b=>!b.hidden).indexOf(buttons[active]!)));
+    node.style.setProperty('--selection-index', String(active));
     buttons.forEach((button, i) => {
       button.setAttribute(tabs ? 'aria-selected' : 'aria-pressed', String(i === active));
       if (tabs) button.tabIndex = i === active ? 0 : -1;
@@ -76,14 +72,14 @@ export function segmentedControl<K extends string>(label: string, labels: Record
     buttons[active]!.dataset.preview = '';
   };
   function position({ x, step }: Drag, clientX: number) {
-    const index = buttons.filter(b => !b.hidden).indexOf(buttons[active]!) + (clientX - x) / step;
-    return Math.min(buttons.filter(b => !b.hidden).length - 1, Math.max(0, index));
+    const index = active + (clientX - x) / step;
+    return Math.min(keys.length - 1, Math.max(0, index));
   }
   node.onpointermove = event => {
     if (!event.isTrusted || drag?.id !== event.pointerId) return;
     if (!(event.buttons & 1)) return cancel();
     const index = position(drag, event.clientX);
-    const nearest = buttons.indexOf(buttons.filter(b => !b.hidden)[Math.round(index)]!);
+    const nearest = Math.round(index);
     if (nearest !== drag.nearest) {
       buttons[drag.nearest]!.removeAttribute('data-preview');
       buttons[nearest]!.dataset.preview = '';
@@ -94,7 +90,7 @@ export function segmentedControl<K extends string>(label: string, labels: Record
   };
   node.onpointerup = event => {
     if (!event.isTrusted || drag?.id !== event.pointerId) return;
-    const next = buttons.indexOf(buttons.filter(b => !b.hidden)[Math.round(position(drag, event.clientX))]!);
+    const next = Math.round(position(drag, event.clientX));
     if (next === active || !node.getClientRects().length) return cancel();
     select(keys[next]!);
     cancel();

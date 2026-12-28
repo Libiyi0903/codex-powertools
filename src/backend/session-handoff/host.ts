@@ -1,9 +1,10 @@
-import type { ExportTurn, ExtensionScope } from '../../contracts/enhancements.ts';
+import type { ExportTurn } from '../../contracts/enhancements.ts';
 import type { ProjectFacts } from './content.ts';
 
 // These handles are private to the trusted adapter. None are rendered or returned in a view.
 // scope covers the verified workspace + member. generation changes on any binding change.
-export type Source = Omit<ExtensionScope, 'now'> & {
+export type Source = {
+  version: 1; scope: string; generation: number;
   window: string; pane: string; project: string; thread: string;
 };
 export type Route = Pick<Source, 'scope' | 'generation' | 'window' | 'pane' | 'project'> & {

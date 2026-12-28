@@ -40,7 +40,7 @@ function modelName(x: unknown) {
 
 // Never open recorded directories. Only the known Codex conversation layout
 // can contribute a calendar date, never arbitrary parent names or path text.
-export function projectRef(value: unknown, creator: Creator): ProjectRef | null {
+function projectRef(value: unknown, creator: Creator): ProjectRef | null {
   if (typeof value !== 'string' || value.length > 32767 || /[\p{Cc}\p{Cf}]/u.test(value)) return null;
   const raw = value.replace(/^\\\\\?\\(?=[a-z]:\\)/i, '');
   const windows = /^[a-z]:[\\/][^:"*?<>|]*$/i.test(raw);
@@ -84,8 +84,7 @@ function eventOrigin(p: Record<string, unknown>) {
   return origin;
 }
 
-// The current-thread and historical readers accept the same response fields.
-export function usageRecord(p: Record<string, unknown>, thread: string, at: number, endByte: number, child: boolean): UsageRow | undefined {
+function usageRecord(p: Record<string, unknown>, thread: string, at: number, endByte: number, child: boolean): UsageRow | undefined {
   const u = object(p.usage);
   if (p.thread_id !== thread || !id(p.response_id) || !Number.isFinite(at) || !id(p.turn_id) || !u ||
       !isUsageCount(u.input_tokens) || !isUsageCount(u.output_tokens) || !isUsageCount(u.cached_input_tokens) ||

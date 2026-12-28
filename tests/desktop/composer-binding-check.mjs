@@ -191,9 +191,7 @@ test('the single-line editor below a request card keeps the toolbar and draft th
   const frame = { revision, threadId, label: 'Alpha', metrics: model.snapshot(), quota: { state: 'loading' },
     git: { seq: 1, scope: 'test', waiting: false, folder: 'long-project-name', directory: 'C:/test',
       head: 'feature/long-branch-name', choices: [{ id: 'a', label: 'project', path: 'C:/test' }] },
-    enhancements: { version: 1, verified: true, flags: {
-      tasks: false, waiting: false, sidebar: false, exportChat: true, handoff: true,
-    } } };
+    enhancements: { version: 1, verified: true, flags: { exportChat: true, handoff: true } } };
   const present = () => page.evaluate(data => __codexPowertoolsBridge.present(data), frame);
   assert.equal((await present()).visible, true);
   const buttons = page.locator('.bar .chip:visible');

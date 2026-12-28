@@ -2,8 +2,6 @@ import { open, realpath, stat } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { normalize } from 'node:path';
 import { crc32 } from 'node:zlib';
-import { MetricsEvidence } from './metrics-evidence.ts';
-import type { QuotaOwner } from '../../contracts/quota.ts';
 import { MetricAccumulator } from './metrics-model.ts';
 import type { MetricsView } from '../../contracts/metrics.ts';
 import type { Workspace } from '../../adapters/local-session/thread-index.ts';
@@ -23,7 +21,7 @@ async function boundary(file: FileHandle, position: number) {
 
 // Replay only the retained portions of ancestors, oldest first. Never feed
 // these rows into the active file's task state, identity or byte offsets.
-async function* replayHistory(workspace: Workspace, stats: MetricAccumulator, evidence?: MetricsEvidence): AsyncGenerator<void, RolloutMeta | undefined> {
+async function* replayHistory(workspace: Workspace, stats: MetricAccumulator): AsyncGenerator<void, RolloutMeta | undefined> {
   const history = workspace.history ?? [];
   let batch = 0;
   let creator: RolloutMeta | undefined;
@@ -40,10 +38,8 @@ async function* replayHistory(workspace: Workspace, stats: MetricAccumulator, ev
         if (length > lineLimit) {
           if (first) throw new Error('Oversized history header');
           stats.skipped();
-          evidence?.skipped();
         } else {
           const row = JSON.parse((pieces.length === 1 ? piece : Buffer.concat(pieces, length)).toString('utf8'));
-          evidence?.add(row);
           if (first) {
             if (row?.type !== 'session_meta' || row.payload?.id !== workspace.threadId ||
                 !followsHistory(row.payload, history[i - 1])) throw new Error('Invalid history header');
@@ -64,7 +60,6 @@ async function* replayHistory(workspace: Workspace, stats: MetricAccumulator, ev
       if (batch >= batchLimit) { batch = 0; yield; }
     }
     stats.beginRevision();
-    evidence?.revision();
   }
   return creator;
 }
@@ -77,10 +72,6 @@ export class MetricsReader {
   #accumulator: MetricAccumulator;
   #activity: SessionActivity;
   #generation = 0;
-  #evidence?: MetricsEvidence;
-  #tasksEnabled = false;
-  #authorized = false;
-  #turnTotals?: { turn: string; totals?: ReturnType<MetricsEvidence['turnUsage']> };
   #identity = '';
   #offset = 0;
   #boundary = 0;
@@ -94,47 +85,6 @@ export class MetricsReader {
     this.workspace = workspace;
     this.#accumulator = new MetricAccumulator(workspace.threadId);
     this.#activity = new SessionActivity(workspace.cwd);
-  }
-
-  // Rebuild task evidence from a verified header on the next read.
-  enableTaskEvidence(enabled: boolean) {
-    if (enabled === this.#tasksEnabled) return;
-    this.#tasksEnabled = enabled;
-    this.#authorized = false;
-    this.#evidence = undefined;
-    this.#identity = '';
-  }
-
-  ownerMatches(salt: string, owner: QuotaOwner): boolean {
-    this.#authorized = !!this.#identity && typeof this.#view === 'object' &&
-      this.#readSize === this.#offset && !this.#draining && !!this.#evidence?.matches(salt, owner);
-    return this.#authorized;
-  }
-
-  waitPartition(salt: string, owner: QuotaOwner, installKey: Buffer) {
-    if (this.ownerMatches(salt, owner)) return this.#evidence?.waitPartition(salt, owner, installKey);
-  }
-
-  taskProject() {
-    const turn = this.latestTurnId();
-    if (turn) return this.#evidence?.taskProject(turn);
-  }
-
-  latestTurnId() {
-    if (this.#authorized && this.#tasksEnabled) return this.#accumulator.latestTurnId();
-  }
-
-  turnUsage(turnId: string) {
-    const data = this.turnBreakdown(turnId);
-    if (data) return {tokens:data.tokens,responses:data.responses};
-  }
-
-  turnBreakdown(turnId: string) {
-    if (!turnId || turnId !== this.latestTurnId()) return;
-    if (this.#turnTotals?.turn !== turnId) {
-      this.#turnTotals = { turn: turnId, totals: this.#evidence?.turnUsage(turnId) };
-    }
-    return this.#turnTotals.totals;
   }
 
   activity() {
@@ -165,16 +115,12 @@ export class MetricsReader {
     const replay = this.#replay;
     this.#replay = undefined;
     this.#identity = '';
-    this.#turnTotals = undefined;
-    this.#authorized = false;
-    this.#evidence = undefined;
     await replay?.return(undefined);
   }
 
   async #reset() {
     await this.close();
     this.#generation++;
-    if (this.#tasksEnabled) this.#evidence = new MetricsEvidence(this.workspace.threadId);
     this.#activity = new SessionActivity(this.workspace.cwd);
     this.#accumulator = new MetricAccumulator(this.workspace.threadId);
     this.#offset = this.#boundary = 0;
@@ -198,23 +144,19 @@ export class MetricsReader {
           throw new Error('History link changed');
         }
         this.#accumulator.add(meta);
-        this.#evidence?.add(meta);
         this.#activity.add(meta);
       } else if (this.#draining || end - start > lineLimit) {
         this.#draining = false;
         this.#accumulator.skipped();
-        this.#evidence?.skipped();
         this.#activity.skipped();
       } else if (end > start) {
         let row;
         try { row = JSON.parse(bytes.toString('utf8', start, end)); }
         catch { this.#accumulator.skipped(); }
         if (row?.type === 'session_meta') {
-          this.#evidence?.deny();
           if (row.payload?.id !== this.workspace.threadId) throw new Error('Mixed threads');
           this.#activity.skipped();
         } else {
-          this.#evidence?.add(row);
           this.#activity.add(row);
           try { this.#accumulator.add(row); }
           catch { this.#accumulator.skipped(); }
@@ -225,7 +167,6 @@ export class MetricsReader {
     if (this.#draining || bytes.length - start > lineLimit) {
       if (this.#offset + start === 0) throw new Error('Invalid metadata');
       this.#draining = true;
-      this.#evidence?.skipped();
       this.#accumulator.skipped();
       this.#activity.skipped();
       start = bytes.length;
@@ -244,7 +185,7 @@ export class MetricsReader {
       await this.#reset();
       this.#identity = identity;
       if (this.workspace.historyIncomplete) this.#accumulator.skipped();
-      else if (this.workspace.history?.length) this.#replay = replayHistory(this.workspace, this.#accumulator, this.#evidence);
+      else if (this.workspace.history?.length) this.#replay = replayHistory(this.workspace, this.#accumulator);
     }
     let creator: RolloutMeta | undefined;
     if (this.#replay) {
@@ -255,7 +196,6 @@ export class MetricsReader {
       } catch {
         // A bad link invalidates the whole prefix, never the active file.
         this.#accumulator = new MetricAccumulator(this.workspace.threadId);
-        if (this.#evidence) this.#evidence = new MetricsEvidence(this.workspace.threadId);
         this.#accumulator.skipped();
       }
       this.#replay = undefined;
@@ -265,7 +205,6 @@ export class MetricsReader {
     const { bytesRead } = await file.read(data, 0, data.length, this.#offset);
     if (!bytesRead) throw new Error('Short read');
     const complete = this.#offset + bytesRead === size;
-    this.#turnTotals = undefined;
     this.#consume(data.subarray(0, bytesRead), creator);
     if (!this.#offset) throw new Error('Incomplete metadata');
     this.#boundary = await boundary(file, this.#offset);
@@ -290,7 +229,6 @@ export class MetricsReader {
   }
 
   async read(): Promise<MetricsView> {
-    this.#authorized = false;
     try {
       const path = this.workspace.rollout;
       if (await realpath(path) !== path) throw new Error('Session path changed');

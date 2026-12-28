@@ -33,7 +33,7 @@ const linuxState = process.platform === 'linux' && workerData.channel && !worker
   ? process.env.POWERTOOLS_LINUX_STATE : undefined;
 const extensionRoot = workerData.home ?? linuxState ?? workerProject(import.meta.url);
 const preferences = new ExtensionPreferences(extensionRoot);
-const pages = desktop(link.rpc, 8000, changed, bindingSalt, () => radar?.initialView(), () => preferences.state.flags.tasks);
+const pages = desktop(link.rpc, 8000, changed, bindingSalt, () => radar?.initialView());
 // Isolated test homes have neither a public cache nor a network radar.
 const publicCache = linuxState ? join(linuxState, 'public-radar.json') : new URL('../../public-radar.json', import.meta.url);
 link.signal.addEventListener('abort', () => parent.postMessage({ disconnected: true }));
@@ -50,7 +50,7 @@ const running = new DesktopSession(pages, maintenance, () => {
     radar, createUsageReader(home, !!workerData.home, bindingSalt), localSource(home, bindingSalt),
     workerData.home ? undefined : workspace => verifyWorkspaceIndex(workspace, home),
     workerData.home ? undefined : (workspace, turn, bytes) => verifyCompletedTurn(workspace, turn, bytes, home),
-    maintenance, { salt: bindingSalt, preferences, home, root: extensionRoot });
+    maintenance, { salt: bindingSalt, preferences, home });
 });
 parent.on('message', async ({ id, op, settings, verifyMounts }) => {
   try {

@@ -222,8 +222,7 @@ function frames(home: string, workspace: Workspace) {
   };
   function begin(action: ChatRequest) {
     const source = state.workspace, member = state.owner;
-    const flags = { tasks: false, sidebar: false, waiting: false,
-      exportChat: state.enabled, handoff: true };
+    const flags = { exportChat: state.enabled, handoff: true };
     const current = () => state.bound && state.workspace === source && state.owner === member;
     const { promise, resolve } = Promise.withResolvers<void>();
     let count = 0;
@@ -276,8 +275,9 @@ test('Companion delivers one explicitly selected body only to the originating ve
     throw Error('missing single-pane reply');
   };
   await companion.poll();
-  assert.equal(frames.at(-1)?.enhancements?.verified,true);
-  assert.equal(frames.at(-1)?.enhancements?.chat,undefined);
+  assert.deepEqual(frames.at(-1)?.enhancements, {
+    version: 1, verified: true, flags: {exportChat:true, handoff:true},
+  });
   const list = await ask({kind:'list',seq:1});
   assert.ok(list.snapshot);
   assert.deepEqual(list.keys,['1','2']);

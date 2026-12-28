@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { closeSync, existsSync, openSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, join, normalize } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { sameUsageRow } from './usage-trace.ts';
 import type { QuotaOwner } from '../../contracts/quota.ts';
 import type { LocalDataset, LocalOrigin } from '../../contracts/local-usage.ts';
 import { combineOrigin, combineProject, RolloutCache, UnscopedFile } from './usage-records.ts';
@@ -142,7 +141,9 @@ function projections(home: string, files: File[], since: number) {
 type Located = { row: UsageRow; thread: string; origin?: LocalOrigin };
 type TurnTiming = { completedAt: number; latency?: number | null; items: Map<string, Delivery | null> };
 function same(a: Located, b: Located) {
-  return a.thread === b.thread && sameUsageRow(a.row, b.row);
+  const x = a.row, y = b.row;
+  return a.thread === b.thread && x.child === y.child && x.turn === y.turn && x.at === y.at && x.input === y.input &&
+    x.cache === y.cache && x.output === y.output && x.writes === y.writes && x.model === y.model;
 }
 
 // Distinguish residual collisions without sending paths or hashes to the UI.

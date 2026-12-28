@@ -33,9 +33,6 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     'M3 18h6 M11 15v6 M11 18h10');
   svg.append(path);
   const title = document.createTextNode('Powertools');
-  const attention = document.createElement('span');
-  attention.style.cssText = 'margin-inline-start:auto;font:inherit;font-size:11px;font-weight:600;white-space:nowrap;color:light-dark(#96500d,#ffc181)';
-  let showTasks: (() => void) | undefined;
   button.append(svg, title);
   const style = document.createElement('style');
   style.textContent = `
@@ -348,16 +345,10 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
       layout = 'entering';
       reconcile();
       root.focus({ preventScroll: true });
-      if (event.target === attention) showTasks?.();
-      return;
-    }
-    if (event.target === attention && showTasks) {
-      if (active || openPage(event)) showTasks();
       return;
     }
     if (active) return close();
     openPage(event);
-    if (active && event.detail === 0 && showTasks) showTasks();
   }
 
   function openPage(event?: MouseEvent) {
@@ -716,19 +707,8 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
       const pane = mainPane();
       return !!pane && !pane.inert && button.isConnected && visible(button, true);
     },
-    attention(count: number, open?: () => void) {
-      if (!count || !open || !button.isConnected || button.getBoundingClientRect().width < 140) {
-        showTasks = undefined;
-        attention.remove();
-        return;
-      }
-      showTasks = open;
-      const label = '需关注 ' + count;
-      if (attention.textContent !== label) attention.textContent = label;
-      if (!attention.isConnected) button.append(attention);
-    },
     setPaused(paused: boolean) {
-      if (paused) { removeNotice(); attention.remove(); showTasks = undefined; }
+      if (paused) removeNotice();
       title.textContent = paused ? 'Powertools · 已暂停' : 'Powertools';
     },
   };

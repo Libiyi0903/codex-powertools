@@ -21,7 +21,6 @@ type Bridge = {
   settingsOnly: (only: boolean, view?: MaintenanceView) => SettingsReceipt;
   sample: (verifyMount?: boolean) => Reading & { settingsAvailable?: boolean };
   waitForChange: () => Promise<boolean>;
-  focusTask: (threadId:string, revision:number, epoch:number, ownerRevision:number) => boolean;
   taskStatus: (threadId: string, revision: number) => TaskReading | null;
   validGit: (threadId: string, revision: number, seq: number, taskEpoch?: number, historyVerified?: boolean) => boolean;
   present: (next: Presentation) => RenderResult;
@@ -335,11 +334,6 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
       matches: (id: string | null, revision: number) => reading.threadId === id && reading.revision === revision,
       inside: (el: Element) => !!owner && el.contains(owner),
       restore() { suppressedRevision = -1; },
-      focusTask() {
-        if (!editor?.isConnected || !visible(editor) || reading.state !== 'identified') return false;
-        editor.focus({ preventScroll: true });
-        return document.activeElement === editor;
-      },
       resetAccount() {
         shownQuota = { state: 'loading' };
         widget?.update(shownMetrics, shownQuota);
@@ -466,7 +460,6 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
       const index = trackerActions.indexOf(action);
       if (index !== -1) trackerActions.splice(index, 1);
     }
-    navigation?.attention(0);
     tracker?.clearAccount(rechecking);
     for (const pane of panes.values()) pane.resetAccount();
   }
@@ -516,19 +509,14 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     if (stopped || settingsOnly || !account) return { accepted: false, visible: false };
     const candidate = next.enhancements;
     if (candidate && (candidate.version !== 1 || typeof candidate.verified !== 'boolean' ||
-        !candidate.flags || !(['tasks','waiting','sidebar','exportChat','handoff'] as const)
-          .every(k=>typeof candidate.flags[k] === 'boolean'))) next = {...next,enhancements:undefined};
+        typeof candidate.flags?.exportChat !== 'boolean' || typeof candidate.flags?.handoff !== 'boolean')) {
+      next = { ...next, enhancements: undefined };
+    }
     if (next.quota || next.label) findPane(next.threadId, next.revision)?.restore();
     reconcile();
     // Invalidation still applies when unrelated navigation rejects this frame.
     const matches = (next.quotaEpoch ?? 0) === account.epoch && !account.checking &&
       (next.ownerRevision ?? 0) === account.ownerRevision && account.acceptGeneration(next.quotaGeneration ?? 0);
-    const ext = next.enhancements;
-    const showBadge = matches && ext?.verified && ext.flags.tasks && ext.flags.sidebar;
-    const updateAttention = () => {
-      if (!showBadge || ext.attention !== undefined)
-        navigation?.attention(showBadge ? ext.attention ?? 0 : 0, () => tracker?.openTasks());
-    };
     if (next.updateNotice !== undefined && (!next.tracker ? !navigation?.isOpen() : next.tracker.serial === serial)) {
       const inSettings = navigation?.isOpen() && tracker?.page() === 'settings';
       navigation?.notice(inSettings ? null : next.updateNotice,
@@ -539,8 +527,6 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
     // Never accept a late footer frame or use its quota as a fallback here.
     if (navigation?.isOpen()) {
       if (next.tracker?.serial !== serial) return { accepted: false, visible: false };
-      tracker?.enhancements(matches || !ext ? ext : { version:ext.version, flags:ext.flags, verified:false });
-      updateAttention();
       if (tracker?.page() === 'settings') {
         // Installation controls have no account dependency. Don't forward
         // private fields when an identity change is still in progress.
@@ -554,10 +540,6 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
         cacheShown: matches && next.tracker.quota.state === 'ready' && next.tracker.quota.fromCache };
     }
     const pane = !next.tracker && findPane(next.threadId, next.revision);
-    if (pane) {
-      tracker?.enhancements(matches ? ext : undefined);
-      updateAttention();
-    }
     return pane ? pane.render(next, matches) : { accepted: false, visible: false };
   }
   function findPane(threadId: string | null, revision: number) {
@@ -642,7 +624,7 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
       const pause = open && page === 'settings' && disableRequest !== undefined
         ? `pt:pref:enabled:0:${disableRequest}` as const : undefined;
       const sample = { ...(first ?? empty), panes: others.length ? others : undefined,
-        deferUpdate, taskTarget: open && page === 'tasks' ? tracker?.takeTaskTarget() : undefined,
+        deferUpdate,
         ...(disableRequest !== undefined && !pause ? { disableRequest } : {}),
         ...(open ? {} : { refreshQuota, radarRevision: tracker?.revision() }),
         radarAvailable: navigation?.available(),
@@ -657,12 +639,6 @@ export function installBridge(leaseMs: number, mount: typeof mountMetrics, place
       disableRequest = undefined;
       refreshQuota = false;
       return sample;
-    },
-    focusTask(threadId, revision, epoch, ownerRevision) {
-      if (stopped || settingsOnly || navigation?.isOpen() || !account || account.checking ||
-          epoch !== account.epoch || ownerRevision !== account.ownerRevision) return false;
-      reconcile();
-      return findPane(threadId, revision)?.focusTask() ?? false;
     },
     taskStatus(threadId, revision) {
       if (stopped) return null;

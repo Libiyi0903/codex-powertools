@@ -8,7 +8,6 @@ import { mkdir } from 'node:fs/promises';
 import { bridgeScript } from '../../src/adapters/desktop/desktop-page-bridge.ts';
 import { extensionSettings } from '../../src/backend/enhancements/preferences.ts';
 import { MetricAccumulator } from '../../src/backend/metrics/metrics-model.ts';
-import { createTaskCenter } from '../../src/backend/task-center/index.ts';
 import { summarizeLocal } from '../../src/backend/overview/local-usage-model.ts';
 const require = createRequire(import.meta.url);
 const {chromium} = (() => {
@@ -20,14 +19,6 @@ const browser = await chromium.launch({headless:true,chromiumSandbox:true,
 const out = 'output/enhancements';
 await mkdir(out,{recursive:true});
 const now = Date.now();
-const scope = {version:1,scope:'demo',generation:1,now};
-const center = createTaskCenter(scope);
-const task = {source:'local',connected:true,observed:now,started:now-720000,since:now-360000,
-  completeSignals:true,canLocate:true,project:'Demo'};
-const {view:tasks} = center.update(scope,[
-  {...task,key:'t1',state:'approval',title:'检查构建结果',responses:4,tokens:18500},
-  {...task,key:'t2',state:'tool',title:'更新使用文档',responses:2,tokens:8400},
-  {...task,key:'t3',state:'completed',title:'验证工作区设置',ended:now-60000,responses:3,tokens:5200}]);
 const samples = [18000,2000].map((cache,i)=>({id:'id'+i,at:now-60000+i*30000,
   input:20000,cache,model:'Demo',project:'示例项目'}));
 const metrics = {...new MetricAccumulator('synthetic').snapshot(),speed:68,
@@ -57,7 +48,7 @@ try {
       const {revision,threadId,quotaEpoch,ownerRevision} = bridge.sample();
       const result = bridge.present({revision,threadId,quotaEpoch,ownerRevision,quotaGeneration:1,
         label:'Demo',quota:{state:'loading'},metrics:data.metrics,
-        enhancements:{version:1,verified:true,flags:data.flags,attention:1}});
+        enhancements:{version:1,verified:true,flags:data.flags}});
       const count = document.querySelectorAll('[data-codex-powertools-nav]').length;
       bridge.dispose();
       return {count,accepted:result.accepted,remaining:document.querySelectorAll('[data-codex-powertools-nav]').length};
@@ -66,13 +57,13 @@ try {
     // Expose the test page's shadow roots for Playwright locators only.
     await page.evaluate(bridgeScript(45000).replaceAll("mode: 'closed'", "mode: 'open'"));
     await page.evaluate(data => {
-      const {settings,metrics,tasks,local} = data;
+      const {settings,metrics,local} = data;
       const bridge = globalThis.__codexPowertoolsBridge;
       const quota = {state:'loading'};
       globalThis.presentDemo = (overrides = {}) => {
         const sample = bridge.sample();
         const {revision,threadId,quotaEpoch,ownerRevision,tracker,chatRequest} = sample;
-        const enhancements = {version:1,verified:true,flags:settings.extensions.flags,tasks,attention:1,...overrides};
+        const enhancements = {version:1,verified:true,flags:settings.extensions.flags,...overrides};
         if (chatRequest) {
           const {seq,kind} = chatRequest;
           enhancements.chat = kind === 'facts' ? {seq,facts:{}} : kind === 'list'
@@ -85,7 +76,7 @@ try {
           ...(tracker ? {tracker:{serial:tracker.serial,quota,settings,local,localRevision:1}} : {metrics:overrides.syntheticMetrics ?? metrics,label:'Demo'})};
         return {result:bridge.present(message),sample};
       };
-    },{settings,metrics,tasks,local});
+    },{settings,metrics,local});
     const frame = overrides=>page.evaluate(o=>presentDemo(o),overrides);
     const initial = await frame();
     assert.equal(initial.result.accepted,true);
@@ -140,7 +131,7 @@ try {
     assert.equal(await page.locator('textarea.preview').count(),0);
     await page.keyboard.press('Escape');
     // Only the verified read path may be offered. A revoked or old frame
-    // must also remove the previous sheet, badge and any outstanding request.
+    // must also remove the previous sheet and any outstanding request.
     await frame({flags:{...extensions.flags,handoff:false}});
     await page.getByRole('button',{name:'导出 Markdown',exact:true}).click();
     assert.equal(await page.getByText('查看生成指令',{exact:true}).count(),0);
@@ -157,28 +148,28 @@ try {
     await frame({version:0});
     assert.equal(await page.locator('dialog[open]').count(),0);
     assert.equal(await handoff.count(),0);
-    assert.equal(await entry.getByText('需关注 1',{exact:true}).count(),0);
-    await frame({flags:{tasks:true}});
+    await frame({flags:{exportChat:true}});
     assert.equal(await handoff.count(),0);
-    await frame({flags:{...extensions.flags,sidebar:false}});
-    assert.equal(await entry.getByText('需关注 1',{exact:true}).count(),0);
     await frame();
     await entry.click();
     await frame();
-    const taskTab = page.getByRole('tab',{name:'任务分析'});
-    await taskTab.click();
-    assert.equal(await taskTab.evaluate(tab=>tab.matches(':focus-visible')),false);
+    const tabs = page.getByRole('tablist',{name:'Powertools 视图'});
+    assert.deepEqual(await tabs.getByRole('tab').allTextContents(),['概览','重置雷达','设置']);
+    const settingsTab = tabs.getByRole('tab',{name:'设置'});
+    await settingsTab.click();
+    assert.equal(await settingsTab.evaluate(tab=>tab.matches(':focus-visible')),false);
     await page.keyboard.press('ArrowLeft');
+    assert.equal(await tabs.getByRole('tab',{selected:true}).innerText(),'重置雷达');
     await page.keyboard.press('ArrowRight');
-    const inset = await taskTab.evaluate(tab=>{
+    const inset = await settingsTab.evaluate(tab=>{
       if (!tab.matches('[aria-selected=true]:focus-visible') || getComputedStyle(tab).outlineStyle === 'none') return 0;
       const range = document.createRange();
       range.selectNodeContents(tab);
       const text = range.getBoundingClientRect(), box = tab.getBoundingClientRect();
       return Math.min(text.left-box.left,box.right-text.right);
     });
-    assert.ok(inset >= 12,`wide task tab has only ${inset}px of room around the label`);
-    const fitsNarrow = await taskTab.evaluate(tab=>{
+    assert.ok(inset >= 12,`wide settings tab has only ${inset}px of room around the label`);
+    const fitsNarrow = await settingsTab.evaluate(tab=>{
       const root = tab.closest('[data-pt-root]'), initial = root.style.width;
       try {
         return [320,220].every(width=>{
@@ -188,35 +179,28 @@ try {
         });
       } finally { root.style.width = initial; }
     });
-    assert.ok(fitsNarrow,'four task tabs should fit narrow dashboard containers');
+    assert.ok(fitsNarrow,'all three tabs should fit narrow dashboard containers');
     await frame();
-    await page.locator('.tc-name').first().waitFor();
-    await shot(variant+'-tasks');
-    await entry.getByText('需关注 1',{exact:true}).click();
-    await frame();
-    assert.equal(await page.locator('.tc-name').count(),1);
-    assert.equal(await page.locator('.tc-name').first().innerText(),'检查构建结果');
-    await page.getByRole('tab',{name:'设置'}).click();
-    await frame();
+    await page.getByRole('heading',{name:'对话工具',exact:true}).waitFor();
     assert.deepEqual(await page.locator('[id^=pt-ext-][role=switch]').evaluateAll(nodes=>nodes.map(n=>n.id)),
-      ['pt-ext-tasks','pt-ext-waiting','pt-ext-sidebar','pt-ext-exportChat','pt-ext-handoff']);
+      ['pt-ext-exportChat','pt-ext-handoff']);
     assert.equal(await page.getByText(/缓存异常检测|缓存异常主动提醒/).count(),0);
     await shot(variant+'-settings');
-    await page.locator('#pt-ext-waiting').click();
-    assert.equal((await frame()).sample.tracker.action,'pt:ext:waiting:0:0:2');
+    for (const key of ['exportChat','handoff']) {
+      await page.locator('#pt-ext-'+key).click();
+      assert.equal((await frame()).sample.tracker.action,'pt:ext:'+key+':0:0:2');
+    }
     await page.getByRole('tab',{name:'概览'}).click();
     await frame();
     await page.getByLabel('用量周期').selectOption('week');
     assert.equal(await page.locator('[data-pt-cache=overview]').count(),0);
     assert.equal(await page.locator('.health + .usage-breakdown .project-usage').count(),1);
     assert.match(await page.locator('.overview .metrics').innerText(),/缓存命中\s*50%/);
-    await frame({flags:{...extensions.flags,tasks:false},attention:0});
-    assert.equal(await page.getByRole('tab',{name:'任务分析'}).count(),0);
     await entry.click();
     assert.equal(await draft.innerText(),original);
     await page.evaluate(()=>__codexPowertoolsBridge.dispose());
     assert.equal(await entry.count(),0);
   }
   assert.deepEqual(errors,[]);
-  console.log('Offline enhanced bridge: cache hit rates, export selection, masking, revocation, tasks, five switches, overview and drafts passed in both themes.');
+  console.log('Offline enhanced bridge passed in both themes with cache hit rates, export selection, masking, revocation, three tabs, both chat switches, overview and drafts.');
 } finally { await browser.close(); }

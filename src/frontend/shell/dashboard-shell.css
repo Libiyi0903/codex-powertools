@@ -79,12 +79,6 @@ a svg{width:13px;height:13px}
   flex:none;width:214px;max-width:100%;gap:var(--pill-gap);padding:2px;border-radius:50px;
   color:light-dark(#354156,#d5dce7);background:light-dark(#edf1f7e6,#333842e6);
   border:1px solid light-dark(#162c4814,#ffffff14)}
-/* Let the auto-sized toolbar measure a definite width. .pill already caps it at 100%. */
-.tabs.with-tasks{grid-template-columns:repeat(4,minmax(0,1fr));width:344px}
-.tabs.with-tasks>button{padding-inline:8px}
-.tabs.with-tasks>button:focus-visible{outline-offset:0}
-.pt-waits{font-size:var(--text-caption);color:var(--grey)}
-.pt-waits:empty{display:none}
 .pill>button{height:30px;padding:0 4px;border-radius:inherit;font-size:14px;font-weight:500}
 .pill>button:hover:not(:disabled){background:light-dark(#1834550c,#ffffff10);color:inherit}
 .pill>button:is([aria-selected=true],[aria-pressed=true]){cursor:grab}
@@ -627,7 +621,7 @@ button.cell[data-kind]:hover{background:var(--ink)}
   .heat-axis span:nth-child(even),.project-axis span:nth-child(2){display:none}
 }
 @container tracker (max-width:285px){
-  .tabs.with-tasks>button{height:40px;padding-inline:6px;line-height:15px;white-space:normal;text-wrap:balance}
+  .tabs>button{height:40px;padding-inline:4px;line-height:15px;white-space:normal;text-wrap:balance}
   .filters{display:flex;flex-direction:column}
   .dialbox{flex-wrap:wrap}
   .card h2.fill{flex-basis:100%}

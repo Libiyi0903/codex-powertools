@@ -4,9 +4,7 @@ import type { ExtensionSettings, ExtensionFlags } from '../../contracts/enhancem
 import { atomic, folder, locked } from '../maintenance/state.ts';
 import { readPreferences } from '../maintenance/preferences.ts';
 
-const defaults: ExtensionFlags = {
-  tasks: true, waiting: true, sidebar: true, exportChat: true, handoff: true,
-};
+const defaults: ExtensionFlags = { exportChat: true, handoff: true };
 const keys = Object.keys(defaults) as (keyof ExtensionFlags)[];
 const filename = (root: string) => join(folder(root), 'extension-preferences.json');
 
@@ -16,11 +14,11 @@ export function extensionSettings(root?: string): ExtensionSettings {
       const data = JSON.parse(readFileSync(filename(root), 'utf8'));
       if (data?.version !== 1 || !Number.isSafeInteger(data.revision) || data.revision < 0 ||
           data.revision >= Number.MAX_SAFE_INTEGER || !data.flags ||
-          !keys.every(key => typeof data.flags[key] === 'boolean')) throw new Error('Invalid extension settings');
+          !keys.every(key => Object.hasOwn(data.flags, key)) ||
+          !Object.values(data.flags).every(value => typeof value === 'boolean')) throw new Error('Invalid extension settings');
       // The original v1 format required both of these flags. Validate the
       // legacy pair without exposing or saving it alongside the active keys.
-      if ((Object.hasOwn(data.flags, 'cache') || Object.hasOwn(data.flags, 'alerts')) &&
-          (typeof data.flags.cache !== 'boolean' || typeof data.flags.alerts !== 'boolean')) {
+      if (Object.hasOwn(data.flags, 'cache') !== Object.hasOwn(data.flags, 'alerts')) {
         throw new Error('Invalid legacy extension settings');
       }
       const flags = { ...defaults };
@@ -30,7 +28,7 @@ export function extensionSettings(root?: string): ExtensionSettings {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
         const flags = { ...defaults };
         for (const key of keys) flags[key] = false;
-        return { revision: -1, flags, error: '无法读取任务与对话设置，已暂停相关功能。请检查本地偏好文件。' };
+        return { revision: -1, flags, error: '无法读取对话工具设置，已暂停相关功能。请检查本地偏好文件。' };
       }
     }
   }
@@ -51,8 +49,7 @@ export class ExtensionPreferences {
     if (!parsed || !Object.hasOwn(defaults, parsed[1]!) || Number(parsed[4]) !== master) return false;
     const key = parsed[1] as keyof ExtensionFlags;
     const next = (s: ExtensionSettings) => {
-      if (s.revision !== Number(parsed[3]) || s.revision < 0 ||
-          ((key === 'sidebar' || key === 'waiting') && !s.flags.tasks)) return;
+      if (s.revision !== Number(parsed[3]) || s.revision < 0) return;
       return { revision: s.revision + 1, flags: { ...s.flags, [key]: parsed[2] === '1' } };
     };
     const root = this.#root;
