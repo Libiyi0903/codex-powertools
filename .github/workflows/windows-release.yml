@@ -1,4 +1,4 @@
-name: Windows · Beta 与正式发布
+name: Windows 与 Ubuntu · Beta 与正式发布
 
 on:
   push:
@@ -14,7 +14,7 @@ on:
         required: true
         type: string
       confirm:
-        description: "我已验收此版本，确认将 main 前移到该提交并发布 Windows 正式版"
+        description: "我已验收两个平台的此版本，确认将 main 前移到该提交并发布 Windows 与 Ubuntu 正式版"
         required: true
         default: false
         type: boolean
@@ -49,6 +49,7 @@ jobs:
     outputs:
       commit: ${{ steps.plan.outputs.commit }}
       sha256: ${{ steps.plan.outputs.sha256 }}
+      linux_sha256: ${{ steps.plan.outputs.linux_sha256 }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -91,8 +92,32 @@ jobs:
           TESTED_SHA256: ${{ needs.plan.outputs.sha256 }}
         run: node scripts/release/workflow.ts build
 
+  ubuntu:
+    needs: plan
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24.x'
+          package-manager-cache: false
+      - run: python3 -I -B -m unittest discover -s tests/linux
+      - run: node --test tests/integration/linux-install.test.ts tests/integration/linux-session.test.ts tests/integration/release-ci.test.ts
+      - name: Rebuild candidate and verify Ubuntu installer compatibility
+        id: package
+        env:
+          TESTED_COMMIT: ${{ needs.plan.outputs.commit }}
+          TESTED_SHA256: ${{ needs.plan.outputs.linux_sha256 }}
+        run: node scripts/release/workflow.ts build-linux
+
   publish:
-    needs: [plan, regression]
+    needs: [plan, regression, ubuntu]
     runs-on: windows-2025
     timeout-minutes: 12
     permissions:
@@ -114,4 +139,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TESTED_COMMIT: ${{ needs.plan.outputs.commit }}
           TESTED_SHA256: ${{ needs.regression.outputs.sha256 }}
+          TESTED_LINUX_SHA256: ${{ needs.ubuntu.outputs.sha256 }}
         run: node scripts/release/workflow.ts publish

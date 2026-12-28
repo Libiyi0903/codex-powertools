@@ -3,15 +3,21 @@ import type { Channel } from '../../contracts/maintenance.ts';
 import { parseCompatibility, type Compatibility } from './compatibility.ts';
 
 export const repo = 'Libiyi0903/codex-powertools';
-export const asset = 'powertools-win32-x64.zip';
-export const manifestName = 'powertools-win32-x64.json';
+export type Platform = 'win32' | 'linux';
+export function releaseFiles(platform: Platform = 'win32') {
+  if (platform !== 'win32' && platform !== 'linux') throw new UpdateError('manifest','发行平台无效。');
+  const name = 'powertools-' + platform + '-x64';
+  return { asset: name + '.zip', manifestName: name + '.json' };
+}
+// Existing Windows installers import these names directly.
+export const { asset, manifestName } = releaseFiles();
 export const archiveLimit = 48 * 1024 * 1024;
 const releaseApi = 'https://api.github.com/repos/' + repo + '/releases';
 const releasesUrl = 'https://github.com/' + repo + '/releases';
-const latest = releasesUrl + '/latest/download/' + manifestName;
+const latest = (platform: Platform) => releasesUrl + '/latest/download/' + releaseFiles(platform).manifestName;
 const versionPattern = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-beta\.([1-9]\d{0,8}))?$/;
 export type Manifest = {
-  schemaVersion: 1; platform: 'win32'; arch: 'x64'; version: string;
+  schemaVersion: 1; platform: Platform; arch: 'x64'; version: string;
   channel: Channel; commit: string; sha256: string; size: number;
   asset: string; components: ['desktop','cli']; notes: string;
   compatibility?: Compatibility;
@@ -19,7 +25,7 @@ export type Manifest = {
 export type Transport = (url: string, limit: number, timeout: number, signal?: AbortSignal) => Promise<Buffer>;
 
 export class UpdateError extends Error {
-  readonly kind: 'rate-limit' | 'timeout' | 'network' | 'manifest' | 'http' | 'source' | 'cancelled';
+  readonly kind: 'rate-limit' | 'timeout' | 'network' | 'manifest' | 'http' | 'source' | 'cancelled' | 'unpublished';
   readonly retryAt?: number;
   constructor(kind: UpdateError['kind'], message: string, retryAt?: number) {
     super(message);
@@ -69,9 +75,10 @@ export function compareVersions(a: string, b: string) {
   for (let i=0; i<4; i++) if (left[i] !== right[i]) return left[i]! < right[i]! ? -1 : 1;
   return 0;
 }
-export function validateManifest(raw: unknown): Manifest {
+export function validateManifest(raw: unknown, platform: Platform = 'win32'): Manifest {
+  const { asset } = releaseFiles(platform);
   const m = raw as Manifest;
-  if (!m || m.schemaVersion !== 1 || m.platform !== 'win32' || m.arch !== 'x64' ||
+  if (!m || m.schemaVersion !== 1 || m.platform !== platform || m.arch !== 'x64' ||
       !isVersion(m.version) || m.channel !== (m.version.includes('-beta.') ? 'dev' : 'main') ||
       m.asset !== asset || typeof m.commit !== 'string' || !/^[a-f0-9]{40}$/.test(m.commit) ||
       typeof m.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(m.sha256) ||
@@ -79,22 +86,27 @@ export function validateManifest(raw: unknown): Manifest {
       !Array.isArray(m.components) || m.components.length !== 2 ||
       !m.components.includes('desktop') || !m.components.includes('cli') ||
       typeof m.notes !== 'string' || m.notes.length > 16000) {
-    throw new UpdateError('manifest','发行清单无效或与 Windows x64 不兼容。');
+    throw new UpdateError('manifest',platform === 'linux' ?
+      '发行清单无效或与 Ubuntu x64 不兼容。' : '发行清单无效或与 Windows x64 不兼容。');
   }
   const compatibility = parseCompatibility(m.compatibility);
   if (m.compatibility !== undefined && !compatibility)
     throw new UpdateError('manifest','发行包适配信息无效，请核对 Codex 版本范围和宿主协议。');
-  return { schemaVersion: 1, platform:'win32', arch:'x64', version:m.version, channel:m.channel,
+  return { schemaVersion: 1, platform, arch:'x64', version:m.version, channel:m.channel,
     commit:m.commit, sha256:m.sha256, size:m.size, asset, components:['desktop','cli'],
     ...(compatibility ? { compatibility } : {}),
     notes:m.notes.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,'') };
 }
 
 export const sha256 = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
-export const identify = (m: Manifest) => sha256(JSON.stringify(validateManifest(m)));
+export const identify = (m: Manifest) => sha256(JSON.stringify(validateManifest(m, m.platform)));
 
 function untrusted() {
   return new UpdateError('source','发行地址与 Powertools 官方仓库不符，已停止检查。');
+}
+
+function unpublished(version: string) {
+  return new UpdateError('unpublished','v' + version + ' 尚未提供完整的 Ubuntu x64 发行包和清单，已保留当前版本。');
 }
 
 function versionAt(url: string, prefix: string, suffix = '') {
@@ -103,11 +115,21 @@ function versionAt(url: string, prefix: string, suffix = '') {
   if (isVersion(v)) return v;
 }
 
+const platforms = ['win32','linux'] as const;
+function pinnedAsset(url: string) {
+  for (const platform of platforms) {
+    for (const name of Object.values(releaseFiles(platform))) {
+      const version = versionAt(url, releasesUrl+'/download/v','/'+name);
+      if (version) return { platform, version };
+    }
+  }
+}
+
 // Only /latest/download/ may redirect to a versioned GitHub URL. Neither
 // the API nor Atom can supply an arbitrary download location.
 async function receive(url: string, limit: number, signal: AbortSignal) {
-  const stable = url === latest;
-  const pinned = [asset,manifestName].some(name=>versionAt(url, releasesUrl+'/download/v','/'+name));
+  const stable = platforms.find(platform => url === latest(platform));
+  const pinned = pinnedAsset(url);
   const metadata = url === releasesUrl+'.atom' || url.startsWith(releaseApi+'?');
   if (!stable && !pinned && !metadata) throw untrusted();
   let expected: string | undefined;
@@ -127,7 +149,7 @@ async function receive(url: string, limit: number, signal: AbortSignal) {
       if (metadata || !target) throw untrusted();
       url = target.href;
       if (stable && !redirect) {
-        expected = versionAt(url, releasesUrl+'/download/v','/'+manifestName);
+        expected = versionAt(url, releasesUrl+'/download/v','/'+releaseFiles(stable).manifestName);
         if (!expected || expected.includes('-beta.')) throw untrusted();
       } else if (!['objects.githubusercontent.com','release-assets.githubusercontent.com'].includes(target.hostname)) {
         throw untrusted();
@@ -136,6 +158,10 @@ async function receive(url: string, limit: number, signal: AbortSignal) {
     }
     if (res.status !== 200 || !res.body || Number(res.headers.get('content-length')) > limit || (stable && !expected)) {
       await res.body?.cancel();
+      // A missing /latest link can still recover through the API. Only a
+      // pinned GitHub response provides evidence for one particular release.
+      if (res.status === 404 && !redirect && pinned?.platform === 'linux') throw unpublished(pinned.version);
+      if (res.status === 404 && redirect === 1 && stable === 'linux' && expected) throw unpublished(expected);
       if (res.status !== 200) throw serviceError(res);
       if (stable && !expected) throw untrusted();
       throw new UpdateError('manifest','发行数据为空或超出大小限制。');
@@ -153,7 +179,7 @@ async function receive(url: string, limit: number, signal: AbortSignal) {
       bytes.push(chunk);
     }
     const data = Buffer.concat(bytes);
-    if (expected) readManifest(data, expected);
+    if (stable && expected) readManifest(data, stable, expected);
     return data;
   }
   throw new UpdateError('source','发行地址跳转次数过多。');
@@ -176,13 +202,14 @@ function parse(data: Buffer) {
   try { return JSON.parse(data.toString('utf8')) as unknown; }
   catch { throw new UpdateError('manifest','GitHub 返回的发行信息格式无效。'); }
 }
-function readManifest(data: Buffer, version?: string) {
-  const result = validateManifest(parse(data));
+function readManifest(data: Buffer, platform: Platform, version?: string) {
+  const result = validateManifest(parse(data), platform);
   if (version && result.version !== version) throw new UpdateError('manifest','发行标签与清单版本不一致。');
   return result;
 }
-export async function manifestFor(version: string, get: Transport = github) {
-  return readManifest(await get(address(version, manifestName), 65536, 4500), version);
+export async function manifestFor(version: string, get: Transport = github, platform: Platform = 'win32') {
+  const { manifestName } = releaseFiles(platform);
+  return readManifest(await get(address(version, manifestName), 65536, 4500), platform, version);
 }
 
 function completeAsset(files: unknown, name: string, limit: number) {
@@ -193,9 +220,10 @@ function completeAsset(files: unknown, name: string, limit: number) {
     (file.size === undefined || Number.isSafeInteger(file.size) && file.size > 0 && file.size <= limit);
 }
 
-async function apiVersion(channel: Channel, get: Transport) {
+async function apiVersion(channel: Channel, get: Transport, platform: Platform) {
+  const { asset, manifestName } = releaseFiles(platform);
   const tags: string[] = [];
-  const incomplete = new Set<string>();
+  const incomplete = new Map<string,'missing'|'invalid'>();
   for (let page=1; page<=5; page++) {
     const data = await get(releaseApi + '?per_page=100&page=' + page, 4*1024*1024, 4500);
     const releases = parse(data);
@@ -205,14 +233,19 @@ async function apiVersion(channel: Channel, get: Transport) {
       const v = item.tag_name.slice(1);
       if (!isVersion(v) || item.prerelease !== v.includes('-beta.') || channel === 'main' && item.prerelease) continue;
       tags.push(v);
-      if (!completeAsset(item.assets, asset, archiveLimit) || !completeAsset(item.assets, manifestName, 65536))
-        incomplete.add(v);
+      if (!completeAsset(item.assets, asset, archiveLimit) || !completeAsset(item.assets, manifestName, 65536)) {
+        const files = item.assets;
+        const missing = Array.isArray(files) && [asset,manifestName].some(name=>!files.some(file=>file?.name===name));
+        incomplete.set(v,missing ? 'missing' : 'invalid');
+      }
     }
     if (releases.length < 100 || tags.some(v=>!v.includes('-beta.'))) break;
     if (page === 5) throw new UpdateError('manifest','未能完整检查正式渠道。');
   }
   const best = tags.sort(compareVersions).at(-1);
-  if (best && incomplete.has(best)) throw new UpdateError('manifest','最新版本的 Windows 发行包或清单不完整，请稍后重试。');
+  if (best && platform === 'linux' && incomplete.get(best) === 'missing') throw unpublished(best);
+  if (best && incomplete.has(best)) throw new UpdateError('manifest',platform === 'linux' ?
+    '最新版本的 Ubuntu 发行包或清单无效，请稍后重试。' : '最新版本的 Windows 发行包或清单不完整，请稍后重试。');
   return best;
 }
 
@@ -249,29 +282,30 @@ async function recover(error: unknown, fallback: () => Promise<Manifest|null>) {
 
 // Public metadata only. Stable needs no API quota. Beta includes stable
 // patches, so compare both sets of tags before fetching a pinned manifest.
-export async function checkReleases(channel: Channel, get: Transport = github): Promise<Manifest|null> {
+export async function checkReleases(channel: Channel, get: Transport = github, platform: Platform = 'win32'): Promise<Manifest|null> {
   if (channel === 'main') {
     try {
-      const manifest = readManifest(await get(latest, 65536, 4500));
+      const manifest = readManifest(await get(latest(platform), 65536, 4500), platform);
       if (manifest.channel !== 'main') throw new UpdateError('manifest','正式版清单指向了测试版。');
       return manifest;
     } catch (error) {
       return recover(error, async () => {
-        const version = await apiVersion(channel, get);
-        return version ? manifestFor(version, get) : null;
+        const version = await apiVersion(channel, get, platform);
+        return version ? manifestFor(version, get, platform) : null;
       });
     }
   }
   let version;
-  try { version = await apiVersion(channel, get); }
-  catch (error) { return recover(error, async () => manifestFor(await atomVersion(get), get)); }
-  return version ? manifestFor(version, get) : null;
+  try { version = await apiVersion(channel, get, platform); }
+  catch (error) { return recover(error, async () => manifestFor(await atomVersion(get), get, platform)); }
+  return version ? manifestFor(version, get, platform) : null;
 }
 
 export async function download(m: Manifest, get: Transport = github) {
-  const check = await manifestFor(m.version, get);
-  if (identify(m) !== identify(check)) throw new UpdateError('manifest','发行信息已变化，请重新检查并确认。');
-  const bytes = await get(address(m.version, asset), m.size, 90000);
-  if (bytes.length !== m.size || sha256(bytes) !== m.sha256) throw new UpdateError('manifest','安装包大小或 SHA-256 校验失败，已保留当前版本。');
+  const fingerprint = identify(m);
+  const check = await manifestFor(m.version, get, m.platform);
+  if (fingerprint !== identify(check)) throw new UpdateError('manifest','发行信息已变化，请重新检查并确认。');
+  const bytes = await get(address(check.version, check.asset), check.size, 90000);
+  if (bytes.length !== check.size || sha256(bytes) !== check.sha256) throw new UpdateError('manifest','安装包大小或 SHA-256 校验失败，已保留当前版本。');
   return bytes;
 }

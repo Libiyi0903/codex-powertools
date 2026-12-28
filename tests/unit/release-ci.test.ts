@@ -57,8 +57,12 @@ test('workflow separates regression and publishing and pins the tested commit', 
   assert.match(workflow, /push:\s+branches: \[dev\]\s+workflow_dispatch:/);
   assert.match(workflow, /github\.ref == 'refs\/heads\/main' && inputs\.confirm/);
   assert.match(workflow, /ref: \${{ needs.plan.outputs.commit }}/);
-  assert.match(workflow, /needs: \[plan, regression\]/);
+  assert.match(workflow, /needs: \[plan, regression, ubuntu\]/);
+  assert.match(workflow, /runs-on: ubuntu-22\.04/);
+  assert.match(workflow, /TESTED_SHA256: \${{ needs\.plan\.outputs\.linux_sha256 }}/);
+  assert.match(workflow, /node scripts\/release\/workflow\.ts build-linux/);
+  assert.match(workflow, /TESTED_LINUX_SHA256: \${{ needs\.ubuntu\.outputs\.sha256 }}/);
   assert.equal(workflow.match(/contents: write/g)?.length, 1);
-  assert.equal(workflow.match(/uses: actions\/[a-z-]+@[0-9a-f]{40}/g)?.length, 6);
+  assert.equal(workflow.match(/uses: actions\/[a-z-]+@[0-9a-f]{40}/g)?.length, 8);
   assert.match(workflow, /node scripts\/release\/performance.ts/);
 });

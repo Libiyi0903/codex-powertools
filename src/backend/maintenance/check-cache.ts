@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Channel } from '../../contracts/maintenance.ts';
 import { isClientVersion } from './compatibility.ts';
-import { checkReleases, RateLimitError, UpdateError, validateManifest, type Manifest, type Transport } from './feed.ts';
+import { checkReleases, RateLimitError, UpdateError, validateManifest, type Manifest, type Platform, type Transport } from './feed.ts';
 import { atomic, folder } from './state.ts';
 
 export const checkTtl = 12 * 60 * 60 * 1000;
@@ -36,13 +36,13 @@ export function deferred(root: string, channel: Channel, version: string) {
   return record?.version === version && future(record.until) ? record.until as number : 0;
 }
 
-function cached(root: string, channel: Channel, clientVersion?: string): Check | undefined {
-  const entry = read(root, 'check-' + channel);
+function cached(root: string, key: string, channel: Channel, platform: Platform, clientVersion?: string): Check | undefined {
+  const entry = read(root, key);
   if (!Number.isSafeInteger(entry?.checkedAt) || entry.checkedAt > Date.now() ||
       Date.now() - entry.checkedAt >= checkTtl) return;
   if (clientVersion && entry.clientVersion !== clientVersion) return;
   try {
-    const manifest = entry.manifest === null ? null : validateManifest(entry.manifest);
+    const manifest = entry.manifest === null ? null : validateManifest(entry.manifest, platform);
     if (manifest && channel === 'main' && manifest.channel !== 'main') return;
     return { checkedAt: entry.checkedAt, manifest, cached: true };
   } catch { return; }
@@ -58,17 +58,18 @@ export class ApiCooldown extends RateLimitError {
 }
 
 export async function lookup(root: string, channel: Channel, get: Transport, mode: 'auto' | 'manual',
-    clientVersion?: string, signal?: AbortSignal): Promise<Check> {
+    clientVersion?: string, signal?: AbortSignal, platform: Platform = 'win32'): Promise<Check> {
   const checkActive = () => {
     if (signal?.aborted) throw new UpdateError('cancelled', '已取消本次更新检查。');
   };
   checkActive();
-  const key = 'check-' + channel;
+  // Keep the Windows cache path, including when the cached response is null.
+  const key = (platform === 'linux' ? 'check-linux-' : 'check-') + channel;
   const client = isClientVersion(clientVersion) ? clientVersion : undefined;
   let webRetryAt = read(root, 'limit-web')?.until;
   let apiRetryAt = read(root, 'limit-api')?.until;
   if (mode === 'auto') {
-    const prior = cached(root, channel, client);
+    const prior = cached(root, key, channel, platform, client);
     if (prior) return prior;
     if (future(apiRetryAt) && future(read(root, 'pause-' + channel)?.until)) throw new ApiCooldown(apiRetryAt);
   }
@@ -93,7 +94,7 @@ export async function lookup(root: string, channel: Channel, get: Transport, mod
     }
   };
   try {
-    const manifest = await checkReleases(channel, guarded);
+    const manifest = await checkReleases(channel, guarded, platform);
     checkActive();
     const result = { checkedAt: Date.now(), manifest };
     // Bind the client to the result atomically. A CLI refresh replaces both.
