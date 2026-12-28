@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -63,15 +63,44 @@ async function setup(t: TestContext) {
     }
     assert.fail('Host state timed out: ' + JSON.stringify(await state()));
   };
+  async function failThroughThirdAttempt() {
+    // Suspension can overwrite the third retry before a file poll sees it.
+    // Observe its completed write once per fault, without holding state.json
+    // open across the host's atomic rename on Windows.
+    const record = io.record;
+    const third = Promise.withResolvers<Parameters<typeof record>[0]>();
+    io.record = async state => {
+      await record(state);
+      if (state.phase === 'starting' && state.recovery?.attempts === 3) third.resolve(state);
+    };
+    try {
+      await writeFile(arm, '');
+      return await third.promise;
+    } finally {
+      io.record = record;
+    }
+  }
   return {
-    root, arm, io, pipe, publish, until,
+    root, arm, io, pipe, publish, until, failThroughThirdAttempt,
     start() { running = runHost(pipe, io, root, root, 40).catch(error => { failed = error; }); },
     pointer: (name: string) => readFile(join(root, '.runtime', name), 'utf8'),
-    command: (action: string) => writeFile(io.command, JSON.stringify({ run: io.run, action })),
+    async command(action: 'pause' | 'resume' | 'stop') {
+      const tmp = io.command + '.tmp';
+      await writeFile(tmp, JSON.stringify({ run: io.run, action }));
+      await rename(tmp, io.command);
+    },
+    async finished(phase: 'stopped' | 'client-closed') {
+      // The terminal state is written only once. Do not race its rename
+      // with a polling reader. Check the actual file after the host exits.
+      assert.ok(running);
+      await running;
+      if (failed) throw failed;
+      assert.equal((await state()).phase, phase);
+    },
   };
 }
 
-test('accepted worker crash and failed remounts restore the previous build on the original pipe', async t => {
+test('accepted worker crash and failed remounts restore the previous build on the original pipe', { timeout: 30000 }, async t => {
   const f = await setup(t);
   const good = await f.publish('stable');
   f.start();
@@ -95,7 +124,7 @@ test('accepted worker crash and failed remounts restore the previous build on th
   assert.doesNotMatch(record, /PRIVATE_EXCEPTION|powertools-unit|[\\/]/);
   assert.deepEqual(JSON.parse(record).recovery, result.recovery);
   await f.command('stop');
-  await f.until(s => s.phase === 'stopped');
+  await f.finished('stopped');
   assert.equal(f.pipe.signal.aborted, false);
 });
 
@@ -117,13 +146,12 @@ for (const mode of ['late', 'malformed'] as const) {
   });
 }
 
-test('no fallback keeps control and the pipe alive and accepts a newly published repair', async t => {
+test('no fallback keeps control and the pipe alive and accepts a newly published repair', { timeout: 30000 }, async t => {
   const f = await setup(t);
   await f.publish('first', true);
   f.start();
   await f.until(s => s.phase === 'connected');
-  await writeFile(f.arm, '');
-  const retry = await f.until(s => s.phase === 'starting' && s.recovery?.attempts >= 3);
+  const retry = await f.failThroughThirdAttempt();
   assert.equal(retry.summary, undefined);
   assert.equal(f.pipe.signal.aborted, false);
   const fixed = await f.publish('fixed');
@@ -131,10 +159,10 @@ test('no fallback keeps control and the pipe alive and accepts a newly published
   assert.equal(result.recovery.result, 'restored');
   assert.equal(await f.pointer('accepted'), fixed);
   f.pipe.close();
-  await f.until(s => s.phase === 'client-closed');
+  await f.finished('client-closed');
 });
 
-test('exhausted accepted build stays idle, accepts a new repair and never auto-resumes a user pause', async t => {
+test('exhausted accepted build stays idle, accepts a new repair and never auto-resumes a user pause', { timeout: 30000 }, async t => {
   const f = await setup(t);
   const failed = await f.publish('failed', true);
   f.start();
@@ -156,25 +184,24 @@ test('exhausted accepted build stays idle, accepts a new repair and never auto-r
   await wait(180);
   assert.equal(await f.pointer('accepted'), next);
   await f.command('stop');
-  await f.until(s => s.phase === 'stopped');
+  await f.finished('stopped');
 });
 
-test('pause and stop remain responsive during recovery and transient failures can resume', async t => {
+test('pause and stop remain responsive during recovery and transient failures can resume', { timeout: 30000 }, async t => {
   const f = await setup(t);
   const key = await f.publish('first', true);
   f.start();
   await f.until(s => s.phase === 'connected');
-  await writeFile(f.arm, '');
-  await f.until(s => s.recovery?.attempts >= 3);
+  await f.failThroughThirdAttempt();
   await f.command('pause');
-  await f.until(s => s.phase === 'paused');
+  await f.until(s => s.phase === 'paused' && s.update !== 'suspended');
   await unlink(f.arm);
   await f.command('resume');
-  await f.until(s => s.phase === 'connected' && s.release === key.slice(0, 10));
-  await writeFile(f.arm, '');
-  await f.until(s => s.phase === 'starting' && s.recovery?.attempts >= 3);
+  const resumed = await f.until(s => s.phase === 'connected' && s.release === key.slice(0, 10));
+  assert.equal(resumed.recovery.result, 'restored');
+  await f.failThroughThirdAttempt();
   await f.command('stop');
-  await f.until(s => s.phase === 'stopped');
+  await f.finished('stopped');
   assert.equal(f.pipe.signal.aborted, false);
 });
 
