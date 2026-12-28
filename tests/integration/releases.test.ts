@@ -336,11 +336,50 @@ test('a real type error reports check-failed and blocks publication until repair
   child.stdout.on('data', data => { output += data; });
   try {
     await until(async () => (await control.inspect()).phase === 'check-failed' && output.includes('TS2322'));
+    const error = (await control.inspect()).failure;
+    assert.equal(error?.check, 'tsc');
+    assert.deepEqual(error?.failures, ['TS2322']);
     assert.equal(await builds.request(), first);
     await writeFile(worker, 'export const value: number = 2');
     const fixed = await builds.fingerprint();
     await until(async () => !!(await builds.request())?.startsWith(fixed));
     await until(async () => (await control.inspect()).phase === 'watching');
+    assert.equal((await control.inspect()).failure, undefined);
+  } finally {
+    if (child.exitCode === null) child.kill();
+    await exit;
+  }
+});
+
+test('a manual recheck of the same bytes clears the cached failure without an automatic retry', async t => {
+  const { root, git, check, builds, control, first, options } = await watchFixture(t);
+  git('switch', 'biyi');
+  await writeFile(join(root, '.runtime/desktop-host/state.json'),
+    JSON.stringify({ run: 'test', phase: 'connected', heartbeat: Date.now(), summary: bound }));
+  await writeFile(check, `
+    import { appendFileSync, existsSync } from 'node:fs';
+    appendFileSync('checks', 'x');
+    if (!existsSync('recovered')) throw Error('private test output');
+  `);
+  const script = 'scripts/publish-local-update.ts';
+  const child = spawn(process.execPath, [script, '--watch-connected', 'test', 'test'], { ...options, stdio: 'ignore' });
+  const exit = once(child, 'exit');
+  try {
+    await until(async () => (await control.inspect()).phase === 'check-failed');
+    assert.deepEqual((await control.inspect()).failure,
+      { check: 'tests', exitCode: 1, failures: ['tests/unit/smoke.test.ts:1'] });
+    assert.doesNotMatch(await readFile(join(root, '.runtime/watch.json'), 'utf8'), /private test output/);
+    assert.equal(await builds.request(), first);
+    // This marker simulates a transient fault. It is not a watched input.
+    await writeFile(join(root, 'recovered'), '');
+    const manual = spawnSync(process.execPath, [script], { ...options, encoding: 'utf8' });
+    assert.equal(manual.status, 0, manual.stderr);
+    await until(async () => (await control.inspect()).phase === 'watching');
+    assert.equal((await control.inspect()).failure, undefined);
+    const key = await builds.request();
+    assert.ok(key?.startsWith(await builds.fingerprint()));
+    assert.equal(await readFile(join(root, '.runtime/ready'), 'utf8'), key);
+    assert.equal(await readFile(join(root, 'checks'), 'utf8'), 'xx');
   } finally {
     if (child.exitCode === null) child.kill();
     await exit;
