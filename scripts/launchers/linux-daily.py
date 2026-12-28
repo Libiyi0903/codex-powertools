@@ -24,12 +24,14 @@ CLI = APP.parent / "resources/codex"
 PROC = Path("/proc")
 PIPE = "--remote-debugging-pipe"
 PHASES = {"connecting", "waiting", "mounted", "partial", "reconnecting", "disconnected", "failed"}
-STAGES = {"launcher", "pipe", "protocol", "identity", "updates", "worker", "prepare", "tick", "session", "shutdown"}
+STAGES = {"launcher", "pipe", "protocol", "identity", "updates", "worker", "prepare", "tick", "session", "shutdown", "maintenance"}
 CODES = PHASES | {
     "start", "ok", "starting", "unverified", "timeout", "request-error", "unsupported",
     "closed", "missing", "ambiguous", "mismatch", "invalid", "spawn-error", "exit",
     "worker-error", "worker-exit", "worker-timeout", "worker-disconnected", "worker-protocol",
     "worker-refused", "worker-unavailable", "retry", "exhausted", "aborted",
+    "ready", "check", "checked", "check-failed", "no-release", "channel-dev", "channel-main",
+    "updated", "rolled-back", "cancelled",
 }
 
 
@@ -314,9 +316,11 @@ def prepare(node):
     files = installer["snapshot"](ROOT, True)
     require(installer["release_id"](files, node) == ROOT.name)
     app, identity = APP.stat(), stamp(CLI)
-    installer["verify_package"]()
+    _, version = installer["verify_package"](with_version=True)
     require(os.path.samestat(APP.stat(), app) and stamp(CLI) == identity)
-    return state, config, app, node_env(state, identity)
+    env = node_env(state, identity)
+    env["POWERTOOLS_LINUX_CLIENT_VERSION"] = version
+    return state, config, app, env
 
 
 def ordinary(links):

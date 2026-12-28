@@ -13,7 +13,7 @@ RUNTIME = (
     "scripts/launchers/linux-session.ts", "scripts/launchers/linux-session-pages.ts",
     "scripts/launchers/linux-private-pipe.ts", "scripts/cli/linux-paths.ts",
     "scripts/launchers/linux-updates.ts", "scripts/launchers/linux-inbox.ts",
-    "scripts/launchers/linux-diagnostics.ts",
+    "scripts/launchers/linux-diagnostics.ts", "scripts/launchers/linux-maintenance.ts",
 )
 
 

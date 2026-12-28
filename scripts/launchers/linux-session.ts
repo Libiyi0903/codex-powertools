@@ -1,15 +1,20 @@
 import { setTimeout as wait } from 'node:timers/promises';
+import { basename } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { baseVersion } from '../../src/backend/maintenance/state.ts';
+import type { UpdateCenter } from '../../src/backend/maintenance/center.ts';
 import type { DesktopPipe } from '../desktop-pipe.ts';
 import { Supervisor, WorkerFailure, workerRuntime } from '../worker-supervisor.ts';
 import { inheritedDesktopPipe, sameBrowser, verifyStartup, type StartupCode } from './linux-private-pipe.ts';
 import { desktopDocuments, handoverActivity } from './linux-session-pages.ts';
 import { linuxUpdates, type LinuxUpdates } from './linux-updates.ts';
+import { linuxMaintenance, type LinuxInstallation, type MaintenanceLog } from './linux-maintenance.ts';
 import type { Detail, Reason, Stage } from './linux-diagnostics.ts';
 
 type Phase = 'connecting' | 'waiting' | 'partial' | 'mounted' | 'reconnecting' | 'disconnected' | 'failed';
 type Receipt = { phase: Phase; windows: number; mounted: number };
-type Check = 'pipe' | 'protocol' | 'identity' | 'updates' | 'worker' | 'prepare' | 'tick' | 'session' | 'shutdown';
-type Code = Phase | WorkerFailure['reason'] | StartupCode |
+type Check = 'pipe' | 'protocol' | 'identity' | 'updates' | 'worker' | 'prepare' | 'tick' | 'session' | 'shutdown' | 'maintenance';
+type Code = Phase | WorkerFailure['reason'] | StartupCode | MaintenanceLog |
   'aborted' | 'spawn-error' | 'exit';
 type Diagnostic = { stage: Check; code: Code; ms: number; attempt: number };
 
@@ -22,8 +27,10 @@ function journal(emit?: (event: Diagnostic) => void) {
   };
 }
 const entry = new URL('../../src/bootstrap/desktop-plugin-worker.ts', import.meta.url);
-const startWorker = (pipe: DesktopPipe, url = entry) => workerRuntime(url, { pipe });
-type Candidate = NonNullable<Awaited<ReturnType<LinuxUpdates['candidate']>>>;
+const startWorker = (pipe: DesktopPipe, url = entry, center?:UpdateCenter) => workerRuntime(url, { pipe }, center);
+type Candidate = NonNullable<Awaited<ReturnType<LinuxUpdates['candidate']>>> & {
+  verify?():Promise<void>; accept(alive:()=>boolean): Promise<void>;
+};
 type UpdatePhase = Parameters<LinuxUpdates['report']>[1];
 
 // One observer per proposed handover, independent of both workers. A lost
@@ -70,6 +77,7 @@ async function replace(pipe: DesktopPipe, pid: number, supervisor: Supervisor,
       valid,
       async verifyAutomatic() {
         await verify();
+        await next.verify?.();
         ready = true;
         stage = 'mount';
         swapping();
@@ -77,7 +85,7 @@ async function replace(pipe: DesktopPipe, pid: number, supervisor: Supervisor,
       async accept() {
         stage = 'commit';
         await verify();
-        try { await next.accept(); }
+        try { await next.accept(()=>candidate.alive() && valid()); }
         catch (error) { note('accept'); throw error; }
       },
     });
@@ -104,7 +112,7 @@ async function replace(pipe: DesktopPipe, pid: number, supervisor: Supervisor,
 // Run the normal desktop worker with the signed-in user's environment.
 // No isolated test home, network endpoint or Windows maintenance host.
 export async function linuxSession(pipe: DesktopPipe, pid: number, publish: (state: Receipt) => void,
-    start = startWorker, updates?: LinuxUpdates, emit?: (event: Diagnostic) => void) {
+    start = startWorker, updates?: LinuxUpdates, emit?: (event: Diagnostic) => void, installation?:LinuxInstallation) {
   const trace = journal(emit);
   let last: Receipt | undefined;
   function report(phase: Phase, windows = 0, mounted = 0) {
@@ -116,6 +124,8 @@ export async function linuxSession(pipe: DesktopPipe, pid: number, publish: (sta
   report('connecting');
   let worker: ReturnType<typeof start> | undefined;
   let supervisor: Supervisor | undefined;
+  let maintenance:Awaited<ReturnType<typeof linuxMaintenance>>|undefined;
+  const launch:typeof startWorker=(connection,url)=>start(connection,url,maintenance?.center);
   let current = updates?.fallback ?? { entry, hash: '' };
   const status = (phase: UpdatePhase, windows = 0, mounted = 0, detail?: Detail) => {
     try { updates?.report(current.hash, phase, windows, mounted, detail); }
@@ -135,6 +145,11 @@ export async function linuxSession(pipe: DesktopPipe, pid: number, publish: (sta
         current = updates.fallback;
       }
     }
+    if (installation) {
+      stage='maintenance';
+      maintenance=await linuxMaintenance(pipe,installation,event=>trace('maintenance',event));
+      current=await maintenance.initial(current);
+    }
     let previous = new Set<string>();
     let failures = 0;
     while (!pipe.signal.aborted) {
@@ -143,7 +158,7 @@ export async function linuxSession(pipe: DesktopPipe, pid: number, publish: (sta
         if (!worker || !supervisor) {
           stage = 'worker';
           trace(stage, 'start', failures + 1);
-          worker = start(desktopDocuments(pipe), current.entry);
+          worker = launch(desktopDocuments(pipe), current.entry);
           supervisor = new Supervisor(worker);
           stage = 'prepare';
           trace(stage, 'start', failures + 1);
@@ -168,14 +183,33 @@ export async function linuxSession(pipe: DesktopPipe, pid: number, publish: (sta
         report(!windows ? 'waiting' : summary.counts.reconnecting ? 'reconnecting' :
           mounted === windows ? 'mounted' : 'partial', windows, mounted);
         previous = receipts;
+        if (maintenance) {
+          stage='maintenance';
+          await maintenance.tick(summary,receipts);
+          if (maintenance.pending && windows && mounted===windows && summary.settingsOnly===undefined) {
+            const offer=await maintenance.candidate(async()=>updates ? updates.initial() : {entry,hash:''});
+            if (offer) {
+              const result=await replace(pipe,pid,supervisor,launch,receipts,offer,()=>{});
+              if (result.phase==='updated') {
+                worker=result.candidate;
+                current=offer;
+              } else if (result.phase==='busy') await offer.defer();
+              else if (result.phase==='failed') {
+                await offer.reject();
+                previous.clear();
+              }
+            }
+          }
+        }
         if (updates) {
           stage = 'updates';
-          if (!windows || mounted !== windows || summary.settingsOnly !== undefined) status('waiting', windows, mounted);
+          if (!windows || mounted !== windows || summary.settingsOnly !== undefined ||
+              maintenance && (!maintenance.source || maintenance.pending)) status('waiting', windows, mounted);
           else {
             const next = await updates.candidate(current.hash).catch(() => undefined);
             if (!next || next.hash === current.hash) status('mounted', windows, mounted);
             else {
-              const result = await replace(pipe, pid, supervisor, start, receipts, next,
+              const result = await replace(pipe, pid, supervisor, launch, receipts, next,
                 () => status('swapping', windows, 0));
               if (result.phase === 'updated') {
                 worker = result.candidate;
@@ -192,11 +226,15 @@ export async function linuxSession(pipe: DesktopPipe, pid: number, publish: (sta
         trace(stage, error instanceof WorkerFailure ? error.reason :
           stage === 'worker' ? 'spawn-error' : 'failed', failures + 1);
         report('reconnecting');
+        maintenance?.center.paused();
         previous.clear();
         await supervisor?.stop().catch(() => {});
         supervisor = undefined;
         worker = undefined;
-        if (updates && current.hash !== updates.fallback.hash) {
+        if (maintenance && !maintenance.source) {
+          await maintenance.restore();
+          current=updates ? await updates.initial() : {entry,hash:''};
+        } else if (updates && current.hash !== updates.fallback.hash) {
           status('failed');
           current = updates.fallback;
         }
@@ -216,12 +254,14 @@ export async function linuxSession(pipe: DesktopPipe, pid: number, publish: (sta
     }
   } catch {
     if (!pipe.signal.aborted) {
+      if (stage==='maintenance') trace(stage,'failed');
       report('failed');
       status('failed');
       return;
     }
   } finally {
     trace('shutdown', pipe.signal.aborted ? 'aborted' : 'exit');
+    await maintenance?.close().catch(()=>{});
     await supervisor?.stop().catch(() => {});
   }
   status('offline');
@@ -242,7 +282,12 @@ if (import.meta.main) {
     if (args.length !== 3 || !args.every(x => /^[1-9]\d{0,8}$/.test(x))) throw new Error();
     pipe = inheritedDesktopPipe(Number(args[0]), Number(args[1]));
     trace('pipe', 'ok');
-    await linuxSession(pipe, Number(args[2]), report, startWorker, linuxUpdates(), emit);
+    const root=fileURLToPath(new URL('../../',import.meta.url));
+    const updates=linuxUpdates();
+    await linuxSession(pipe, Number(args[2]), report, startWorker, updates, emit, {
+      state:process.env.POWERTOOLS_LINUX_STATE??'',host:basename(root),version:baseVersion(root),
+      clientVersion:process.env.POWERTOOLS_LINUX_CLIENT_VERSION, paired:!!updates,
+    });
   } catch {
     trace(pipe ? 'session' : 'pipe', pipe ? 'failed' : 'invalid');
     report({ phase: 'failed', windows: 0, mounted: 0 });

@@ -127,7 +127,7 @@ def verify_template(data):
             data.count(b"Exec=chatgpt %U") == 1, "desktop")
 
 
-def verify_package(full=True):
+def verify_package(full=True, *, with_version=False):
     dpkg = Path("/usr/bin/dpkg-query")
     binary(dpkg)
     status = query([dpkg, "-W", "-f=${Status} ${Architecture} ${Version}", "chatgpt"])
@@ -165,7 +165,7 @@ def verify_package(full=True):
         require(digest.hexdigest() == (expected if pinned else checksums[path]), "package-digest")
     if not pinned:
         verify_template(template)
-    return template
+    return (template, match[1]) if with_version else template
 
 
 def verify_node(path):

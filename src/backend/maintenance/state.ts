@@ -13,6 +13,9 @@ export type Installed = { info: Manifest; files: Record<string,string> };
 export type Transition = { id: string; target: string; run: string; until: number; branch?:string; automatic?:true };
 export type State = {
   epoch: number; channel: Channel; active: string;
+  // The user menu points to an immutable Ubuntu snapshot. Keep writable
+  // packages and preferences in the launcher's private state tree.
+  ubuntu?: {host:string; paired:boolean; version:string};
   packages: Record<string,Installed>; pending?: Transition;
   components: ('cli'|'desktop')[]; managed?: boolean; previous?: string;
   failure?: string;
@@ -31,8 +34,11 @@ export function readState(root: string): State {
   if (!Number.isSafeInteger(s.epoch) || s.epoch<0 || !['dev','main'].includes(s.channel) ||
       !Array.isArray(s.components) || !s.components.length || s.components.some(v=>!['desktop','cli'].includes(v)) ||
       !s.packages || typeof s.packages !== 'object') throw new Error('安装状态损坏');
+  if (s.ubuntu !== undefined && (!s.ubuntu || !/^[a-f0-9]{64}$/.test(s.ubuntu.host) ||
+      typeof s.ubuntu.paired !== 'boolean' || !isVersion(s.ubuntu.version) || s.managed ||
+      s.components.length !== 1 || s.components[0] !== 'desktop')) throw new Error('Ubuntu 安装记录不完整');
   for (const [v,item] of Object.entries(s.packages)) {
-    if (!isVersion(v) || validateManifest(item.info).version!==v || !item.files?.['scripts/codex-pt.ts']) {
+    if (!isVersion(v) || validateManifest(item.info,s.ubuntu?'linux':'win32').version!==v || !item.files?.['scripts/codex-pt.ts']) {
       throw new Error('安装记录不完整');
     }
   }
@@ -122,7 +128,7 @@ export async function verifiedRoot(root:string,s:State,key=s.active) {
   if (key!=='source') {
     const entry=s.packages[key];
     if (!entry || !lstatSync(join(folder(root),'versions')).isDirectory()) throw new Error('安装版本不存在');
-    await verifyFiles(dir,entry.files);
+    await verifyFiles(dir,entry.files,s.ubuntu?'linux':'win32');
   }
   return dir;
 }
@@ -151,7 +157,8 @@ export async function stage(root:string, s:State, m:Manifest, bytes:Buffer) {
     await verifiedRoot(root,s,m.version);
     return;
   }
-  const files=unpack(bytes,m);
+  const platform=s.ubuntu?'linux':'win32';
+  const files=unpack(bytes,m,platform);
   const container=join(folder(root),'versions');
   await mkdir(container,{recursive:true});
   if (!lstatSync(container).isDirectory()) throw new Error('版本目录无效');
@@ -159,12 +166,12 @@ export async function stage(root:string, s:State, m:Manifest, bytes:Buffer) {
   const hashes=inventory(files);
   try{
     await extractFresh(temp,files);
-    await verifyFiles(temp,hashes);
+    await verifyFiles(temp,hashes,platform);
     const builds=releases(temp);
     await builds.publish(await builds.fingerprint());
     if(existsSync(dest)){
       // Recovery after a crash between directory rename and state exchange.
-      await verifyFiles(dest,hashes);
+      await verifyFiles(dest,hashes,platform);
       const store=releases(dest);
       if (!(await store.initial(true)).request?.startsWith(await store.fingerprint())) throw new Error('目录与目标版本不符');
     } else await rename(temp,dest);
@@ -173,7 +180,7 @@ export async function stage(root:string, s:State, m:Manifest, bytes:Buffer) {
 }
 export function begin(root:string,s:State,target:string, run=connectedRun(root)) {
   if (s.pending || target===s.active) throw new Error('版本已在使用或正在切换');
-  const branch=target==='source'?watchBranch(root):null;
+  const branch=target==='source'?(s.ubuntu?.host??watchBranch(root)):null;
   if (target==='source' && (s.managed||!branch)) throw new Error('请先回到受信任的 biyi 工作树');
   if (target!=='source'&&!s.packages[target]) throw new Error('未找到目标版本');
   delete s.failure;
@@ -191,7 +198,7 @@ export function transitionValid(root:string,t:Transition) {
     return state.pending?.id===t.id && state.pending.target===t.target &&
       state.pending.run===t.run && (run===t.run || (!run && !t.automatic)) &&
       state.pending.automatic===t.automatic && state.pending.branch===t.branch && state.pending.until===t.until &&
-      t.until>Date.now() && (t.target!=='source'||!!t.branch&&watchBranch(root)===t.branch);
+      t.until>Date.now() && (t.target!=='source'||!!t.branch&&(state.ubuntu?.host??watchBranch(root))===t.branch);
   }catch{return false;}
 }
 export async function finish(root:string,t:Transition,success:boolean|'restore-failed'|'cancelled',

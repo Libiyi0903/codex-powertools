@@ -216,7 +216,8 @@ class DailyLaunch(unittest.TestCase):
         installer = {
             "locations": lambda: (self.home / "chatgpt.desktop", d.ROOT.parent),
             "current": Mock(return_value=d.ROOT.name), "release_id": Mock(return_value=d.ROOT.name),
-            "verify_node": Mock(return_value=self.node), "snapshot": Mock(), "verify_package": Mock(),
+            "verify_node": Mock(return_value=self.node), "snapshot": Mock(),
+            "verify_package": Mock(return_value=(b"menu", "26.1218.51550")),
         }
         d.runpy = SimpleNamespace(run_path=Mock(return_value=installer))
         return installer
@@ -237,7 +238,8 @@ class DailyLaunch(unittest.TestCase):
         installer = self.preflight()
         _, _, _, env = d.prepare(self.node)
         self.assertEqual(env["POWERTOOLS_LINUX_CLI_STAMP"], d.stamp(d.CLI))
-        installer["verify_package"].side_effect = lambda: d.CLI.write_bytes(b"new-cli-in-an-upgrade")
+        self.assertEqual(env["POWERTOOLS_LINUX_CLIENT_VERSION"], "26.1218.51550")
+        installer["verify_package"].side_effect = lambda **kwargs: (d.CLI.write_bytes(b"new-cli-in-an-upgrade"), "26.1218.51550")
         with self.assertRaises(ValueError):
             d.prepare(self.node)
         installer["current"].return_value = "other-release"

@@ -154,17 +154,24 @@ export function handoverActivity(pipe: DesktopPipe, windows: ReadonlySet<string>
   return desktopActivity(scopedDocuments(pipe, windows, note));
 }
 
+// Only a read-only diagnostic or consent preflight runs while Settings is open.
+// The installer always samples the stricter handover observer independently.
+export function settingsActivity(pipe: DesktopPipe, windows: ReadonlySet<string>) {
+  return desktopActivity(scopedDocuments(pipe, windows, undefined, true));
+}
+
 // The production worker already scopes sessions to its MessagePort. Limit
 // that worker further to verified top-level desktop documents on Linux.
 export function desktopDocuments(pipe: DesktopPipe): DesktopPipe {
   return scopedDocuments(pipe);
 }
 
-function scopedDocuments(pipe: DesktopPipe, windows?: ReadonlySet<string>, note?: (issue: Reason) => void): DesktopPipe {
+function scopedDocuments(pipe: DesktopPipe, windows?: ReadonlySet<string>, note?: (issue: Reason) => void, probe=false): DesktopPipe {
   let targets = new Map<string, string>();
   const sessions = new Map<string, Binding>();
   const checkOwner = guard + ' && ' + ownedPage;
-  const refusal = '!(' + guard + ') ? "surface" : !(' + ownedPage + ') ? "ownership" : (' + surfaceIssue.toString() + ')()';
+  const refusal = '!(' + guard + ') ? "surface" : !(' + ownedPage + ') ? "ownership" : ' +
+    (probe ? 'undefined' : '(' + surfaceIssue.toString() + ')()');
   function observe(answer: {result?: {value?: unknown}; exceptionDetails?: unknown}) {
     if (!note) return;
     const value = answer.result?.value;

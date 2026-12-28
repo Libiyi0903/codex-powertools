@@ -178,7 +178,7 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
     const message=data?feedback(data):'';
     // Idle progress changes frequently. Updating only its live region keeps the
     // current confirmation, release notes, open picker and keyboard focus intact.
-    const activity=data?.source==='source'&&data.local&&data.preferences?.enabled&&data.preferences.autoCheckUpdates
+    const activity=data&&(data.ubuntu||data.source==='source'&&data.local)&&data.preferences?.enabled&&data.preferences.autoCheckUpdates
       ?data.activityCheck:undefined;
     const key=JSON.stringify([data&&{...data,message:undefined,activityCheck:!!activity},limited]);
     if(key===previous){
@@ -195,7 +195,7 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
     pane.onkeydown=null;
     if(!data) {
       status=undefined;
-      pane.replaceChildren(copy('设置暂不可用','当前宿主尚未加载更新管理模块。请在下次完整启动后查看。'));
+      pane.replaceChildren(copy('设置暂不可用','当前宿主未提供更新管理信息。请核对已安装的 Powertools 启动器版本和运行状态。'));
       return;
     }
     const busy=['applying','checking','pending'].includes(data.phase);
@@ -205,9 +205,11 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
     const hot=!!prefs?.autoInstallUpdates&&prefs.authorizedChannel===data.channel;
     const legacy='当前宿主不支持此设置，下次完整启动后可用。';
     const source=data.source==='source';
-    const current=source?'本地源码 · '+(data.eligible?'biyi · ':'')+'基础版本 v'+data.activeVersion:'发行包 v'+data.activeVersion;
+    const paired=data.ubuntu==='paired';
+    const current=data.ubuntu?'Ubuntu x64 · '+(source?(paired?'双端开发 · 基线':'独立安装 · 基线'):'发行包')+' v'+data.activeVersion:
+      source?'本地源码 · '+(data.eligible?'biyi · ':'')+'基础版本 v'+data.activeVersion:'发行包 v'+data.activeVersion;
     const sections:HTMLElement[]=[];
-    const version=(choice:Choice)=>choice.version==='biyi'?'本地源码 biyi':
+    const version=(choice:Choice)=>choice.version==='source'?(paired?'双端开发版':'原图标安装版'):choice.version==='biyi'?'本地源码 biyi':
       (choice.channel==='dev'?'测试版':'正式版')+' v'+choice.version;
     const confirm=box('pt-confirm');
     confirm.id='pt-confirm';
@@ -254,10 +256,13 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
     const askInstall=(item:Choice,download:boolean,origin:HTMLElement)=>{
       const size=download&&item.size?'下载 '+(item.size/1024/1024).toFixed(2)+' MB。':'';
       const startup=data.components.includes('cli')?'CLI 与启动器':'启动器';
-      const impact=source?'切换到发行包后会暂停 biyi 源码热更新，保留 Git 分支和本地修改。':
+      const impact=data.ubuntu?(paired?(source?'切换后暂停双端开发热更新，保留配对。':'将恢复双端开发热更新。'):'')+
+        (item.version==='source'&&hot?'切回后需重新授权空闲时自动更新。':''):
+        source?'切换到发行包后会暂停 biyi 源码热更新，保留 Git 分支和本地修改。':
         item.version==='biyi'?'将按原有设置恢复 biyi 源码监听。':'';
       ask((item===offer?'更新到':'切换到')+version(item)+'？',
-        size+impact+'桌面插件验证通过后生效，保留当前窗口。'+startup+'下次启动时生效。',
+        size+impact+(data.ubuntu?'确认后请收起面板。仅更新桌面插件，验证通过后在当前窗口生效。启动器与 CLI 保持不变。':
+          '桌面插件验证通过后生效，保留当前窗口。'+startup+'下次启动时生效。'),
         download?'确认下载并更新':'确认切换',`pt:confirm:${item.token}`,origin);
     };
     const toggle=(name:'enabled'|'autoCheckUpdates'|'autoInstallUpdates',title:string,hint:string,checked:boolean,disabled=false)=>{
@@ -320,7 +325,7 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
       }
       sections.push(features);
     }
-    if(enabled&&data.local) {
+    if(enabled&&(data.local||data.ubuntu)) {
       const alt=data.alternate;
       const actions:HTMLButtonElement[]=[];
       if(alt) {
@@ -336,7 +341,11 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
       }
       const origin=row('运行来源',current,...actions);
       if(alt&&data.alternateBlocked)origin.querySelector('.pt-copy')!.append(el('p','pt-error',data.alternateBlocked));
-      sections.push(header('系统与维护',
+      if(data.ubuntu) sections.push(header('系统与维护',origin,
+        paired?row('双端开发热更新',source?'已保留配对，接收 Windows biyi 分支通过检查的修改。':
+          '配对已保留，切回双端开发版即可继续接收修改。'):
+          row('独立更新','从 GitHub 检查 Ubuntu x64 桌面插件。启动器和 CLI 可通过安装脚本单独更新。')));
+      else sections.push(header('系统与维护',
         origin,
         row('保存源码后热更新',source?(data.watching?'已启用。保存后通过检查即可自动加载本地修改。':
           '已暂停。请在 biyi 分支开启本地监听。'):alt?'已暂停。切回本地源码后可恢复热更新。':
@@ -351,11 +360,12 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
     link.target='_blank';
     link.rel='noopener noreferrer';
     link.id='pt-project';
-    const product=box('pt-product',link,el('span','pt-version',(source?'源码基线 v':'v')+data.activeVersion));
+    const product=box('pt-product',link,el('span','pt-version',(source?(data.ubuntu?'安装基线 v':'源码基线 v'):'v')+data.activeVersion));
     status=el('p',data.phase==='error'||data.manualInstallBlocked?'pt-error':'',message);
     status.setAttribute('role','status');
     const summary=box('pt-copy',product,status);
-    if(source&&data.installed)summary.append(el('p','','已安装发行包 v'+data.installed+'，当前使用本地源码。'));
+    if(source&&data.installed)summary.append(el('p','',data.ubuntu?
+      '已保存发行包 v'+data.installed+'，当前使用原图标安装版。':'已安装发行包 v'+data.installed+'，当前使用本地源码。'));
     if(data.checkedAt)summary.append(el('p','pt-checked',(data.cached?'缓存结果 · ':'')+'上次检查 '+new Date(data.checkedAt).toLocaleString()));
     const about=[box('pt-option',summary,box('pt-choices',check))];
     if(offer){
@@ -385,7 +395,7 @@ export function mountSettings(dispatch: (action: MaintenanceAction)=>void, contr
         '仅手动检查。空闲热更新随之暂停，原有选择会保留。',auto,!enabled));
     if(auto){
       const reason=!prefs?'需支持自动热更新的桌面宿主。':!enabled?'已暂停，重新启用后按原设置执行。':
-        source?'本地源码由 biyi 监听。切换到发行包后可启用此项。':data.autoInstallBlocked;
+        source&&!data.ubuntu?'本地源码由 biyi 监听。切换到发行包后可启用此项。':data.autoInstallBlocked;
       const idle=toggle('autoInstallUpdates','空闲时自动热更新',reason||
         (hot?'已授权当前渠道。':'默认关闭。')+'所有会话空闲时，自动校验并安装兼容的同大版本更新，无需重启 Codex。',
         hot,!enabled||(!hot&&!!reason));

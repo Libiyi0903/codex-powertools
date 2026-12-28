@@ -56,7 +56,7 @@ export async function changePreference(root: string, action: PreferenceAction, a
     if (p.revision !== change.revision || (!p.enabled && change.key !== 'enabled') ||
         (change.channel && change.channel !== state.channel)) return false;
     if (change.key === 'autoInstallUpdates') {
-      if (change.checked && (!p.autoCheckUpdates || state.active === 'source' ||
+      if (change.checked && (!p.autoCheckUpdates || (state.active === 'source' && state.ubuntu?.paired !== false) ||
           state.pending || !state.components.includes('desktop') || !allowAutomatic())) return false;
       p.authorizedChannel = change.checked ? state.channel : undefined;
     }

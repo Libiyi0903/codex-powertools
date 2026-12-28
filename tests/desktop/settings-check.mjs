@@ -341,10 +341,31 @@ try {
   assert.equal(await pane.locator('section').first().getByRole('button').count(), 0);
   for (const label of ['精简', '标准', '详细']) assert.equal(await button(label).count(), 0);
   assert.equal(await channel.innerText(), '稳定版 (Stable)');
-  const refresh = panel.locator('button.round:visible');
-  assert.equal(await panel.locator('.controls > button').count(),0);
+  const refresh = panel.locator('button.round:not(.pt-show-tools):visible');
+  assert.deepEqual(await panel.locator('.controls > button').evaluateAll(items=>items.map(b=>b.getAttribute('aria-label'))),['打开右侧栏']);
   assert.equal(await refresh.count(),0);
   assert.equal(await button('检查更新').count(),1);
+  const standalone={...ready,ubuntu:'standalone',local:false,eligible:false,watching:false,
+    components:['desktop'],alternate:undefined,activityCheck:{state:'ready'}};
+  await present(standalone);
+  assert.match(await pane.innerText(),/Ubuntu x64 · 独立安装/);
+  assert.doesNotMatch(await pane.innerText(),/biyi|Windows/);
+  assert.equal(await button('检测空闲').count(),1);
+  assert.equal(await pane.locator('#pt-autoInstallUpdates').isEnabled(),true);
+  await button('现在更新').click();
+  assert.match(await confirm.innerText(),/仅更新桌面插件/);
+  await button('取消').click();
+  await present({...standalone,ubuntu:'paired',autoInstallBlocked:'双端开发热更新已接入'});
+  assert.match(await pane.innerText(),/双端开发热更新/);
+  assert.equal(await pane.locator('#pt-autoInstallUpdates').isDisabled(),true);
+  await button('现在更新').click();
+  assert.match(await confirm.innerText(),/保留配对/);
+  await button('取消').click();
+  await present({...packageView,ubuntu:'paired',components:['desktop'],alternate:{...offer,version:'source'}});
+  await button('切换到双端开发版').click();
+  assert.match(await confirm.innerText(),/恢复双端开发/);
+  await button('确认切换').click();
+  await action('pt:confirm:'+offer.token);
   const included={ ...local,phase:'current',sourcePackage:{...offer,channel:'main',version:'1.2.1'},
     message:'本地源码已包含正式版 v1.2.1 的提交。' };
   await present(included);

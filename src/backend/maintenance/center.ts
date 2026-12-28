@@ -79,11 +79,13 @@ export class UpdateCenter {
   constructor(root:string,get:Transport=github,desktop?:DesktopOptions){
     this.root=root;
     this.#get=(url,limit,timeout,signal)=>get(url,limit,timeout,signal??this.#stop.signal);
-    this.#base=baseVersion(root);
+    this.#base=desktop?.ubuntu ? readState(root).ubuntu!.version : baseVersion(root);
     if(desktop)this.desktop=new IdleInstaller(root,desktop);
   }
   view():MaintenanceView {
     const s=readState(this.root);
+    if (s.ubuntu?.host!==this.desktop?.options.ubuntu?.host) throw new Error('安装平台或启动器已变化');
+    const ubuntu=s.ubuntu ? s.ubuntu.paired?'paired':'standalone' : undefined;
     const prefs=this.desktop && readPreferences(this.root);
     const revision=prefs?.value.revision??-1;
     if(this.#epoch!==s.epoch || this.#revision!==revision) {
@@ -97,8 +99,8 @@ export class UpdateCenter {
       this.#cached=false;this.#retryAt=undefined;this.#laterUntil=0;
       this.#phase='idle';this.#epoch=s.epoch;
     }
-    const local=!s.managed&&existsSync(join(this.root,'.git'));
-    const canProbe=local && s.active==='source' && s.components.includes('desktop') &&
+    const local=!ubuntu&&!s.managed&&existsSync(join(this.root,'.git'));
+    const canProbe=(ubuntu || local && s.active==='source') && s.components.includes('desktop') &&
       !!this.desktop?.options.probe && !this.desktop.options.signal?.aborted && !this.#stop.signal.aborted &&
       prefs?.value.enabled && prefs.value.autoCheckUpdates && !this.#sync && !s.pending &&
       !this.#installing && !this.desktop.applying && !this.#flight && this.#phase!=='checking';
@@ -106,10 +108,11 @@ export class UpdateCenter {
     const eligible=local&&!!watchBranch(this.root);
     const version=alternate(s);
     let alt:Choice|undefined;
-    if(prefs?.value.enabled!==false && version && (version!=='source'||eligible)) {
+    if(prefs?.value.enabled!==false && version && (version!=='source'||eligible||ubuntu)) {
       this.#other??={epoch:s.epoch,target:version,token:randomUUID()};
       const token=this.#other.token;
-      alt=version==='source'?{version:'biyi',token,notes:'核对本地工作树，恢复先前的源码监听偏好。'}:
+      alt=version==='source'&&ubuntu?{version:'source',token,notes:'返回原图标安装的 Ubuntu 版本。'}:
+        version==='source'?{version:'biyi',token,notes:'核对本地工作树，恢复先前的源码监听偏好。'}:
         choice(s.packages[version]!.info,token);
     }
     const offer=this.#known && choice(this.#known.manifest,this.#known.token);
@@ -119,7 +122,7 @@ export class UpdateCenter {
       '本次已暂停自动安装，未能保存稍后设置，重新启动后请核对。':undefined;
     const feedback=warning??manualInstallBlocked??this.desktop?.message??this.#message;
     return {
-      updaterVersion,
+      updaterVersion, ...(ubuntu ? {ubuntu} : {}),
       activityCheck:canProbe ? {...(this.#activity ?? {state:'ready'})} : undefined,
       preferences:prefs?.value,
       preferenceError:prefs?.error??this.#preferenceError??this.#sync,
@@ -133,13 +136,14 @@ export class UpdateCenter {
       phase:s.pending?'pending':this.#installing||this.desktop?.applying?'applying':this.#phase,
       checkedAt:this.#checkedAt,components:s.components.slice(),alternate:alt,
       cached:this.#cached,retryAt:this.#retryAt,deferred:this.#laterUntil>Date.now(),
-      message:s.pending?'等待桌面连接验证，当前版本保持运行。':
+      message:s.pending?(ubuntu?'等待桌面验证。请收起面板，保留当前窗口，待任务和输入结束后自动切换。':'等待桌面连接验证，当前版本保持运行。'):
         s.failure && feedback?s.failure+' '+feedback:s.failure??feedback,
       available:this.#known?.included?undefined:offer,
       sourcePackage:this.#known?.included?offer:undefined,
     };
   }
   blocked(m:Manifest) {
+    if (m.platform!==(this.desktop?.options.ubuntu?'linux':'win32')) return '发行包与当前平台不兼容。';
     return manualUpdateBlock(m,this.desktop?.options.clientVersion,this.desktop?desktopProtocol:0);
   }
 
@@ -234,7 +238,7 @@ export class UpdateCenter {
         delete s.failure;
       }
     });
-    this.view();
+    if (this.view().channel===channel) this.desktop?.options.ubuntu?.report(channel==='dev'?'channel-dev':'channel-main');
   }
   async check(mode:'auto'|'manual'='manual') {
     if(this.#flight)return this.#flight;
@@ -252,9 +256,12 @@ export class UpdateCenter {
     this.#checkedAt=undefined;
     this.#flight=(async()=>{
       try{
-        const result=await lookup(this.root,initial.channel,get,mode,this.desktop?.options.clientVersion,controller.signal);
+        const report=mode==='manual'?this.desktop?.options.ubuntu?.report:undefined;
+        report?.('check');
+        const result=await lookup(this.root,initial.channel,get,mode,this.desktop?.options.clientVersion,controller.signal,
+          initial.ubuntu?'linux':'win32');
         const m=result.manifest;
-        const baseline=initial.source==='source'?(initial.installed??this.#base):initial.activeVersion;
+        const baseline=initial.source==='source'&&!initial.ubuntu?(initial.installed??this.#base):initial.activeVersion;
         const newer=!!m && compareVersions(m.version,baseline)>0;
         // Only the public manifest is cached. HEAD may have moved since the
         // last check. Missing Git or incomplete history must not hide updates.
@@ -282,9 +289,10 @@ export class UpdateCenter {
               localLater?.version===m.version?localLater.until:0);
             this.#phase='ready';
           }
-        } else if(!m)this.#message='此渠道尚无可用的 Windows 发行包。';
+        } else if(!m)this.#message=initial.ubuntu?'此渠道尚无可用的 Ubuntu 发行包。':'此渠道尚无可用的 Windows 发行包。';
         else if(compareVersions(m.version,baseline)<0)this.#message='已安装的版本较高。切换渠道不会自动降级。';
         else this.#message='已是此渠道的最新版本。';
+        report?.(!m?'no-release':'checked');
         if(result.fallback) {
           const via=result.fallback==='atom'?'发布订阅源':'发行列表';
           const reason=result.apiRetryAt?'GitHub API 已限流，':'';
@@ -292,6 +300,7 @@ export class UpdateCenter {
         }
       }catch(error){
         if(this.#epoch!==epoch||controller.signal.aborted)return;
+        if(mode==='manual')this.desktop?.options.ubuntu?.report(error instanceof UpdateError && error.kind==='unpublished'?'no-release':'check-failed');
         this.#phase='error';
         this.#checkedAt??=Date.now();
         this.#retryAt=error instanceof UpdateError && !(error instanceof ApiCooldown)?error.retryAt:undefined;
@@ -340,16 +349,23 @@ export class UpdateCenter {
           check();
           await stage(this.root,s,m,bytes);
           check();
-          begin(this.root,s,m.version);
+          begin(this.root,s,m.version,s.ubuntu?this.desktop?.options.run:undefined);
         }else if(other){
-          const dir=await verifiedRoot(this.root,s,other.target);
-          if(s.components.includes('desktop'))await releases(dir).initial(true);
+          if (!s.ubuntu || other.target!=='source') {
+            const dir=await verifiedRoot(this.root,s,other.target);
+            if(s.components.includes('desktop'))await releases(dir).initial(true);
+          }
           check();
-          begin(this.root,s,other.target);
+          // A deliberate return to the original Ubuntu launcher must not
+          // reinstall the just-removed release at the next idle interval.
+          if (s.ubuntu && other.target==='source' && preferences?.autoInstallUpdates)
+            await revokeAuthorization(this.root);
+          begin(this.root,s,other.target,s.ubuntu?this.desktop?.options.run:undefined);
         }
       });
       this.view();
-      this.#message='版本已选定。新 CLI 启动时生效，宿主变更在下次完整启动时生效。';
+      this.#message=this.desktop?.options.ubuntu?'已选定 Ubuntu 桌面插件，等待验证。':
+        '版本已选定。新 CLI 启动时生效，宿主变更在下次完整启动时生效。';
     }catch(error){
       this.#phase='error';
       this.#message=error instanceof UpdateError?error.message:'切换失败。请核对版本、工作树、空间或网络后重试。';

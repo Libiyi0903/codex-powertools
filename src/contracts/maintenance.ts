@@ -16,6 +16,7 @@ export type Choice = { token: string; version: string; channel?: Channel; size?:
 export type UpdateNotice = { version: string; channel: Channel; source: boolean };
 export type MaintenanceView = {
   updaterVersion?: number;
+  ubuntu?: 'paired' | 'standalone';
   preferences?: DesktopPreferences;
   extensions?: import('./enhancements.ts').ExtensionSettings;
   preferenceError?: string;

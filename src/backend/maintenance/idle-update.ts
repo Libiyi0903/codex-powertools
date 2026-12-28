@@ -17,12 +17,18 @@ export type ActivityMonitor = {
   close(): void;
 };
 export type DesktopOptions = {
+  ubuntu?: {host:string; report:(event:MaintenanceEvent)=>void};
   clientVersion?:string;
   run?:string;
   activity?: ActivityMonitor;
   probe?: () => ActivityMonitor;
   signal?: AbortSignal;
 };
+export type MaintenanceEvent = 'check'|'checked'|'ready'|'check-failed'|'no-release'|'channel-dev'|'channel-main';
+
+function baseline(s:State) {
+  return s.active==='source' && s.ubuntu ? s.ubuntu.version : s.active;
+}
 
 const quietMs = 30_000;
 const maxSampleGap = 5_000;
@@ -104,7 +110,8 @@ export class IdleInstaller {
   }
 
   blocked(s:State) {
-    if (s.active==='source') return '本地源码沿用 biyi 监听。切换到发行包后才可启用。';
+    if (s.active==='source' && !s.ubuntu) return '本地源码沿用 biyi 监听。切换到发行包后才可启用。';
+    if (s.active==='source' && s.ubuntu?.paired) return '正在使用双端开发热更新。手动切换到 Ubuntu 发行包后才可启用。';
     if (!isClientVersion(this.options.clientVersion)) return '暂时无法核实 Codex 版本，请在下次完整启动后查看。';
     if (!this.options.activity || !this.options.run) return '当前客户端无法核实所有会话状态，仅支持手动更新。';
   }
@@ -113,7 +120,7 @@ export class IdleInstaller {
     const p=readPreferences(this.root).value;
     return this.#candidate===c && !this.options.signal?.aborted && !this.blocked(s) && p.enabled && p.autoCheckUpdates && p.autoInstallUpdates &&
       p.authorizedChannel===s.channel && p.revision===c.revision && s.components.includes('desktop') &&
-      s.active.split('.')[0]===c.manifest.version.split('.')[0] && compareVersions(c.manifest.version,s.active)>0 &&
+      baseline(s).split('.')[0]===c.manifest.version.split('.')[0] && compareVersions(c.manifest.version,baseline(s))>0 &&
       (s.channel==='dev'||c.manifest.channel==='main') && !deferred(this.root,s.channel,c.manifest.version) &&
       liveRun(this.root,this.options.run) && !this.#controller?.signal.aborted &&
       (transition ? s.pending?.automatic===true && this.#handover===transition.id && s.pending.id===transition.id &&
@@ -143,13 +150,13 @@ export class IdleInstaller {
     if (!this.valid(t)) throw new Error('自动更新已中止');
   }
 
-  async #sample() {
+  async #sample(activity=this.options.activity) {
     let timer: NodeJS.Timeout|undefined;
     const timeout=new Promise<undefined>(resolve=>{ timer=setTimeout(()=>resolve(undefined),2000); });
     // Force a fresh read of non-live task lists on any sample that could
     // complete the interval and at every download and handover checkpoint.
     const confirm=this.#quiet.elapsed>=quietMs-maxSampleGap;
-    return Promise.race([Promise.resolve().then(()=>this.options.activity!.sample(confirm)),timeout])
+    return Promise.race([Promise.resolve().then(()=>activity!.sample(confirm)),timeout])
       .catch(()=>undefined).finally(()=>clearTimeout(timer));
   }
 
@@ -158,7 +165,12 @@ export class IdleInstaller {
   async canObserve() {
     if (this.blocked(readState(this.root)) || this.#candidate || this.options.signal?.aborted) return false;
     try {
-      const sample=await this.#sample();
+      // A settings panel is open while asking for consent. Its read-only
+      // probe cannot contribute any samples to the automatic idle interval.
+      const probe = this.options.ubuntu && this.options.probe?.();
+      let sample:ActivitySnapshot|undefined;
+      try { sample=await this.#sample(probe); }
+      finally { probe?.close(); }
       return (sample?.state==='busy'||sample?.state==='idle') &&
         sample.dotIssue===undefined && (sample.dot===undefined||sample.dot==='busy'||sample.dot==='idle') &&
         Number.isSafeInteger(sample.generation) && sample.generation>=0 &&
@@ -224,7 +236,7 @@ export class IdleInstaller {
     }
     const c=this.#candidate;
     const blocked=this.blocked(s) ?? hotUpdateBlock(m,this.options.clientVersion,desktopProtocol) ??
-      (s.active.split('.')[0]!==m.version.split('.')[0]?'跨大版本更新，需手动确认。':undefined);
+      (baseline(s).split('.')[0]!==m.version.split('.')[0]?'跨大版本更新，需手动确认。':undefined);
     if (blocked) {this.message=blocked; return;}
     if (this.#failed?.key===key||failed(this.root,key)) {
       const reason=this.#failed?.key===key && this.#failed.reason;
