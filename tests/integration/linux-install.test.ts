@@ -158,6 +158,12 @@ test('native Ubuntu source entry, permissions, MCP and uninstall run without a W
       assert.equal(result.status, code, result.stdout + result.stderr);
       return result.stdout;
     };
+    const desktop = [join(root,'install.sh'), '--desktop'];
+    const menu = join(home, 'data', 'applications', 'chatgpt.desktop');
+    Object.assign(env, { XDG_DATA_HOME: join(home, 'data') });
+    assert.match(call('/bin/sh',[...desktop,'--status']), /Powertools absent/);
+    call('/bin/sh',[...desktop,'--uninstall','--plan']);
+    assert(!existsSync(menu) && !existsSync(shim));
     const install = [join(root,'install.sh'), '--cli'];
     call('/bin/sh',[...install,'--plan']);
     assert(!existsSync(shim));
@@ -165,6 +171,7 @@ test('native Ubuntu source entry, permissions, MCP and uninstall run without a W
     assert.equal(statSync(shim).mode & 0o777,0o700);
     for (const file of [config,receipt]) assert.equal(statSync(file).mode & 0o777,0o600);
     assert.equal(JSON.parse(call(shim,['doctor','--json'])).data.statusline, 'registered');
+    assert.match(call(shim,['--help']), /install\.sh --desktop --help/);
     assert.match(JSON.parse(call(shim,['desktop','start','--json'],3)).reason, /未安装 Powertools 桌面组件/);
     assert.equal(call(shim,['update','--hint']), '');
     assert.equal(JSON.parse(call(shim,['update','--check','--json'],3)).state,'unavailable');

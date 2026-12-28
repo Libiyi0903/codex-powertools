@@ -47,6 +47,8 @@ test('Windows ZIP round-trips through the real installer, including clean source
   const omit = ['scripts/credentials.json', 'scripts/diagnostics/probe.ts', 'scripts/release/dispatch.ts',
     'scripts/ubuntu-watch.ts', 'scripts/ubuntu-feed.ts', 'scripts/launchers/linux-updates.ts',
     'scripts/installer/linux-cli.ts', 'scripts/cli/linux-desktop.ts', 'install.sh',
+    'scripts/installer/ubuntu-source.py', 'scripts/installer/ubuntu-runtime.py',
+    'scripts/installer/linux-desktop.py', 'scripts/launchers/linux-daily.py',
     '.runtime/watch.enabled', 'src/resource/previews/panel.html', 'tests/fixtures/secret.ts', 'node_modules/tool.ts'];
   for (const name of [...keep, ...omit]) {
     const file = join(root, name);

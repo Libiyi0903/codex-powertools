@@ -1,8 +1,8 @@
 # Codex Powertools
 
-在 Windows 版 Codex 输入框旁查看**上下文、生成速度和剩余额度**，打开项目目录或切换 Git 分支。点击侧栏的 **Powertools**，查看周期用量和额度重置预告。
+在 Windows 和 Ubuntu 的 Codex 输入框旁查看**上下文、生成速度和剩余额度**，打开项目目录或切换 Git 分支。点击侧栏的 **Powertools**，查看周期用量和额度重置预告。
 
-[安装与启动](#安装与启动) · [CLI 使用](#cli-使用) · [功能图解](#功能图解) · [日常操作](#日常操作) · [更新与移除](#更新与移除) · [常见问题](#常见问题)
+[Windows 安装](#windows-安装) · [Ubuntu 安装](#ubuntu-安装) · [CLI 使用](#cli-使用) · [功能图解](#功能图解) · [日常操作](#日常操作) · [更新与移除](#更新与移除) · [常见问题](#常见问题)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="src/resource/readme/overview-dark.svg">
@@ -13,7 +13,7 @@
 
 **免安装预览**　下载 [输入框工具栏](src/resource/previews/composer-panel.html) 或 [用量概览与重置雷达](src/resource/previews/usage-overview-and-reset-radar.html) 的 HTML 文件，用浏览器打开。预览和图解均使用模拟数据。
 
-## 安装与启动
+## Windows 安装
 
 **Windows x64** 需要 [Node.js 24 或更高版本](https://nodejs.org/)。桌面功能需要 Microsoft Store 版 Codex（`OpenAI.Codex`）。原生底栏需要可在日常终端运行的 Codex CLI。分支功能需要 [Git for Windows](https://gitforwindows.org/)。安装器只检查依赖。源码开发还需要 npm。
 
@@ -81,9 +81,88 @@ Get-FileHash -Algorithm SHA256 -LiteralPath $zip
 >
 > 如果 Windows 首次关闭失败，助手只在启动初期、进程身份未变且该客户端窗口没有新操作时再尝试一次正常退出。无法确认输入状态时会保留窗口，不会强制关闭。
 
+## Ubuntu 安装
+
+**Ubuntu x86_64 桌面** 可以从本机源码独立安装、更新和卸载，无需 Windows、VMware、共享目录或 npm 依赖。下列命令都用普通用户执行，不加 `sudo`。在 Ubuntu 22.04.5 和 `chatgpt` 26.1218.51550 上，独立安装、更新和卸载已在临时用户目录验证。原图标挂载和双端热更新已在配对环境验证。
+
+### 1、准备本机环境
+
+1. 先安装 amd64 的 ChatGPT 桌面 deb 包，确认能从应用菜单的原图标进入 Codex。安装器核对 dpkg 包归属、文件和启动方式。其他版本需通过兼容性检查，Snap、Flatpak 和 AppImage 不在此流程内。
+2. 准备系统 Python 3.10+ 和 [Node.js 24.x 的最新 Linux x64 补丁版](https://nodejs.org/)。使用 nvm 等版本管理器时，先在当前终端选好 Node。安装器会记录实际路径，请保留这个版本。
+3. 从[项目仓库](https://github.com/Libiyi0903/codex-powertools)选择包含 `scripts/installer/ubuntu-source.py` 的可信版本。克隆或解压到自己的本机目录，例如 `~/codex-powertools`。已有源码可直接进入根目录。不要在共享挂载点上安装。
+
+```bash
+cd ~/codex-powertools
+dpkg-query -W chatgpt
+/usr/bin/python3 --version
+node --version
+sh ./install.sh --desktop --plan
+```
+
+### 2、安装与核验
+
+预检显示 `planned` 后，核对入口和模式。新安装默认显示「独立」。如果已有自定义的 `chatgpt.desktop` 或入口被手动修改，安装器会停止并保留原文件。
+
+```bash
+sh ./install.sh --desktop --apply
+sh ./install.sh --desktop --status
+```
+
+1. `installed` 表示已写入用户入口，`unchanged` 表示版本相同。默认入口为 `~/.local/share/applications/chatgpt.desktop`，运行文件保存在 `~/.local/share/codex-powertools-desktop/releases/`。系统程序和登录目录保持原样。
+2. `next-start` 表示尚未确认当前进程已加载这个版本。安装器会保留现有窗口。等应用下次完全退出后，从**原 ChatGPT 图标**启动，进入 Codex 并展开侧栏。只关闭窗口可能仍有后台进程，直接运行 `/usr/bin/chatgpt` 会跳过用户入口。
+3. 看到 **Powertools** 后再次执行 `sh ./install.sh --desktop --status`，核对挂载为 `mounted`。第一次打开可能还没有本机用量记录。
+
+### 3、Ubuntu 更新与卸载
+
+**更新**　Git 克隆的干净工作区可先运行 `git pull --ff-only`。使用源码压缩包时，先将新版解压到新的本机目录。进入新版项目根目录执行以下命令。预检失败时原入口继续有效。
+
+```bash
+sh ./install.sh --desktop --update --plan
+sh ./install.sh --desktop --update --apply
+sh ./install.sh --desktop --status
+```
+
+**卸载桌面插件**　保留源码、官方客户端、账号、会话和 CLI。移除用户入口后，原图标恢复系统启动方式。客户端仍在运行时会保留可能正在使用的版本文件，等它自然退出后再执行一次卸载即可清理可核验的版本。
+
+```bash
+sh ./install.sh --desktop --uninstall --plan
+sh ./install.sh --desktop --uninstall --apply
+sh ./install.sh --desktop --status
+```
+
+### 4、开发热更新与独立模式
+
+- 独立安装直接使用 Ubuntu 本机快照，不读取 Windows 更新目录。更新安装器或启动组件后，下次从原图标启动时生效。
+- 已配对的开发机执行普通安装或更新会保留原配对。Windows 的本地 `biyi` 监听继续通过共享目录发布签名更新，Ubuntu 验证后在空闲时切换插件。插件界面更新无需重启。Windows 端可用 `npm.cmd run watch:status` 和 `npm.cmd run watch:ubuntu -- status` 检查两端状态。
+- 只有决定取消现有配对时，才用 `sh ./install.sh --desktop --update --standalone --apply`。Ubuntu 桌面更新使用这里的源码命令，Windows 发行包不适用。
+
+### 5、可选的 Ubuntu CLI
+
+安装 CLI 与桌面挂载相互独立。CLI 要求源码目录、安装路径及其父目录不能由用户组或其他用户写入。新建目录前可在当前终端执行 `umask 022`。需要原生底栏时先准备能在终端运行的 `codex`。只安装独立命令时，给前两行都加上 `--no-statusline`。
+
+```bash
+sh ./install.sh --cli --plan
+sh ./install.sh --cli --apply
+~/.local/bin/codex-pt doctor
+```
+
+卸载 CLI 先执行 `~/.local/bin/codex-pt uninstall --plan`，核对后执行 `~/.local/bin/codex-pt uninstall --apply`。
+
+CLI 直接引用安装时的源码目录和 Node 路径。在同一目录更新源码后，下次运行命令就会使用新版。要换目录或删除旧 Node，请先用旧入口卸载 CLI，再从新环境安装。桌面更新不会迁移 CLI。
+
+### 6、AI 安装提示词
+
+```text
+请在 Ubuntu 本机为当前用户安装 Codex Powertools 桌面版。
+1. 核对 amd64 的 chatgpt deb 包、系统 Python 3.10+、Node.js 24.x 和本机源码目录。不要使用 sudo 或修改系统程序。
+2. 先执行 sh ./install.sh --desktop --status 和 sh ./install.sh --desktop --plan。保留已有配对、自定义图标、登录和草稿。
+3. 核对计划后执行 sh ./install.sh --desktop --apply，已有安装需要换版时用 --update --apply。不要替我退出、重启客户端或安装 CLI。
+4. 再执行 sh ./install.sh --desktop --status，分别报告安装结果、模式和当前进程挂载状态。若为 next-start，等我下次正常打开后再验收。
+```
+
 ## CLI 使用
 
-以下命令在安装目录中执行。用 `.\codex-pt.cmd --help` 查看选项。
+以下为 Windows PowerShell 示例。Ubuntu 安装 CLI 后，在终端用 `~/.local/bin/codex-pt --help` 查看可用命令，桌面挂载请用 [Ubuntu 安装与核验](#2安装与核验) 中的状态命令。
 
 **核验原生底栏**
 
@@ -267,7 +346,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath $zip
 
 ## 日常操作
 
-以下文件都在 [`scripts/launchers/`](scripts/launchers/)，双击即可运行。
+以下是 Windows 操作，文件都在 [`scripts/launchers/`](scripts/launchers/)，双击即可运行。Ubuntu 使用[原图标与状态命令](#2安装与核验)。
 
 ### 1、检查与修复连接
 
@@ -287,6 +366,8 @@ Get-FileHash -Algorithm SHA256 -LiteralPath $zip
 Windows 更新客户端后，如果重启参数只有 `--codex-update-attempt=<UUID v4>`，助手会按普通启动检查连接。重开时不会重复传递更新标记。带有其他参数的更新启动仍会保留原窗口。
 
 ## 更新与移除
+
+Ubuntu 请按 [Ubuntu 更新与卸载](#3ubuntu-更新与卸载) 操作。以下发行包、快捷方式和管理命令适用于 Windows。
 
 ### 1、检查与安装发行包
 
@@ -374,7 +455,8 @@ Windows 下请按需串行运行以下命令。测试使用临时目录，发现
 
 ### 1、启动或连接失败怎么办？
 
-- **无法核对启动别名或本地发布**　确认当前用户安装了商店版客户端，检查 `chatgpt-desktop.exe` 启动别名和 Node.js 版本，再运行 `npm.cmd run update`。
+- **Ubuntu 没有挂载**　先检查 `sh ./install.sh --desktop --status`。若 Node 路径或客户端版本变动，在本机源码目录重新执行 `sh ./install.sh --desktop --update --plan`，通过后再应用。预检不通过时保留原入口，不要删除登录文件。
+- **Windows 无法核对启动别名或本地发布**　确认当前用户安装了商店版客户端，检查 `chatgpt-desktop.exe` 启动别名和 Node.js 版本，再运行 `npm.cmd run update`。
 - **提示普通启动或通知打开了新实例**　等任务结束、保存草稿，从托盘完全退出所有 ChatGPT 实例，再按所选方式启动。只关窗口可能仍有后台进程。
 
 ### 2、已连接，为什么看不到指标？

@@ -7,6 +7,22 @@ if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ] || [ "$(id -u)" = 0
 fi
 
 root=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd -P)
+case "${1-}" in
+    --desktop)
+        shift
+        if [ ! -x /usr/bin/python3 ]; then
+            echo '桌面安装需要系统 Python 3.10 或更高版本。' >&2
+            exit 3
+        fi
+        exec /usr/bin/python3 -I -B "$root/scripts/installer/ubuntu-source.py" "$@"
+        ;;
+    ''|--help|-h)
+        echo 'Ubuntu 桌面    sh ./install.sh --desktop [--update|--uninstall] [--plan|--apply]'
+        echo '桌面状态       sh ./install.sh --desktop --status'
+        echo '独立 CLI       sh ./install.sh --cli [--plan|--apply] [--no-statusline|--replace-statusline]'
+        exit 0
+        ;;
+esac
 node=$(command -v node || :)
 case "$node" in
     /*) ;;

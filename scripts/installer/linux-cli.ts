@@ -137,7 +137,7 @@ async function apply(root: string, files: Files, action: Action) {
 export async function linuxSetup(root: string, command: string, o: Options): Promise<number> {
   const remove = command === 'uninstall';
   if (!remove && (!o.cli || o.desktop || o.archive || o.release || o.path || !o.auto)) {
-    console.error('当前 Linux 仅支持源码 CLI。用法 sh ./install.sh --cli [--plan|--apply] [--no-statusline|--replace-statusline]');
+    console.error('源码 CLI 请用 sh ./install.sh --cli [--plan|--apply] [--no-statusline|--replace-statusline]。Ubuntu 桌面请用 sh ./install.sh --desktop --plan。');
     return 2;
   }
   try {

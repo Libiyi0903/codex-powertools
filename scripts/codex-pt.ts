@@ -18,8 +18,9 @@ const usage = [
   '  codex-pt statusline status|enable|disable',
   ...(linux ? [
     '  codex-pt install --cli [--plan|--apply] [--no-statusline|--replace-statusline]',
-    '  codex-pt uninstall [--plan|--apply]     默认先展示计划',
-    '  单次查询可附加 --json。Linux 桌面挂载与发行包更新尚未开放。',
+    '  codex-pt uninstall [--plan|--apply]     仅卸载 CLI，默认先展示计划',
+    '  桌面版请在项目根目录执行 sh ./install.sh --desktop --help。',
+    '  单次查询可附加 --json。Linux 使用本机源码更新。',
   ] : [
     '  codex-pt update [--status | --check | --channel main|dev | --switch local|package]',
     '  codex-pt install | uninstall [--apply]   默认先展示计划',

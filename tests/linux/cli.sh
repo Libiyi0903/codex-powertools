@@ -3,7 +3,7 @@
 set -eu
 umask 077
 if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ] || [ "$(id -u)" = 0 ]; then
-    echo '请在 Robot 的 Ubuntu x64 普通用户终端运行。' >&2
+    echo '请在 Ubuntu x64 普通用户终端运行。' >&2
     exit 3
 fi
 cd -P -- "$(dirname -- "$0")/../.."
