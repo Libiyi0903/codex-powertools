@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { mountNavigation } from '../../src/frontend/shell/sidebar-navigation.ts';
 import { attachPanelWorkspace } from '../../src/adapters/desktop/panel-workspace.ts';
+import { bridgeScript } from '../../src/adapters/desktop/desktop-page-bridge.ts';
 
 export async function checkNavigation(page) {
   const entry = page.locator('[data-codex-powertools-nav]');
@@ -367,18 +368,25 @@ export async function checkNavigation(page) {
 
 async function checkPanelWorkspace(page) {
   // Separate JS worlds, as on Desktop. Delay the native view commit so a
-  // location change alone cannot authorize opening a tab in the old chat.
+  // location change alone cannot authorize changing the old chat's layout.
   const url = 'https://workspace.test/';
   await page.route(url, route => route.fulfill({ contentType: 'text/html', body: `
     <style>body{display:flex;margin:0}aside{width:200px}button{display:block;width:100%}
-    main{flex:1}#center,#right{height:100vh}#right{width:320px}</style>
+    #surface{display:flex;flex:1;min-width:0}main{flex:1;min-width:0}#center,#right{height:100vh}
+    main button{position:absolute;right:0;top:0;width:auto}
+    #right{width:320px}main[data-app-shell-right-panel-full-width=true]{flex:0;overflow:hidden}
+    main[data-app-shell-right-panel-full-width=true]+#right{flex:1}</style>
     <aside data-sidebar-navigation-root><div data-sidebar-primary-navigation>
       <button>New chat</button><button>More</button>
     </div></aside>
-    <main data-app-shell-main-pane><div id="center" data-app-shell-focus-area="main">Chat</div></main>
-    <aside id="right" data-app-shell-focus-area="right-panel">
-      <button data-thread-summary-panel-toggle aria-pressed="true">Summary</button>
-    </aside>` }));
+    <div id="surface" data-app-shell-main-surface="default">
+      <main data-app-shell-main-pane><div id="center" data-app-shell-focus-area="main">Chat</div>
+        <button data-app-shell-workspace-layout-toggle="main" aria-pressed="false" hidden>Tools</button>
+      </main>
+      <aside id="right" data-app-shell-focus-area="right-panel">
+        <button data-thread-summary-panel-toggle aria-pressed="true">Summary</button>
+      </aside>
+    </div>` }));
   await page.goto(url);
   await page.evaluate(() => {
     const chat = {key:'a',pathname:'/local/a'};
@@ -389,6 +397,35 @@ async function checkPanelWorkspace(page) {
     const scope = {token:{__scopeBrand:'ThreadScope'},value:{clientThreadId:'original'}};
     const tab = document.createElement('input');
     tab.placeholder = 'Search files or enter a URL';
+    const tools = document.querySelector('main button');
+    const toggle = document.createElement('button');
+    toggle.dataset.appShellWorkspaceLayoutToggle = 'right-panel';
+    toggle.dataset.appShellFocusArea = 'right-panel';
+    function layout(full) {
+      const main = document.querySelector('main');
+      main.dataset.appShellRightPanelFullWidth = String(full);
+      main.dataset.appShellWorkspaceLayout = full ? 'full' : 'split';
+      toggle.setAttribute('aria-pressed', String(full));
+      toggle.textContent = full ? 'Exit full view' : 'Full view';
+    }
+    window.toggles = [];
+    toggle.onclick = () => {
+      window.toggles.push(scope.value.clientThreadId === 'original' ? 'chat' : 'tools');
+      layout(toggle.getAttribute('aria-pressed') !== 'true');
+    };
+    window.fullChat = () => {
+      panel.replaceChildren(toggle, summary);
+      layout(true);
+    };
+    let opened = false;
+    function openTab(full) {
+      opened = true;
+      tools.hidden = panel.hidden = false;
+      tools.setAttribute('aria-pressed', 'true');
+      panel.replaceChildren(toggle, tab);
+      layout(full);
+    }
+    tools.onclick = () => openTab(false);
     const router = {
       state,
       subscribe(handler) { subscriptions.add(handler); return () => subscriptions.delete(handler); },
@@ -400,15 +437,22 @@ async function checkPanelWorkspace(page) {
         for (const handler of subscriptions) handler();
         if (path === -1) {
           scope.value.clientThreadId = 'original';
+          layout(false);
+          panel.hidden = false;
+          tools.hidden = true;
           panel.replaceChildren(summary);
         }
       },
     };
     window.calls = [];
     window.opens = [];
-    window.commit = () => {
+    window.commit = (full = false) => {
       scope.value.clientThreadId = state.location.state.homeDraftClientThreadId;
-      panel.replaceChildren(...(window.opens.includes(scope.value.clientThreadId) ? [tab] : []));
+      if (full || opened) return openTab(full);
+      panel.replaceChildren();
+      panel.hidden = true;
+      tools.hidden = false;
+      tools.setAttribute('aria-pressed', 'false');
     };
     window.back = () => router.navigate(-1);
     window.forward = () => router.navigate(1);
@@ -419,7 +463,8 @@ async function checkPanelWorkspace(page) {
     window.addEventListener('message', e => {
       if (e.data?.type !== 'open-browser-tab') return;
       window.opens.push(e.data.conversationId);
-      if (scope.value.clientThreadId === e.data.conversationId) panel.replaceChildren(tab);
+      // A split request can still land in a full-width native new tab.
+      if (scope.value.clientThreadId === e.data.conversationId) openTab(true);
     });
   });
   const session = await page.context().newCDPSession(page);
@@ -427,25 +472,57 @@ async function checkPanelWorkspace(page) {
   const {executionContextId:contextId} = await session.send('Page.createIsolatedWorld', {
     frameId:frameTree.frame.id,worldName:'CodexPowertools.DesktopBridge'
   });
-  const result = await session.send('Runtime.evaluate', {contextId, expression:`
-    const nav = (${mountNavigation})(()=>{},()=>nav.reconcile());
-    nav.root.textContent = 'Powertools';
-    nav.reconcile();
-  `});
-  assert.ok(!result.exceptionDetails);
+  const result = await session.send('Runtime.evaluate', {contextId,
+    expression:bridgeScript(60000).replaceAll("mode: 'closed'", "mode: 'open'")});
+  assert.ok(!result.exceptionDetails, result.exceptionDetails?.exception?.description);
   await page.evaluate(attachPanelWorkspace);
   const entry = page.locator('[data-codex-powertools-nav]');
   const summary = page.getByRole('button',{name:'Summary'});
   const search = page.getByPlaceholder('Search files or enter a URL');
+  const host = page.locator('[data-codex-powertools-page]');
+  const overview = host.getByRole('tab',{name:'概览'});
+  async function checkDashboard(covered = false) {
+    await page.waitForFunction(expected =>
+      document.querySelector('[data-codex-powertools-page]').hasAttribute('data-pt-cover-right') === expected, covered);
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    assert.equal(await entry.getAttribute('aria-current'), 'page');
+    assert.equal(await host.evaluate(el => document.elementFromPoint(360, 300) === el), true,
+      'Powertools selected but native new tab covers the dashboard');
+    assert.equal(await overview.getAttribute('aria-selected'), 'true');
+    await overview.click({trial:true});
+    assert.deepEqual(await page.evaluate(() => opens), [], 'entry must not request a browser tab');
+  }
+  let draft;
   for (const exit of ['Escape','Back']) {
+    if (exit === 'Back') await page.evaluate(() => fullChat());
     await entry.click();
     assert.equal(await summary.isVisible(), false);
-    assert.equal(await page.evaluate(() => opens.length),exit === 'Escape' ? 0 : 1);
-    await page.evaluate(() => commit());
-    await search.waitFor({state:'visible'});
-    const requests = await page.evaluate(() => opens);
-    assert.equal(requests.length,1,'reuse the existing workspace and tab');
-    assert.match(requests[0],/^client-new-thread:[0-9a-f-]{36}$/);
+    assert.deepEqual(await page.evaluate(() => opens), []);
+    if (exit === 'Back') {
+      await checkDashboard(true);
+      assert.deepEqual(await page.evaluate(() => toggles), [], 'do not exit full view in the original chat');
+    }
+    await page.evaluate(full => commit(full), exit === 'Back');
+    await checkDashboard();
+    const id = await page.evaluate(() => destination.state.homeDraftClientThreadId);
+    if (exit === 'Escape') {
+      assert.match(id, /^client-new-thread:[0-9a-f-]{36}$/);
+      draft = id;
+      assert.equal(await search.isVisible(), false);
+      await host.getByRole('button',{name:'打开右侧栏'}).click();
+      await search.fill('preserved');
+      await overview.click();
+    } else {
+      assert.equal(id, draft, 'reuse the dashboard workspace');
+      assert.deepEqual(await page.evaluate(() => toggles), ['tools']);
+      assert.equal(await search.inputValue(), 'preserved');
+      for (const trigger of [page.getByRole('button',{name:'Exit full view'}), entry]) {
+        await page.getByRole('button',{name:'Full view',exact:true}).click();
+        await host.waitFor({state:'hidden'});
+        await trigger.click();
+        await checkDashboard();
+      }
+    }
     if (exit === 'Escape') await page.keyboard.press('Escape');
     else await page.evaluate(() => back());
     assert.equal(await entry.getAttribute('aria-expanded'),'false',exit);
@@ -453,7 +530,15 @@ async function checkPanelWorkspace(page) {
   }
   assert.deepEqual(await page.evaluate(() => calls),['/',-1,'/',-1]);
   await page.evaluate(async () => { await forward(); commit(); });
-  await page.locator('[data-codex-powertools-page]').waitFor({state:'visible'});
+  await checkDashboard();
+  // The shell restores its layout and mounts the exit control on later frames.
+  await page.evaluate(() => {
+    commit(true);
+    document.querySelector('#right button').hidden = true;
+  });
+  await checkDashboard(true);
+  await page.locator('#right button').evaluate(el => { el.hidden = false; });
+  await checkDashboard();
   await search.waitFor({state:'visible'});
   await page.getByRole('button',{name:'More'}).click();
   assert.equal(await entry.getAttribute('aria-expanded'),'true','a menu did not change the native route');
@@ -465,7 +550,7 @@ async function checkPanelWorkspace(page) {
   await page.evaluate(() => finish());
   await page.waitForFunction(() => window.calls.at(-1) === -1);
   assert.equal(await entry.getAttribute('aria-expanded'),'false','late native commit after Escape');
-  await session.send('Runtime.evaluate',{contextId,expression:'nav.dispose()'});
+  await session.send('Runtime.evaluate',{contextId,expression:'globalThis.__codexPowertoolsBridge.dispose()'});
   assert.equal(await page.evaluate(() => count()),0);
   await session.detach();
 }

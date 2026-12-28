@@ -34,7 +34,8 @@ const contents = template.replace('/* widget */', () => [
 // Node leaves whitespace where it erases TypeScript-only declarations.
 ].join('\n').replace(/^[ \t]+$/gm, '')) + notice;
 const overviewOnly = process.argv.includes('--overview-only');
-const localOnly = process.argv.includes('--local-overview-only');
+const trackerTest = process.argv.includes('--tracker-test');
+const localOnly = trackerTest || process.argv.includes('--local-overview-only');
 if (!localOnly && !overviewOnly) {
   await writeFile(new URL('../src/resource/previews/composer-panel.html', import.meta.url), contents);
 }
@@ -87,7 +88,7 @@ const html = tracker.replace('/* composer-style */', () => styles)
   .replace('/* bridge */', () => bridgeScript(8000).replaceAll("mode: 'closed'", "mode: 'open'"))
   .replace(/^[ \t]+$/gm, '') + notice;
 // Keep the workspace regression run separate from previously captured evidence.
-const folder = localOnly ? 'local-overview' :
+const folder = trackerTest ? 'tracker' : localOnly ? 'local-overview' :
   process.argv.includes('--isolated') ? 'local-overview/workspace' : 'powertools-overview';
 const output = new URL(overviewOnly || localOnly ? '../output/' + folder + '/index.html' :
   '../src/resource/previews/usage-overview-and-reset-radar.html', import.meta.url);

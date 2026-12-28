@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -25,12 +26,16 @@ const chromePath = process.env.CHROME_PATH || [
   join(process.env.LOCALAPPDATA ?? '', 'Google/Chrome/Bin/chrome.exe'),
 ].find(path => existsSync(path));
 if (!chromePath) throw new Error('未找到 Chrome，请设置 CHROME_PATH');
-const browser = await chromium.launch({ headless: true, chromiumSandbox: true, executablePath: chromePath });
 const overviewOnly = process.argv.includes('--overview-only');
 const localOnly = process.argv.includes('--local-overview-only');
 const workspace = process.argv.includes('--isolated') ? 'output/local-overview/workspace' : 'output/powertools-overview';
 const output = localOnly ? 'output/local-overview' : overviewOnly ? workspace : 'output/tracker';
-const url = pathToFileURL(resolve(overviewOnly || localOnly ? join(output, 'index.html') : 'src/resource/previews/usage-overview-and-reset-radar.html')).href;
+// Exercise the current dashboard without overwriting the standalone README preview.
+if (!overviewOnly && !localOnly) {
+  execFileSync(process.execPath, ['scripts/generate-offline-previews.ts', '--tracker-test'], { windowsHide:true });
+}
+const url = pathToFileURL(resolve(output, 'index.html')).href;
+const browser = await chromium.launch({ headless: true, chromiumSandbox: true, executablePath: chromePath });
 const options = { offline: true, timezoneId: 'Asia/Shanghai', viewport: { width: 1280, height: 1000 } };
 const nav = '[data-codex-powertools-nav]', metrics = '[data-codex-powertools="metrics"]';
 const host = '[data-codex-powertools-page]';
@@ -813,7 +818,11 @@ async function run() {
   await scene('scheduled');
   await contains('.radar .hero','已安排重置');
   assert.equal(await panel.locator('.radar > :visible').first().evaluate(el => el.matches('.hero')), true);
-  assert.equal(await panel.locator('.controls > button').count(), 0);
+  // The dashboard owns a tools button, but this offline shell has no
+  // native workspace toggle to activate. It must stay inaccessible.
+  const tools = panel.locator('.controls > button');
+  assert.deepEqual(await tools.evaluateAll(nodes => nodes.map(el => el.getAttribute('aria-label'))), ['打开右侧栏']);
+  assert.equal(await tools.isVisible(), false);
   const readings = () => page.evaluate(() => [version, localRevision, usageRevision, checked, settings.checkedAt]);
   const beforeSync = await readings();
   await sync.click();

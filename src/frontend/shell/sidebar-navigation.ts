@@ -69,8 +69,10 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
   const mainArea = '[data-app-shell-focus-area=main]';
   const rightArea = '[data-app-shell-focus-area=right-panel]';
   const panelToggle = 'button[data-app-shell-workspace-layout-toggle=main]';
+  const fullToggle = 'button[data-app-shell-workspace-layout-toggle=right-panel][aria-pressed=true]:enabled';
   const resumeEvent = 'pt-resume-' + crypto.getRandomValues(new Uint32Array(4)).join('-');
   let independent = false;
+  let layout: 'entering' | 'restoring' | 'interactive' = 'entering';
   // Codex also sets tab-row on plain page toolbars. Only the shell's
   // full tab strip or a row with actual tab controls needs reserved space.
   const tabControls = '[role=tab],[data-app-shell-tab-strip-controller],[data-app-shell-titlebar-strip]';
@@ -154,7 +156,20 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     if (svg.style.width !== size + 'px') svg.style.width = svg.style.height = size + 'px';
   }
 
-  function mainPane() {
+  function fullPane() {
+    const full = [...document.querySelectorAll<HTMLElement>(
+      '[data-app-shell-main-pane]:is([data-app-shell-right-panel-full-width=true],[data-app-shell-workspace-layout=full])'
+    )].filter(el => !el.closest('[data-app-shell-active-page=false],' + hidden) && el.getBoundingClientRect().height > 0);
+    return full.length === 1 ? full[0]! : null;
+  }
+
+  function mainPane(full = fullPane()) {
+    // A maximized tool can leave the chat pane at zero width. Its outer
+    // surface still bounds the workspace, including on browser Forward.
+    const surface = full?.closest<HTMLElement>('[data-app-shell-main-surface]');
+    if (surface && visible(surface) && !surface.contains(button) && !surface.querySelector('[data-sidebar-navigation-root]')) {
+      return surface;
+    }
     for (const selector of panes) {
       const candidates = document.querySelectorAll<HTMLElement>(selector);
       if (!candidates.length) continue;
@@ -329,6 +344,13 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
   function toggle(event: MouseEvent) {
     event.stopPropagation();
     if (stopped || !event.isTrusted || composing) return;
+    if (active && host.style.visibility === 'hidden') {
+      layout = 'entering';
+      reconcile();
+      root.focus({ preventScroll: true });
+      if (event.target === attention) showTasks?.();
+      return;
+    }
     if (event.target === attention && showTasks) {
       if (active || openPage(event)) showTasks();
       return;
@@ -351,6 +373,7 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     syncTheme(pane);
     restore = focus;
     active = pane;
+    layout = 'entering';
     button.setAttribute('aria-current', 'page');
     button.setAttribute('aria-expanded', 'true');
     host.hidden = false;
@@ -375,9 +398,18 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
   host.addEventListener('pt-workspace-ready', () => {
     if (!active) return;
     independent = true;
-    host.removeAttribute('data-pt-cover-right');
     reconcile();
   }, { signal });
+  // Native layout and toolbar can arrive after the workspace commit.
+  // Interacting with the dashboard itself doesn't request native full view.
+  function interacted(event: Event) {
+    if (!independent || !event.isTrusted || host.hasAttribute('data-pt-cover-right')) return;
+    if (event.target !== host || (event instanceof KeyboardEvent && (event.ctrlKey || event.metaKey || event.altKey))) {
+      layout = 'interactive';
+    }
+  }
+  addEventListener('pointerdown', interacted, { signal, capture: true });
+  addEventListener('keydown', interacted, { signal, capture: true });
   host.addEventListener('pt-workspace-exit', () => close(false), { signal });
   host.addEventListener(resumeEvent, () => {
     if (!active && !stopped) openPage();
@@ -584,7 +616,7 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     if (active && entries.some(e => e.target === active) && visible(active)) position(active);
     if (entries.some(e => e.target !== active)) schedule();
   });
-  const structure = [groups, windowBars, pageTitle, tabControls, mainArea, rightArea, ...panes, '[data-sidebar-navigation-root]'].join(',');
+  const structure = [groups, windowBars, pageTitle, tabControls, mainArea, rightArea, fullToggle, ...panes, '[data-sidebar-navigation-root]'].join(',');
   const changes = new MutationObserver(records => {
     if (stopped) return;
     if (!host.isConnected || (active && !active.isConnected)) return schedule();
@@ -608,7 +640,8 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     attributeFilter: ['aria-hidden', 'hidden', 'inert', 'aria-label', 'data-sidebar-collapsed',
       'data-app-shell-sidebar-open', 'data-app-shell-focus-area',
       'data-sidebar-primary-navigation', 'data-sidebar-destination', 'data-app-shell-tab-row',
-      'data-app-shell-application-menu-bar', 'data-app-shell-right-panel-full-width', 'data-theme', 'style', 'class'],
+      'data-app-shell-application-menu-bar', 'data-app-shell-right-panel-full-width', 'data-app-shell-workspace-layout',
+      'data-app-shell-workspace-layout-toggle', 'aria-pressed', 'data-theme', 'style', 'class'],
   });
 
   let anchor: HTMLElement | undefined;
@@ -634,13 +667,28 @@ export function mountNavigation(onToggle: (open: boolean) => void, schedule: () 
     }
     if (card) syncNotice();
     if (!active) return;
-    const full = independent && !!document.querySelector(
-      '[data-app-shell-main-pane][data-app-shell-right-panel-full-width=true]:not([data-app-shell-active-page=false] *)');
-    host.style.visibility = full ? 'hidden' : '';
-    if (full) return;
+    const full = fullPane();
+    const maximized = independent && full && layout === 'interactive';
+    host.style.visibility = maximized ? 'hidden' : '';
+    if (maximized) return;
+    if (independent) {
+      // Only the verified dashboard workspace may leave a restored full
+      // view. Measure without our own concealment, then keep the dashboard
+      // over the tool until the shell actually returns to split view.
+      if (full && layout === 'entering') {
+        host.removeAttribute('data-pt-cover-right');
+        const exits = [...document.querySelectorAll<HTMLButtonElement>(fullToggle)]
+          .filter(el => !el.closest('[data-app-shell-active-page=false]') && visible(el));
+        if (exits.length === 1) {
+          layout = 'restoring';
+          exits[0]!.click();
+        }
+      }
+      host.toggleAttribute('data-pt-cover-right', !!full);
+    }
     // A missing/zero-width anchor during layout is not a close request.
     // Keep the same shadow tree, scroll position, tab and request serial.
-    const pane = mainPane();
+    const pane = mainPane(full);
     if (!pane || !position(pane)) return;
     syncTheme(pane);
     if (pane !== active) {

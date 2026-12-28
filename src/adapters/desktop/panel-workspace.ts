@@ -16,7 +16,7 @@ export function attachPanelWorkspace() {
   type Visit = { router: Router; from?: string; cancelled?: boolean };
   let current: Visit | undefined, last: Visit | undefined;
   let watched: Router | undefined, unsubscribe: (() => void) | undefined;
-  let frame = 0, initialized = false;
+  let frame = 0;
 
   // The desktop uses an in-memory router. Its location changes before
   // React commits the new pane. Check the mounted provider as well.
@@ -93,22 +93,14 @@ export function attachPanelWorkspace() {
     current = last = visit;
     watch(router, resume);
     const deadline = performance.now() + 4000;
-    // Seed the first visit only. After that Codex remembers this scope's
-    // collapsed state, selected tab and tool contents independently.
-    const show = !initialized && [...document.querySelectorAll(
-      '[data-thread-summary-panel-toggle][aria-pressed=true],button[data-app-shell-workspace-layout-toggle=main][aria-pressed=true]'
-    )].some(el => !el.closest('[data-app-shell-active-page=false]') && el.getClientRects().length);
     function ready() {
       if (current !== visit || host.hidden || !host.isConnected) return;
       const active = ours(router) && workspace();
       if (active && active.router === router && active.owned) {
         visit.from = undefined;
-        initialized = true;
+        // The originating chat's open summary is not a request for a new
+        // browser tab. Leave this workspace's tools to the dashboard button.
         host.dispatchEvent(new Event('pt-workspace-ready'));
-        if (show) {
-          window.postMessage({ type: 'open-browser-tab', conversationId: draft, source: 'manual',
-            initiator: 'side_panel_menu', presentationIntent: 'split' }, '/');
-        }
       } else if (performance.now() < deadline) frame = requestAnimationFrame(ready);
       else stop(true);
     }
