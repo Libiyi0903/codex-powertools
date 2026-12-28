@@ -1,10 +1,7 @@
-import { spawnSync } from 'node:child_process';
-import { readdir, stat } from 'node:fs/promises';
-import { join, relative } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { IsolatedSource, project, releases, WatchInterrupted } from './local-release-store.ts';
 import { watchBranch } from './watch-branch.ts';
-import { watchControl } from './watch-local-updates.ts';
+import { checkInputs, localChecks, runLocalCheck, watchControl, type CheckFailure } from './watch-local-updates.ts';
 
 const builds = releases();
 const background = process.argv[2] === '--watch-connected';
@@ -14,6 +11,7 @@ const [run = '', token = ''] = process.argv.slice(3);
 const gate = () => background ? control.gate(run, token) : control.gate();
 const checkFailed = new Error('Check failed');
 let previous = '', failedInputs = '', reported = '', renewed = 0;
+let failure: CheckFailure | undefined;
 
 async function report(phase: string) {
   if (!background) {
@@ -27,30 +25,31 @@ async function report(phase: string) {
     return true;
   }
   if (reported === phase && Date.now() - renewed < 7000) return true;
-  if (!await control.report(run, token, phase)) return false;
+  if (!await control.report(run, token, phase, failure)) return false;
   reported = phase;
   renewed = Date.now();
   return true;
 }
 
-// A failing test can be fixed without touching a plugin file. Retry that
-// revision when a check input changes, never in a tight failure loop.
-async function checkInputs() {
-  const paths = ['package.json', 'tsconfig.json'];
-  for (const folder of ['scripts', 'tests']) {
-    for (const item of await readdir(join(project, folder), { recursive: true, withFileTypes: true })) {
-      if (item.isFile() && /\.(ts|mjs|ps1|cmd)$/.test(item.name)) {
-        paths.push(relative(project, join(item.parentPath, item.name)));
-      }
-    }
+async function check(args: readonly string[]) {
+  // Keep the Windows owner visible to the Ubuntu publisher during long test
+  // runs. Drain the last heartbeat before writing a final phase.
+  let heartbeat = Promise.resolve();
+  const timer = background ? setInterval(() => {
+    heartbeat = heartbeat.then(async () => {
+      if (await gate() === 'active') await report('checking');
+    }).catch(() => {});
+  }, 8000) : undefined;
+  try {
+    failure = await runLocalCheck(project, args, background ? 'watch' : 'inherit');
+  } finally {
+    clearInterval(timer);
+    await heartbeat;
   }
-  return JSON.stringify(await Promise.all(paths.sort().map(async path =>
-    [path, (await stat(join(project, path))).mtimeMs])));
-}
-
-function check(...args: string[]) {
-  const run = spawnSync(process.execPath, args, { cwd: project, stdio: 'inherit', windowsHide: true });
-  if (run.status !== 0) throw checkFailed;
+  if (failure) {
+    if (watch && await gate() !== 'active') throw new WatchInterrupted();
+    throw checkFailed;
+  }
 }
 
 // Content polling tolerates atomic editor saves on Windows. Never publish a
@@ -79,6 +78,9 @@ do {
       continue;
     }
     if (watch && hash === previous && (!failedInputs || failedInputs === await checkInputs())) {
+      // A successful manual recheck can publish these same bytes without
+      // changing any input. Verify the complete candidate before clearing.
+      if (failedInputs && await builds.alreadyPublished(hash)) failedInputs = '';
       await report(failedInputs ? 'check-failed' : 'watching');
       continue;
     }
@@ -98,12 +100,13 @@ do {
       await beforeReady();
     }
     previous = hash;
-    check(join(project, 'node_modules', 'typescript', 'bin', 'tsc'), '--noEmit');
+    const [types, tests] = localChecks();
+    await check(types);
     if (watch && (hash !== await builds.fingerprint() || await gate() !== 'active')) {
       previous = '';
       continue;
     }
-    check('--test', 'tests/unit/*.test.ts', 'tests/integration/*.test.ts', 'tests/integration/*.test.mjs');
+    await check(tests);
     if (watch) {
       if (await gate() !== 'active' || failedInputs !== await checkInputs()) {
         previous = '';

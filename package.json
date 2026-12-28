@@ -3,7 +3,7 @@
   "version": "0.6.0",
   "license": "MIT",
   "private": true,
-  "description": "Local Codex desktop and CLI companion for Windows",
+  "description": "Local Codex desktop and CLI companion for Windows and Ubuntu",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -29,6 +29,7 @@
     "watch:on": "node scripts/watch-local-updates.ts on",
     "watch:off": "node scripts/watch-local-updates.ts off",
     "watch:status": "node scripts/watch-local-updates.ts status",
+    "watch:ubuntu": "node scripts/ubuntu-watch.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/unit/*.test.ts tests/integration/*.test.ts tests/integration/*.test.mjs",
     "test:launcher": "powershell.exe -NoProfile -File tests/desktop/check-mount-launcher.ps1",

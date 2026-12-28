@@ -1,11 +1,68 @@
 import legacy from './legacy-desktop.json' with { type: 'json' };
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { join, relative } from 'node:path';
+import { createInterface } from 'node:readline';
 import { setTimeout as wait } from 'node:timers/promises';
 import { watchBranch } from './watch-branch.ts';
 import { desktopStateDir, project, releases } from './local-release-store.ts';
+
+export const localChecks = (root = project) => [
+  [join(root, 'node_modules', 'typescript', 'bin', 'tsc'), '--noEmit'],
+  ['--test', 'tests/unit/*.test.ts', 'tests/integration/*.test.ts', 'tests/integration/*.test.mjs'],
+] as const;
+
+export type CheckFailure = { check: 'tsc' | 'tests'; exitCode: number | null; failures: string[] };
+
+// Both publishers run the same checks. Only persist compiler codes and
+// repository-relative test locations, never the output of the test itself.
+export async function runLocalCheck(root: string, args: readonly string[],
+    output: 'inherit' | 'watch' | 'silent'): Promise<CheckFailure | undefined> {
+  const tests = args[0] === '--test';
+  const command = tests && output !== 'inherit' ? ['--test', '--test-reporter=tap', ...args.slice(1)] : args;
+  const child = spawn(process.execPath, command, {
+    cwd: root, windowsHide: true,
+    stdio: output === 'inherit' ? 'inherit' : ['ignore', 'pipe', output === 'watch' ? 'inherit' : 'ignore'],
+  });
+  const failures = new Set<string>();
+  if (child.stdout) {
+    if (output === 'watch') child.stdout.pipe(process.stdout, { end: false });
+    createInterface({ input: child.stdout }).on('line', line => {
+      if (failures.size >= 8) return;
+      const match = tests
+        ? /^\s+location: ['"](?:.*\/)?(tests\/(?:unit|integration)\/[\w.-]+\.test\.(?:ts|mjs):\d+):\d+['"]/.exec(line.replace(/\\+/g, '/'))
+        : /\berror (TS\d+):/.exec(line);
+      if (match?.[1]) failures.add(match[1]);
+    });
+  }
+  const exitCode = await new Promise<number | null>((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', resolve);
+  });
+  if (exitCode !== 0) return { check: tests ? 'tests' : 'tsc', exitCode, failures: [...failures] };
+}
+
+// A failing check may be fixed without touching a watched plugin file.
+export async function checkInputs(root = project) {
+  const paths = ['package.json', 'tsconfig.json'];
+  for (const folder of ['scripts', 'tests']) {
+    for (const item of await readdir(join(root, folder), { recursive: true, withFileTypes: true })) {
+      if (item.isFile() && /\.(ts|mjs|ps1|cmd)$/.test(item.name)) {
+        paths.push(relative(root, join(item.parentPath, item.name)));
+      }
+    }
+  }
+  return JSON.stringify(await Promise.all(paths.sort().map(async path =>
+    [path, (await stat(join(root, path))).mtimeMs])));
+}
+
+async function ubuntu(action: 'resume' | 'status') {
+  try {
+    await stat(join(project, '.runtime/ubuntu-dev/enabled.json'));
+    return await (await import('./ubuntu-watch.ts')).ubuntuWatch(action);
+  } catch { return undefined; }
+}
 
 // 监听默认随客户端连接开启，关闭状态只保存在本项目。
 export function watchControl(root = project) {
@@ -67,6 +124,7 @@ export function watchControl(root = project) {
       child.once('spawn', resolve);
     });
     child.unref();
+    if (root === project) await ubuntu('resume');
   }
   async function gate(...connection: [] | [run: string, token: string]) {
     if (connection.length) {
@@ -90,14 +148,16 @@ export function watchControl(root = project) {
     }
     return watchBranch(root) ? 'active' : 'branch-paused';
   }
-  async function report(run: string, token: string, phase: string) {
+  async function report(run: string, token: string, phase: string, failure?: CheckFailure) {
     // A Windows reader can briefly block replacement. Keep the last complete
     // heartbeat visible and never turn a status I/O error into a failed check.
     for (const delay of [0, 30, 60, 120]) {
       if (delay) await wait(delay);
       const tmp = status + '.' + randomUUID() + '.tmp';
       try {
-        await writeFile(tmp, JSON.stringify({ run, token, phase, heartbeat: Date.now(), pid: process.pid }), { flag: 'wx' });
+        const row = { run, token, phase, heartbeat: Date.now(), pid: process.pid,
+          failure: phase === 'check-failed' ? failure : undefined };
+        await writeFile(tmp, JSON.stringify(row), { flag: 'wx' });
         await rename(tmp, status);
         return true;
       } catch (error) {
@@ -116,20 +176,24 @@ export function watchControl(root = project) {
     const branchAllowed = !!watchBranch(root);
     return { enabled: value !== null, branchAllowed, watching: live && branchAllowed && state.phase !== 'branch-paused' && await gate()==='active',
       phase: live ? state.phase : null,
+      ...(live && state.phase === 'check-failed' && state.failure ? { failure: state.failure as CheckFailure } : {}),
       source: (await releases(root).fingerprint()).slice(0, 10), release: current?.release, update: current?.update };
   }
-  return { enable, start, host, gate, report, inspect, disable: () => setPreference('off') };
+  return { enable, start, host, gate, report, inspect, preference, disable: () => setPreference('off') };
 }
 
-if (import.meta.main) {
+async function watchCommand() {
   const control = watchControl();
   if (process.argv[2] === 'on') {
     await control.enable();
     const host = await control.host();
     if (host) await control.start(host.run);
+    else await ubuntu('resume');
     console.log(host ? '已请求启动监听，仅在 biyi 分支自动热更新。' : '已启用，下次 Powertools 连接时仅在 biyi 分支自动热更新。');
   } else if (process.argv[2] === 'off') {
     await control.disable();
     console.log('已关闭本项目的后台热更新监听。');
-  } else console.log(JSON.stringify(await control.inspect()));
+  } else console.log(JSON.stringify({ ...await control.inspect(), ubuntu: await ubuntu('status') }));
 }
+
+if (import.meta.main) void watchCommand();

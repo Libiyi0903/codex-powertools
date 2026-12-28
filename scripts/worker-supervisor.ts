@@ -182,7 +182,7 @@ export class Supervisor {
     check?.();
     return this.#active.tick();
   }
-  tick() { return this.#active.tick(); }
+  tick(mounted?: Set<string>) { return this.#active.tick(mounted); }
   stop() { return this.#active.close(); }
 
   async replace(next: Runtime, candidate?: {
