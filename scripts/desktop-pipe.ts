@@ -10,10 +10,11 @@ export type DesktopPipe = {
 
 // Chrome DevTools pipe transport uses NUL-terminated JSON in both directions.
 // Only the parent and the specific child it launched own these handles.
+export const desktopRequestTimeoutMs = 3500;
 export function desktopPipe(write: Writable, read: Readable): DesktopPipe {
   const channel = new AbortController();
   const listeners = new Set<(sessionId: string) => void>();
-  const { rpc, reply, detached, isDetached } = desktopRequests(channel.signal, 3500, message => {
+  const { rpc, reply, detached, isDetached } = desktopRequests(channel.signal, desktopRequestTimeoutMs, message => {
     if (!write.writable) throw new Error('Disconnected');
     write.write(JSON.stringify(message) + '\0');
   }, sessionId => {

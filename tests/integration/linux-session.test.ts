@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { setImmediate } from 'node:timers/promises';
 import test from 'node:test';
 import { runInNewContext, Script } from 'node:vm';
-import type { DesktopPipe } from '../../scripts/desktop-pipe.ts';
+import { desktopPipe, type DesktopPipe } from '../../scripts/desktop-pipe.ts';
 import { linuxSession } from '../../scripts/launchers/linux-session.ts';
 import { desktopDocuments, desktopShell } from '../../scripts/launchers/linux-session-pages.ts';
 import { workerRuntime } from '../../scripts/worker-supervisor.ts';
@@ -69,11 +71,106 @@ test('a wrong browser or protocol fails before a worker is given the pipe', asyn
     const { state, pipe, calls } = fixture();
     Object.assign(state, failure);
     const states: unknown[] = [];
-    await linuxSession(pipe, pid, message => states.push(message), () => assert.fail('unexpected worker'));
+    const codes: string[] = [];
+    await linuxSession(pipe, pid, message => states.push(message), () => assert.fail('unexpected worker'),
+      undefined, event => codes.push(event.stage + '/' + event.code));
     assert.deepEqual(states, [{ phase: 'connecting', windows: 0, mounted: 0 }, { phase: 'failed', windows: 0, mounted: 0 }]);
+    assert(codes.includes(failure.pid === 0 ? 'identity/mismatch' : 'protocol/unsupported'));
+    assert(!codes.some(x => x.endsWith('/retry')));
     assert(!calls.includes('Target.getTargets'));
   }
 });
+
+test('a completely silent startup exhausts the bounded protocol checks without launching a worker', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tx = new PassThrough(), rx = new PassThrough();
+  const pipe = desktopPipe(tx, rx);
+  t.after(pipe.close);
+  const phases: string[] = [], calls: string[] = [], codes: string[] = [];
+  tx.on('data', b => calls.push(JSON.parse(b.toString().slice(0, -1)).method));
+  const task = linuxSession(pipe, pid, row => phases.push(row.phase), () => assert.fail('unexpected worker'),
+    undefined, event => codes.push(event.stage + '/' + event.code));
+  for (let i = 0; i < 5; i++) {
+    t.mock.timers.tick(3500);
+    await setImmediate();
+  }
+  assert.equal(calls.length, 5);
+  assert(calls.every(x => x === 'Browser.getVersion'));
+  await task;
+  assert.deepEqual(phases, ['connecting','failed']);
+  assert.equal(codes.filter(x => x === 'protocol/timeout').length, 5);
+  assert(codes.includes('protocol/exhausted'));
+});
+
+test('an explicit rejection before the deadline is terminal and never logged verbatim', async () => {
+  const { pipe } = fixture();
+  const output: unknown[] = [];
+  let requests = 0;
+  pipe.rpc = async () => { requests++; throw new Error('private-reason'); };
+  await linuxSession(pipe, pid, row => output.push(row), () => assert.fail('unexpected worker'),
+    undefined, event => output.push(event));
+  assert.equal(requests, 1);
+  assert.match(JSON.stringify(output), /request-error/);
+  assert.doesNotMatch(JSON.stringify(output), /private-reason/);
+});
+
+test('a pipe disconnect cancels startup without retry or rejection even when the log cannot be written', async () => {
+  const tx = new PassThrough(), rx = new PassThrough();
+  const pipe = desktopPipe(tx, rx);
+  const phases: string[] = [];
+  const task = linuxSession(pipe, pid, row => phases.push(row.phase), () => assert.fail('unexpected worker'),
+    undefined, () => { throw new Error('disk full'); });
+  pipe.close();
+  await task;
+  assert.deepEqual(phases, ['connecting','disconnected']);
+});
+
+for (const delayed of ['Browser.getVersion', 'SystemInfo.getProcessInfo']) {
+  test('cold desktop can finish the initial ' + delayed + ' handshake on the same pipe', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const tx = new PassThrough(), rx = new PassThrough();
+    const pipe = desktopPipe(tx, rx);
+    t.after(pipe.close);
+    let stale = 0, repeats = 0, workers = 0;
+    const phases: string[] = [];
+    const log: {stage: string; code: string}[] = [];
+    tx.on('data', bytes => {
+      const { method, id } = JSON.parse(bytes.toString().slice(0, -1));
+      if (method === delayed) {
+        repeats++;
+        if (!stale) { stale = id; return; }
+        // A late, invalid response must not be confused with the new read.
+        rx.write(JSON.stringify({ id: stale, result: { protocolVersion: 'private', processInfo: [] } }) + '\0');
+      }
+      const result = method === 'Browser.getVersion' ? { protocolVersion: '1.3' } :
+        { processInfo: [{ type: 'browser', id: pid }] };
+      rx.write(JSON.stringify({ id, result }) + '\0');
+    });
+    const task = linuxSession(pipe, pid, row => {
+      phases.push(row.phase);
+      if (row.phase === 'mounted') pipe.close();
+    }, () => {
+      workers++;
+      return { alive: () => true, async prepare() {}, async close() {}, async pause() {},
+        async tick(ids) { ids?.add('private'); return { windows: 1, counts: { 'no-thread': 1 } }; } };
+    }, undefined, event => log.push(event));
+    await setImmediate();
+    assert.ok(stale > 0);
+    assert.equal(workers, 0);
+    t.mock.timers.tick(3500);
+    await setImmediate();
+    t.mock.timers.tick(1000);
+    await setImmediate();
+    await task;
+    assert.deepEqual(phases, ['connecting','partial','mounted','disconnected']);
+    assert.equal(workers, 1);
+    assert.equal(repeats, 2);
+    const stage = delayed === 'Browser.getVersion' ? 'protocol' : 'identity';
+    assert.deepEqual(log.filter(r => r.stage === stage).map(r => r.code),
+      ['start','timeout','retry','start','ok']);
+    assert(!JSON.stringify(log).includes('private'));
+  });
+}
 
 async function attach(pipe: DesktopPipe) {
   await pipe.rpc('Target.getTargets');

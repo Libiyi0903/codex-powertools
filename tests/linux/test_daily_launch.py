@@ -110,6 +110,77 @@ class DailyLaunch(unittest.TestCase):
         d.supervise(SimpleNamespace(stdout=stream), 8, update)
         self.assertEqual(update.call_args_list, [call("mounted", 1, 1)])
 
+    def test_receiver_journal_rejects_unstructured_diagnostics_and_preserves_receipts(self):
+        d = self.d
+        stream, update = Mock(), Mock()
+        valid = dict(stage="protocol", code="timeout", ms=86400000, attempt=2)
+        rows = [dict(valid, **bad) for bad in [
+            {"stage": PRIVATE}, {"code": PRIVATE}, {"token": PRIVATE}, {"code": []},
+            {"ms": True}, {"ms": 86400001}, {"ms": -1}, {"attempt": False},
+            {"attempt": 1.5}, {"attempt": 1000}, {"attempt": -1}]]
+        data = b"\xff\n" + b"".join(json.dumps(r).encode() + b"\n" for r in rows)
+        frame = json.dumps(valid).encode() + b'\n{"phase":"waiting","windows":0,"mounted":0}\n'
+        d.select.select.side_effect = [([stream], [], []), ([stream], [], []), ([8], [], [])]
+        d.os.read = Mock(side_effect=[data + frame[:30], frame[30:]])
+        d.supervise(SimpleNamespace(stdout=stream), 8, update, d.receiver_log(self.home))
+        self.assertEqual(update.call_args_list, [call("waiting", 0, 0)])
+        rows = self.journal()
+        protocol = [row for row in rows if row["stage"] == "protocol"]
+        self.assertEqual(len(protocol), 1)
+        self.assertLess(protocol[0]["ms"], 86400000)
+        self.assertEqual(protocol[0], dict(valid, ms=protocol[0]["ms"]))
+
+    def journal(self):
+        log = self.home / "receiver.jsonl"
+        if sys.platform == "linux":
+            self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+        data = log.read_text(encoding="utf-8")
+        self.assertNotIn(PRIVATE, data)
+        rows = [json.loads(line) for line in data.splitlines()]
+        self.assertTrue(all(set(row) == {"stage", "code", "attempt", "ms"} for row in rows))
+        return rows
+
+    def test_receiver_journal_has_a_fixed_history_and_write_failures_do_not_change_status(self):
+        d = self.d
+        note = d.receiver_log(self.home)
+        for i in range(130):
+            note("tick", "retry", i)
+        self.assertEqual([row["attempt"] for row in self.journal()], list(range(2, 130)))
+        with patch.object(d.os, "replace", side_effect=OSError(PRIVATE)):
+            note("worker", "spawn-error")
+        self.assertEqual([p.name for p in self.home.iterdir()], ["receiver.jsonl"])
+        d.receiver_log(self.home)("launcher", "start")
+        self.assertEqual([r["stage"] for r in self.journal()], ["launcher"])
+
+    def test_receiver_eof_before_first_phase_is_distinct_from_worker_spawn_failure(self):
+        d = self.d
+        stream, update = Mock(), Mock()
+        d.select.select.return_value = ([stream], [], [])
+        d.os.read = Mock(return_value=b"")
+        d.supervise(SimpleNamespace(stdout=stream), 8, update, d.receiver_log(self.home))
+        update.assert_called_once_with("disconnected")
+        self.assertIn(("worker", "exit"), [(r["stage"], r["code"]) for r in self.journal()])
+
+    def test_invalid_output_cannot_interrupt_or_inject_a_diagnostic(self):
+        d = self.d
+        stream, update = Mock(), Mock()
+        d.select.select.side_effect = [([stream], [], [])] * 3 + [([8], [], [])]
+        d.os.read = Mock(side_effect=[
+            b'{"phase":"waiting","windows":0,"mounted":0}\n' + b"x"*513,
+            b"private-canary",
+            b'{"stage":"identity","code":"ok","ms":0,"attempt":0}\n'
+            b'{"phase":"mounted","windows":1,"mounted":1}\n'])
+        d.supervise(SimpleNamespace(stdout=stream), 8, update, d.receiver_log(self.home))
+        self.assertEqual(update.call_args_list, [call("waiting", 0, 0), call("mounted", 1, 1)])
+        self.assertEqual([r["code"] for r in self.journal()], ["worker-protocol"])
+
+    def test_launcher_spawn_failure_is_private_and_preserves_ordinary_activation(self):
+        d = self.d
+        d.os.posix_spawn.side_effect = OSError(PRIVATE)
+        d.launch(self.node, LINKS)
+        d.os.execv.assert_called_once_with(str(d.BIN), [str(d.BIN), *LINKS])
+        self.assertEqual([(r["stage"], r["code"]) for r in self.journal()], [("launcher", "spawn-error")])
+
     def test_worker_eof_cannot_promote_failure_or_keep_an_old_mount(self):
         d = self.d
         for phase, count, expected in [("failed", 0, [call("failed", 0, 0)]),
@@ -195,6 +266,10 @@ class DailyLaunch(unittest.TestCase):
         self.assertEqual(d.subprocess.Popen.call_args.kwargs["pass_fds"], (6, 5))
         self.assertEqual(json.loads((self.home / "desktop.json").read_text(encoding="utf-8")),
                          dict(pid=PID, phase="failed", release=d.ROOT.name, windows=0, mounted=0))
+        events = [(r["stage"], r["code"]) for r in self.journal()]
+        self.assertIn(("identity", "ok"), events)
+        self.assertIn(("worker", "spawn-error"), events)
+        self.assertIn(("launcher", "failed"), events)
 
     def test_exited_or_unverified_browser_never_receives_worker(self):
         d = self.d

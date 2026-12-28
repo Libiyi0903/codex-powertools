@@ -3,6 +3,7 @@
 No login files, socket servers, desktop restarts or test profiles. The host owns
 the two anonymous pipes for the lifetime of the original desktop process.
 """
+from collections import deque
 from contextlib import ExitStack
 import json
 import os
@@ -23,6 +24,13 @@ CLI = APP.parent / "resources/codex"
 PROC = Path("/proc")
 PIPE = "--remote-debugging-pipe"
 PHASES = {"connecting", "waiting", "mounted", "partial", "reconnecting", "disconnected", "failed"}
+STAGES = {"launcher", "pipe", "protocol", "identity", "updates", "worker", "prepare", "tick", "session", "shutdown"}
+CODES = PHASES | {
+    "start", "ok", "starting", "unverified", "timeout", "request-error", "unsupported",
+    "closed", "missing", "ambiguous", "mismatch", "invalid", "spawn-error", "exit",
+    "worker-error", "worker-exit", "worker-timeout", "worker-disconnected", "worker-protocol",
+    "worker-refused", "worker-unavailable", "retry", "exhausted", "aborted",
+}
 
 
 def require(condition):
@@ -116,6 +124,47 @@ def report(state, pid, phase, windows=0, mounted=0):
     os.replace(tmp.name, state / "desktop.json")
 
 
+def receiver_log(state):
+    """Private, bounded, current-launch history. Never read or append to an old file."""
+    started = time.monotonic_ns()
+    rows = deque(maxlen=128)
+
+    def note(stage, code, attempt=0):
+        # Use one clock for launcher events and received Node events. Persist
+        # only reconstructed records, never child output or exception text.
+        if not (isinstance(stage, str) and stage in STAGES and isinstance(code, str) and code in CODES
+                and type(attempt) is int and 0 <= attempt <= 999):
+            return
+        ms = min(86400000, (time.monotonic_ns() - started) // 1000000)
+        rows.append(json.dumps(dict(stage=stage, code=code, ms=ms, attempt=attempt),
+                               separators=(",", ":")) + "\n")
+        tmp = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=state, mode="w", encoding="ascii", delete=False) as tmp:
+                tmp.writelines(rows)
+            os.replace(tmp.name, state / "receiver.jsonl")
+        except OSError:
+            # No diagnostic failure may affect the browser or worker.
+            if tmp is not None:
+                try:
+                    Path(tmp.name).unlink(missing_ok=True)
+                except OSError:
+                    pass
+    return note
+
+
+def diagnostic(line, note):
+    if not line or len(line) > 512:
+        return
+    try:
+        row = json.loads(line)
+        if (isinstance(row, dict) and row.keys() == {"stage", "code", "ms", "attempt"} and
+                type(row["ms"]) is int and 0 <= row["ms"] <= 86400000):
+            note(row["stage"], row["code"], row["attempt"])
+    except ValueError:
+        pass
+
+
 def receipt(line):
     if not line or len(line) > 512:
         return None
@@ -182,11 +231,12 @@ def owned(pid, rx, tx, config, app):
     return False
 
 
-def supervise(worker, pidfd, update):
+def supervise(worker, pidfd, update, note=lambda *_: None):
     # stdout contains only fixed counters. Diagnostics never include raw messages.
     stream = worker.stdout
     assert stream is not None
     pending = b""
+    discarding = False
     last = None
     while True:
         ready, _, _ = select.select([pidfd, stream], [], [])
@@ -194,21 +244,31 @@ def supervise(worker, pidfd, update):
             return
         chunk = os.read(stream.fileno(), 2048)
         if not chunk:
+            note("worker", "exit")
             break
+        if discarding:
+            _, separator, chunk = chunk.partition(b"\n")
+            if not separator:
+                continue
+            discarding = False
         rows = (pending + chunk).split(b"\n")
         pending = rows.pop()
         if len(pending) > 512:
-            break
+            note("worker", "worker-protocol")
+            pending = b""
+            discarding = True
         for row in rows:
             result = receipt(row)
             if result:
                 last = result[0]
                 update(*result)
+            else:
+                diagnostic(row, note)
     if last not in ("failed", "disconnected"):
         update("disconnected")
 
 
-def follow(pid, rx, tx, config, app, node, env, update):
+def follow(pid, rx, tx, config, app, node, env, update, note=lambda *_: None):
     pidfd = os.pidfd_open(pid)
     try:
         end = time.monotonic() + 20
@@ -219,18 +279,27 @@ def follow(pid, rx, tx, config, app, node, env, update):
             except (FileNotFoundError, ProcessLookupError):
                 pass
             if time.monotonic() >= end:
+                note("identity", "timeout")
                 update("unverified")
                 return
             time.sleep(.1)
         else:
+            note("launcher", "exit")
             return
         if select.select([pidfd], [], [], 0)[0]:
+            note("launcher", "exit")
             return
+        note("identity", "ok")
         update("connecting")
-        worker = subprocess.Popen([str(node), str(ROOT / "scripts/launchers/linux-session.ts"),
-                                   str(rx), str(tx), str(pid)], cwd=ROOT, env=env, pass_fds=(rx, tx),
-                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        supervise(worker, pidfd, update)
+        try:
+            worker = subprocess.Popen([str(node), str(ROOT / "scripts/launchers/linux-session.ts"),
+                                       str(rx), str(tx), str(pid)], cwd=ROOT, env=env, pass_fds=(rx, tx),
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except Exception:
+            note("worker", "spawn-error")
+            raise
+        note("worker", "start")
+        supervise(worker, pidfd, update, note)
     finally:
         os.close(pidfd)
 
@@ -268,20 +337,26 @@ def launch(node, links):
         try:
             if running():
                 return ordinary(links)
+        except Exception:
+            return ordinary(links)
+        note = receiver_log(state)
+        try:
             pid, rx, tx = spawn(pipes, links)
         except Exception:
+            note("launcher", "spawn-error")
             return ordinary(links)
 
         # After the one successful spawn there is deliberately no retry, kill,
         # forced sign-out or relaunch, even if the plugin worker cannot start.
         def update(phase, windows=0, mounted=0):
+            note("launcher", phase)
             try:
                 report(state, pid, phase, windows, mounted)
             except OSError:
                 pass
         update("starting")
         try:
-            follow(pid, rx, tx, config, app, node, env, update)
+            follow(pid, rx, tx, config, app, node, env, update, note)
         except Exception:
             update("failed")
         # Keep both host handles alive even when a failed worker exits early.

@@ -83,7 +83,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath $zip
 
 ## Ubuntu 安装
 
-**Ubuntu x86_64 桌面** 可以从本机源码独立安装、更新和卸载，无需 Windows、VMware、共享目录或 npm 依赖。下列命令都用普通用户执行，不加 `sudo`。在 Ubuntu 22.04.5 和 `chatgpt` 26.1218.51550 上，独立安装、更新和卸载已在临时用户目录验证。原图标挂载和双端热更新已在配对环境验证。
+**Ubuntu x86_64 桌面** 可以从本机源码独立安装、更新和卸载，无需 Windows、VMware、共享目录或 npm 依赖。下列命令都用普通用户执行，不加 `sudo`。在 Ubuntu 22.04.5 和 `chatgpt` 26.1218.51550 上，已在隔离环境验证独立安装、原图标启动后自动挂载、更新和卸载。双端热更新另在配对环境验证。
 
 ### 1、准备本机环境
 
@@ -110,7 +110,17 @@ sh ./install.sh --desktop --status
 
 1. `installed` 表示已写入用户入口，`unchanged` 表示版本相同。默认入口为 `~/.local/share/applications/chatgpt.desktop`，运行文件保存在 `~/.local/share/codex-powertools-desktop/releases/`。系统程序和登录目录保持原样。
 2. `next-start` 表示尚未确认当前进程已加载这个版本。安装器会保留现有窗口。等应用下次完全退出后，从**原 ChatGPT 图标**启动，进入 Codex 并展开侧栏。只关闭窗口可能仍有后台进程，直接运行 `/usr/bin/chatgpt` 会跳过用户入口。
-3. 看到 **Powertools** 后再次执行 `sh ./install.sh --desktop --status`，核对挂载为 `mounted`。第一次打开可能还没有本机用量记录。
+3. 独立环境首次登录时可能显示 `waiting` 或 `reconnecting`。完成登录并进入 Codex 后，等侧栏出现 **Powertools**，再执行 `sh ./install.sh --desktop --status`，核对挂载为 `mounted`。第一次打开可能还没有本机用量记录。
+
+**检查启动日志**　如果停在 `connecting` 或显示 `failed`，请在下次启动前检查接收器日志。启动器通过预检后才会创建新日志，请核对文件时间。日志仅在本机保留最近 128 条，字段为检查阶段、结果、相对启动时间（毫秒）和尝试次数，不记录对话、账号、路径或原始异常。
+
+```bash
+log="${XDG_STATE_HOME:-$HOME/.local/state}/codex-powertools-desktop/receiver.jsonl"
+stat -c '%y' "$log"
+tail -n 32 "$log"
+```
+
+`protocol` 检查通信协议，`identity` 核对进程归属，`prepare` 和 `tick` 记录工作线程准备与首次检查。冷启动时，单次查询超过 3.5 秒会在原连接上重试，协议查询最多 5 次，进程查询最多 2 次。若随后出现 `ok` 和 `mounted`，无需手动处理。`unsupported`、`mismatch` 或 `exhausted` 会停止本次挂载并保留客户端窗口。
 
 ### 3、Ubuntu 更新与卸载
 
